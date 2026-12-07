@@ -1,4 +1,6 @@
-# Agent Workbench
+<h1 align="center">
+  <img src="docs/assets/agent-workbench-logo.svg" alt="Agent Workbench" width="240" height="76" />
+</h1>
 
 Agent Workbench is a local web interface for native coding-agent sessions. Codex CLI is the primary workflow: browse saved sessions, resume one on selection, and interact with its real terminal from the browser.
 
