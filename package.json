@@ -9,7 +9,6 @@
   },
   "files": [
     "README.md",
-    "agent-workbench.png",
     "docs",
     "dist",
     "apps/web/dist"
@@ -26,7 +25,9 @@
     "serve": "tsx apps/cli/src/index.ts serve",
     "doctor": "tsx apps/cli/src/index.ts doctor",
     "pack:local": "npm run build:package && npm_config_cache=/tmp/agent-workbench-npm-cache npm pack",
-    "smoke": "node scripts/smoke.mjs && tsx scripts/queue-smoke.ts"
+    "smoke": "node scripts/smoke.mjs && tsx scripts/queue-smoke.ts",
+    "smoke:native": "node scripts/native-smoke.mjs",
+    "smoke:questions": "node --import tsx scripts/questions-smoke.mjs"
   },
   "engines": {
     "node": ">=20.19.0"

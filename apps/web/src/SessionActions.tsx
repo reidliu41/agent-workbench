@@ -1,0 +1,166 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { SESSION_ICONS } from "@agent-workbench/protocol";
+import type { NativeCliSession, SessionCustomization } from "@agent-workbench/protocol";
+
+export type SessionMenuHandler = (session: NativeCliSession, event: React.MouseEvent<HTMLElement>) => void;
+export interface SessionMenuAnchor {
+  x: number;
+  y: number;
+  alignEnd: boolean;
+  trigger: HTMLElement;
+}
+
+export function PinIcon(): React.JSX.Element {
+  return <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m16 3 5 5-4 1-3 5v4l-3-3-4 1-2-2 5-3 1-4Z" /><path d="m8 16-5 5" /></svg>;
+}
+
+export function SessionIcon({ icon }: { icon?: string }): React.JSX.Element {
+  const choice = SESSION_ICONS.find((item) => item.id === icon);
+  return <span aria-hidden="true" className={`session-icon ${choice?.emoji ? "emoji" : "dot"}`} data-icon={icon || "default"}
+    style={choice?.color ? { color: choice.color } : undefined}>{choice?.emoji || "●"}</span>;
+}
+
+export function SessionActionButton({ session, onMenu }: { session: NativeCliSession; onMenu: SessionMenuHandler }): React.JSX.Element {
+  return <button aria-haspopup="menu" aria-label={`Session actions: ${session.displayName}`} className="session-actions-button" data-session-action
+    onClick={(event) => onMenu(session, event)} onPointerDown={(event) => event.stopPropagation()} title="Session actions" type="button">
+    <svg aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg>
+  </button>;
+}
+
+export function SessionActionsMenu({ session, anchor, onSave, onDelete, onClose }: {
+  session: NativeCliSession;
+  anchor: SessionMenuAnchor;
+  onSave: (session: NativeCliSession, patch: SessionCustomization) => Promise<void>;
+  onDelete: (session: NativeCliSession) => Promise<void>;
+  onClose: () => void;
+}): React.JSX.Element {
+  const [mode, setMode] = useState<"menu" | "rename" | "icon" | "delete">("menu");
+  const [name, setName] = useState(session.displayName);
+  const [icon, setIcon] = useState(session.customization?.icon ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const menuRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const busyRef = useRef(false);
+  const [position, setPosition] = useState({ left: anchor.x, top: anchor.y });
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  function close(restoreFocus = true): void {
+    if (busyRef.current) return;
+    closeRef.current();
+    if (restoreFocus && anchor.trigger.isConnected) {
+      (anchor.trigger.matches("button") ? anchor.trigger : anchor.trigger.querySelector<HTMLElement>("button"))?.focus();
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (mode !== "menu" || !menuRef.current) return;
+    const { width, height } = menuRef.current.getBoundingClientRect();
+    setPosition({
+      left: Math.max(8, Math.min(anchor.x - (anchor.alignEnd ? width : 0), window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(anchor.y, window.innerHeight - height - 8)),
+    });
+    menuRef.current.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [mode, anchor]);
+
+  useEffect(() => {
+    if (mode !== "menu") return;
+    const outside = (event: Event) => { if (!menuRef.current?.contains(event.target as Node)) close(false); };
+    const resize = () => close(false);
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("scroll", outside, true);
+    window.addEventListener("resize", resize);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("scroll", outside, true);
+      window.removeEventListener("resize", resize);
+    };
+  }, [mode, anchor]);
+
+  async function save(patch: SessionCustomization): Promise<void> {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await onSave(session, patch);
+      busyRef.current = false;
+      close();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally { busyRef.current = false; setBusy(false); }
+  }
+
+  async function deleteSession(): Promise<void> {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await onDelete(session);
+      busyRef.current = false;
+      close(false);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally { busyRef.current = false; setBusy(false); }
+  }
+
+  function dialogKeys(event: React.KeyboardEvent): void {
+    if (event.key === "Escape") { event.preventDefault(); close(); }
+    if (event.key !== "Tab") return;
+    const controls = [...dialogRef.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')];
+    const first = controls[0], last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  }
+
+  return createPortal(mode === "menu" ? (
+    <div aria-label="Session actions" className="session-actions-menu" onContextMenu={(event) => event.preventDefault()} ref={menuRef} role="menu" style={position}
+      onKeyDown={(event) => {
+        const items = [...menuRef.current!.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')];
+        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+        if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+          event.preventDefault();
+          const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+          items[next]?.focus();
+        } else if (event.key === "Escape") { event.preventDefault(); close(); }
+        else if (event.key === "Tab") close(false);
+      }}>
+      <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem" type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
+      <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>
+      <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
+      {session.backendId === "codex" ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
+      {error ? <p className="session-action-error" role="alert">{error}</p> : null}
+    </div>
+  ) : (
+    <div className="modal-backdrop session-action-backdrop" onMouseDown={() => close()}>
+      <div aria-labelledby="session-action-title" aria-modal="true" className="modal session-action-dialog" onKeyDown={dialogKeys} onMouseDown={(event) => event.stopPropagation()} ref={dialogRef} role="dialog">
+        <header><h2 id="session-action-title">{mode === "delete" ? "Delete Codex session?" : mode === "rename" ? "Rename session" : "Edit session icon"}</h2><button aria-label="Close" className="secondary compact-button" disabled={busy} onClick={() => close()} type="button">×</button></header>
+        <form onSubmit={(event) => { event.preventDefault(); if (mode === "delete") void deleteSession(); else void save(mode === "rename" ? { name } : { icon }); }}>
+          <div className="modal-body">
+            {mode === "delete" ? <div className="session-delete-details">
+              <strong>{session.displayName}</strong><code>{session.id}</code>
+              {session.originalDisplayName && session.originalDisplayName !== session.displayName ? <small>Original: {session.originalDisplayName}</small> : null}
+              <p>This permanently deletes the original Codex conversation and any subagent sessions. This cannot be undone.</p>
+            </div> : mode === "rename" ? <>
+              <label className="field"><span>Name in Workbench</span><input autoFocus disabled={busy} maxLength={200} onChange={(event) => setName(event.target.value)} onFocus={(event) => event.target.select()} value={name} /></label>
+              <p className="session-original-name">Original: {session.originalDisplayName ?? session.displayName}</p>
+              <small>Leave blank to use the original name.</small>
+            </> : <div aria-label="Session icon" className="session-icon-choices" role="group">
+              {[{ id: "", label: "Default", color: "", emoji: "" }, ...SESSION_ICONS].map((choice) => <button aria-label={choice.label} aria-pressed={icon === choice.id} autoFocus={choice.id === icon} className="secondary" disabled={busy}
+                key={choice.id} onClick={() => setIcon(choice.id)} title={choice.label} type="button"><SessionIcon icon={choice.id} /></button>)}
+            </div>}
+            {error ? <p className="session-action-error" role="alert">{error}</p> : null}
+          </div>
+          <footer>
+            {mode !== "delete" ? <button className="secondary session-reset-button" disabled={busy} onClick={() => void save(mode === "rename" ? { name: "" } : { icon: "" })} type="button">{mode === "rename" ? "Use original name" : "Default icon"}</button> : null}
+            <button autoFocus={mode === "delete"} className="secondary" disabled={busy} onClick={() => close()} type="button">Cancel</button>
+            <button className={mode === "delete" ? "danger" : undefined} disabled={busy} type="submit">{mode === "delete" ? busy ? "Deleting…" : "Delete permanently" : busy ? "Saving…" : "Save"}</button>
+          </footer>
+        </form>
+      </div>
+    </div>
+  ), document.body);
+}

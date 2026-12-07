@@ -1,3 +1,11 @@
+export { TERMINAL_SCROLLBACK, TERMINAL_THEME } from "./terminal.js";
+export { cleanQuestionText } from "./questions.js";
+export { SESSION_BOARD_COLUMNS, populateSessionBoard, moveSessionOnBoard } from "./sessionBoard.js";
+export type { SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";
+export { SESSION_ICONS, mergeSessionCustomization } from "./sessionCustomization.js";
+export type { SessionCustomization, UpdateSessionCustomizationRequest } from "./sessionCustomization.js";
+import type { SessionCustomization } from "./sessionCustomization.js";
+
 export type TaskStatus =
   | "created"
   | "starting"
@@ -149,6 +157,7 @@ export interface Task {
   modeId?: string;
   notes?: string;
   worktreePath?: string;
+  workspaceKind?: "worktree" | "native";
   worktreeBranch?: string;
   branches?: SessionBranch[];
   startedAt?: string;
@@ -271,6 +280,32 @@ export interface NativeCliProjectSession {
   messageCount: number;
   startTime: string;
   summary?: string;
+}
+
+export interface NativeCliSession extends Omit<NativeCliProjectSession, "backendId"> {
+  backendId: NativeCliBackendId | "brainstorm-mix";
+  cwd: string;
+  taskId?: string;
+  originalDisplayName?: string;
+  customization?: SessionCustomization;
+}
+
+export interface NativeCliSessionListResponse {
+  sessions: NativeCliSession[];
+  defaultCwd: string;
+}
+
+export interface OpenNativeCliSessionRequest {
+  backendId: NativeCliBackendId | "brainstorm-mix";
+  sessionId?: string;
+  taskId?: string;
+  cwd?: string;
+}
+
+export interface DeleteNativeCliSessionResponse {
+  deletedSessionIds: string[];
+  deletedTaskIds: string[];
+  warning?: string;
 }
 
 export interface ImportGeminiSessionRequest {
@@ -867,6 +902,16 @@ export interface SlashCommandInfo {
   usage: string;
 }
 
+export interface SessionQuestion {
+  id: string;
+  text: string;
+  createdAt?: string;
+}
+
+export interface SessionQuestionListResponse {
+  questions: SessionQuestion[];
+}
+
 export interface TerminalStatusMessage {
   cols?: number;
   command?: string;
@@ -877,7 +922,8 @@ export interface TerminalStatusMessage {
 }
 
 export interface ServerMessage {
-  type: "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status";
+  type: "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "error";
+  error?: string;
   event?: AgentEvent;
   task?: Task;
   backend?: BackendStatus;

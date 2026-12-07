@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { access, appendFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
+import { populateSessionBoard } from "@agent-workbench/protocol";
 import type {
   AgentContextStatus,
   AgentEvent,
@@ -33,6 +34,14 @@ import type {
   GeminiProjectSession,
   NativeCliBackendId,
   NativeCliProjectSession,
+  NativeCliSessionListResponse,
+  DeleteNativeCliSessionResponse,
+  NativeCliSession,
+  SessionCustomization,
+  UpdateSessionCustomizationRequest,
+  MoveSessionBoardRequest,
+  SessionBoardState,
+  OpenNativeCliSessionRequest,
   Project,
   ProjectBranchListResponse,
   ProjectDeliveryResponse,
@@ -47,6 +56,7 @@ import type {
   SessionFileOverlap,
   SessionHealth,
   SessionOverview,
+  SessionQuestionListResponse,
   SessionRisk,
   SessionSnapshot,
   SessionState,
@@ -72,6 +82,8 @@ import {
   findLatestCodexProjectSession,
   listCodexProjectSessions,
 } from "../integrations/codexSessions.js";
+import { deleteNativeCodexThread, listNativeCodexThreads, readNativeCodexThread, startNativeCodexThread } from "../integrations/codexRpc.js";
+import { listNativeCodexQuestions } from "../integrations/codexQuestions.js";
 import {
   bridgeGeminiSessionToWorktree,
   listGeminiProjectSessionCandidates,
@@ -144,6 +156,7 @@ export class WorkbenchOrchestrator {
   private readonly backends = new Map<string, AgentBackend>();
   private readonly queuedTurns = new Map<string, QueuedTurn[]>();
   private readonly sessionStartups = new Map<string, Promise<void>>();
+  private readonly nativeOpenings = new Map<string, Promise<Task>>();
   private readonly worktreeRoot: string;
 
   constructor(private readonly options: WorkbenchOptions) {
@@ -234,6 +247,116 @@ export class WorkbenchOrchestrator {
     return this.options.store.listTasks();
   }
 
+  async listSessionQuestions(taskId: string): Promise<SessionQuestionListResponse> {
+    const task = await this.options.store.getTask(taskId);
+    if (!task) throw new Error("Session not found.");
+    if (task.backendId !== "codex" || !task.agentSessionId) return { questions: [] };
+    return { questions: await listNativeCodexQuestions(task.agentSessionId) };
+  }
+
+  async listNativeSessions(backendId: string = "codex", refresh = false): Promise<NativeCliSessionListResponse> {
+    const tasks = await this.options.store.listTasks();
+    const customizations = await this.options.store.getSessionCustomizations(backendId);
+    const decorate = (session: NativeCliSession): NativeCliSession => ({
+      ...session,
+      originalDisplayName: session.displayName,
+      displayName: customizations[session.id]?.name || session.displayName,
+      customization: customizations[session.id] ?? {},
+    });
+    if (backendId === "codex") {
+      const nativeIds = tasks.filter((task) => task.backendId === "codex" && task.workspaceKind === "native" && task.agentSessionId).map((task) => task.agentSessionId!);
+      const threads = await listNativeCodexThreads(refresh, nativeIds);
+      return {
+        defaultCwd: process.cwd(),
+        sessions: threads.map((thread): NativeCliSession => {
+          const task = tasks.find((task) => task.backendId === "codex" && task.agentSessionId === thread.id);
+          return {
+            backendId: "codex",
+            backendName: "Codex CLI",
+            id: thread.id,
+            cwd: thread.cwd,
+            displayName: thread.name?.trim() || thread.preview.trim().slice(0, 180) || task?.title || `Codex session ${thread.id.slice(0, 8)}`,
+            firstUserMessage: thread.preview.slice(0, 500),
+            startTime: new Date(thread.createdAt * 1000).toISOString(),
+            lastUpdated: new Date(thread.updatedAt * 1000).toISOString(),
+            messageCount: 0,
+            taskId: task?.id,
+          };
+        }).map(decorate),
+      };
+    }
+    return {
+      defaultCwd: process.cwd(),
+      sessions: tasks.filter((task) => task.backendId === backendId).map((task): NativeCliSession => ({
+        backendId: task.backendId as NativeCliBackendId,
+        backendName: this.backends.get(task.backendId)?.name ?? "Brainstorm Mix",
+        id: task.agentSessionId ?? task.id,
+        cwd: task.worktreePath ?? process.cwd(),
+        displayName: task.title,
+        firstUserMessage: task.prompt,
+        startTime: task.createdAt,
+        lastUpdated: task.updatedAt,
+        messageCount: 0,
+        taskId: task.id,
+      })).map(decorate),
+    };
+  }
+
+  async openNativeSession(input: OpenNativeCliSessionRequest): Promise<Task> {
+    if (input.taskId) {
+      const task = await this.options.store.getTask(input.taskId);
+      if (!task || task.backendId !== input.backendId) throw new Error("Session not found.");
+      return task;
+    }
+    if (!input.sessionId) return this.openNativeSessionWorkspace(input);
+    const key = `${input.backendId}:${input.sessionId}`;
+    const existing = this.nativeOpenings.get(key);
+    if (existing) return existing;
+    const opening = this.openNativeSessionWorkspace(input).finally(() => this.nativeOpenings.delete(key));
+    this.nativeOpenings.set(key, opening);
+    return opening;
+  }
+
+  private async openNativeSessionWorkspace(input: OpenNativeCliSessionRequest): Promise<Task> {
+    const backendId = input.backendId;
+    if (backendId !== BRAINSTORM_BACKEND_ID && !this.backends.has(backendId)) throw new Error("Backend not found.");
+    const native = backendId === "codex" && input.sessionId ? await readNativeCodexThread(input.sessionId) : undefined;
+    const cwd = resolve(native?.cwd ?? input.cwd ?? process.cwd());
+    if (!(await stat(cwd)).isDirectory()) throw new Error(`Session directory is not a directory: ${cwd}`);
+    const projects = await this.options.store.listProjects();
+    const now = new Date().toISOString();
+    const project = projects.find((item) => resolve(item.path) === cwd) ?? await this.options.store.upsertProject({
+      id: randomUUID(), name: basename(cwd) || cwd, path: cwd, createdAt: now, updatedAt: now,
+    });
+    if (backendId === BRAINSTORM_BACKEND_ID) {
+      return this.createBrainstormSession(project, { backendId, projectId: project.id, title: "New discussion" });
+    }
+    const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd) : undefined;
+    const existing = thread ? (await this.options.store.listTasks()).find((task) => task.backendId === "codex" && task.agentSessionId === thread.id) : undefined;
+    const agentSessionId = thread?.id ?? (usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
+    return this.updateTask({
+      ...existing,
+      id: existing?.id ?? randomUUID(),
+      projectId: project.id,
+      backendId,
+      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || existing?.title || "New session",
+      prompt: existing?.prompt ?? "",
+      status: existing?.status === "running" && this.activeTerminals.has(existing.id) ? "running" : "created",
+      agentSessionId,
+      agentSessionKind: agentSessionId ? "native-cli" : undefined,
+      agentSessionOrigin: input.sessionId ? "imported" : "new",
+      agentSessionResumeMode: thread ? "resume" : "new",
+      agentContextStatus: thread ? "resumed" : "new_process",
+      workspaceKind: "native",
+      worktreePath: cwd,
+      baseBranch: undefined,
+      worktreeBranch: undefined,
+      branches: undefined,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    });
+  }
+
   private async repairQwenResumeStates(): Promise<void> {
     const tasks = await this.options.store.listTasks();
     for (const task of tasks) {
@@ -261,6 +384,10 @@ export class WorkbenchOrchestrator {
     const tasks = await this.options.store.listTasks();
     for (const task of tasks) {
       if (!isRestartRecoverableStatus(task.status)) {
+        continue;
+      }
+      if (task.workspaceKind === "native") {
+        await this.updateTask({ ...task, status: "created", agentContextStatus: "resumed" });
         continue;
       }
 
@@ -1260,7 +1387,7 @@ export class WorkbenchOrchestrator {
     await backend?.cancelSession?.(taskId).catch(() => undefined);
     await backend?.stopTask?.(taskId).catch(() => undefined);
 
-    if (task.worktreePath) {
+    if (task.worktreePath && task.workspaceKind !== "native") {
       const project = (await this.options.store.listProjects()).find((item) => item.id === task.projectId);
       if (project) {
         await this.options.git.removeWorktree(project.path, task.worktreePath).catch(() => undefined);
@@ -1313,6 +1440,17 @@ export class WorkbenchOrchestrator {
     return updated;
   }
 
+  async getSessionBoard(backendId: string): Promise<SessionBoardState> {
+    const { sessions } = await this.listNativeSessions(backendId);
+    return populateSessionBoard(await this.options.store.getSessionBoard(backendId), sessions.map((session) => session.id));
+  }
+
+  async moveSessionOnBoard(move: MoveSessionBoardRequest): Promise<SessionBoardState> {
+    const { sessions } = await this.listNativeSessions(move.backendId);
+    if (!sessions.some((session) => session.id === move.sessionId)) throw new Error("Session not found in this agent's catalog.");
+    return this.options.store.moveSessionOnBoard(move, sessions.map((session) => session.id));
+  }
+
   async updateSessionNotes(taskId: string, notes: string): Promise<Task> {
     const task = await this.options.store.getTask(taskId);
     if (!task) {
@@ -1322,6 +1460,36 @@ export class WorkbenchOrchestrator {
       throw new Error("Session notes must be 20000 characters or fewer.");
     }
     return this.updateTask({ ...task, notes, updatedAt: new Date().toISOString() });
+  }
+
+  async updateNativeSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
+    const { sessions } = await this.listNativeSessions(input.backendId);
+    if (!sessions.some((session) => session.id === input.sessionId)) throw new Error("Session not found in this agent's catalog.");
+    return this.options.store.updateSessionCustomization(input);
+  }
+
+  async deleteNativeCodexSession(sessionId: string): Promise<DeleteNativeCliSessionResponse> {
+    const before = await this.listNativeSessions("codex", true);
+    if (!before.sessions.some((session) => session.id === sessionId)) throw new Error("Codex session not found. Refresh the session list.");
+    await deleteNativeCodexThread(sessionId);
+    const deletedSessionIds = new Set([sessionId]);
+    let warning: string | undefined;
+    try {
+      // Codex also deletes spawned descendants. Reconcile visible/bound sessions
+      // after its operation instead of guessing descendants from titles or paths.
+      const after = new Set((await this.listNativeSessions("codex", true)).sessions.map((session) => session.id));
+      for (const session of before.sessions) if (!after.has(session.id)) deletedSessionIds.add(session.id);
+    } catch {
+      warning = "Codex deleted the session, but the session list could not be refreshed. Refresh to update any subagent sessions.";
+    }
+    let deletedTaskIds: string[] = [];
+    try {
+      deletedTaskIds = await this.options.store.deleteNativeSessions("codex", [...deletedSessionIds]);
+      for (const id of deletedTaskIds) { this.clearQueuedTurns(id); this.activeTurns.delete(id); }
+    } catch {
+      warning = "Codex deleted the session, but Workbench could not finish cleaning its saved display settings. Refresh the session list.";
+    }
+    return { deletedSessionIds: [...deletedSessionIds], deletedTaskIds, warning };
   }
 
   async listSessionBranches(taskId: string): Promise<SessionBranchListResponse> {
@@ -2391,6 +2559,7 @@ export class WorkbenchOrchestrator {
 
   async sessionTerminalContext(taskId: string): Promise<{ project: Project; task: Task; worktreePath: string }> {
     const { project, task, worktreePath } = await this.requireSession(taskId);
+    if (task.workspaceKind === "native" && task.backendId === "codex") return { project, task, worktreePath };
     const linkedTask = await this.reconcileNativeSessionLink(task);
     if (isNativeGeminiCliSession(linkedTask) && linkedTask.agentSessionOrigin === "imported") {
       try {
@@ -2856,6 +3025,7 @@ export class WorkbenchOrchestrator {
   }
 
   private async reconcileCodexSessionLink(task: Task): Promise<Task> {
+    if (task.workspaceKind === "native" && task.agentSessionId) return task;
     if (!isCodexBackendId(task.backendId) || !task.worktreePath) {
       return task;
     }
@@ -3524,6 +3694,7 @@ export class WorkbenchOrchestrator {
   }
 
   private async captureDiff(task: Task): Promise<DiffSnapshot | undefined> {
+    if (task.workspaceKind === "native") return undefined;
     if (!task.worktreePath) {
       return undefined;
     }

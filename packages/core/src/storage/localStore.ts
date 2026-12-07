@@ -1,12 +1,17 @@
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
+import { moveSessionOnBoard, mergeSessionCustomization } from "@agent-workbench/protocol";
 import type {
   AgentEvent,
   ApprovalRequest,
   DiffSnapshot,
   Project,
   SessionSnapshot,
+  SessionBoardState,
+  MoveSessionBoardRequest,
+  SessionCustomization,
+  UpdateSessionCustomizationRequest,
   Task,
 } from "@agent-workbench/protocol";
 
@@ -17,6 +22,8 @@ export interface StoreData {
   approvals: ApprovalRequest[];
   diffs: DiffSnapshot[];
   snapshots: SessionSnapshot[];
+  sessionBoards: Record<string, SessionBoardState>;
+  sessionCustomizations: Record<string, Record<string, SessionCustomization>>;
 }
 
 export interface LocalStoreHealth {
@@ -42,6 +49,11 @@ export interface WorkbenchStore {
   getTask(taskId: string): Promise<Task | undefined>;
   upsertTask(task: Task): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
+  getSessionBoard(backendId: string): Promise<SessionBoardState>;
+  moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState>;
+  getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>>;
+  updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization>;
+  deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]>;
   appendEvent(taskId: string, event: AgentEvent): Promise<void>;
   listEvents(taskId: string): Promise<AgentEvent[]>;
   appendDiff(snapshot: DiffSnapshot): Promise<void>;
@@ -62,6 +74,8 @@ export function emptyStore(): StoreData {
     approvals: [],
     diffs: [],
     snapshots: [],
+    sessionBoards: {},
+    sessionCustomizations: {},
   };
 }
 
@@ -125,6 +139,19 @@ export class LocalStore implements WorkbenchStore {
     return (await this.read()).tasks.find((task) => task.id === taskId);
   }
 
+  async getSessionBoard(backendId: string): Promise<SessionBoardState> {
+    await this.writeQueue;
+    return (await this.read()).sessionBoards[backendId] ?? { todo: [], doing: [], done: [] };
+  }
+
+  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState> {
+    return this.mutate((data) => {
+      const board = moveSessionOnBoard(data.sessionBoards[move.backendId] ?? { todo: [], doing: [], done: [] }, sessionIds, move);
+      data.sessionBoards[move.backendId] = board;
+      return board;
+    });
+  }
+
   async upsertTask(task: Task): Promise<Task> {
     return this.mutate((data) => {
       const index = data.tasks.findIndex((item) => item.id === task.id);
@@ -137,6 +164,21 @@ export class LocalStore implements WorkbenchStore {
     });
   }
 
+  async getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>> {
+    await this.writeQueue;
+    return (await this.read()).sessionCustomizations[backendId] ?? {};
+  }
+
+  async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
+    return this.mutate((data) => {
+      const entries = data.sessionCustomizations[input.backendId] ??= {};
+      const next = mergeSessionCustomization(entries[input.sessionId] ?? {}, input);
+      if (Object.keys(next).length) entries[input.sessionId] = next;
+      else delete entries[input.sessionId];
+      return next;
+    });
+  }
+
   async deleteTask(taskId: string): Promise<void> {
     await this.mutate((data) => {
       data.tasks = data.tasks.filter((task) => task.id !== taskId);
@@ -144,6 +186,23 @@ export class LocalStore implements WorkbenchStore {
       data.diffs = data.diffs.filter((diff) => diff.taskId !== taskId);
       data.approvals = data.approvals.filter((approval) => approval.taskId !== taskId);
       data.snapshots = (data.snapshots ?? []).filter((snapshot) => snapshot.taskId !== taskId);
+    });
+  }
+
+  async deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]> {
+    return this.mutate((data) => {
+      const ids = new Set(sessionIds);
+      const taskIds = new Set(data.tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id)).map((task) => task.id));
+      data.tasks = data.tasks.filter((task) => !taskIds.has(task.id));
+      for (const id of taskIds) delete data.events[id];
+      data.diffs = data.diffs.filter((item) => !taskIds.has(item.taskId));
+      data.approvals = data.approvals.filter((item) => !taskIds.has(item.taskId));
+      data.snapshots = data.snapshots.filter((item) => !taskIds.has(item.taskId));
+      const board = data.sessionBoards[backendId];
+      if (board) for (const column of ["todo", "doing", "done"] as const) board[column] = board[column].filter((id) => !ids.has(id));
+      const preferences = data.sessionCustomizations[backendId];
+      if (preferences) for (const id of ids) delete preferences[id];
+      return [...taskIds];
     });
   }
 
@@ -329,6 +388,8 @@ export function normalizeStore(data: Partial<StoreData>): StoreData {
     projects: Array.isArray(data.projects) ? data.projects : [],
     snapshots: Array.isArray(data.snapshots) ? data.snapshots : [],
     tasks: Array.isArray(data.tasks) ? data.tasks : [],
+    sessionBoards: data.sessionBoards && typeof data.sessionBoards === "object" && !Array.isArray(data.sessionBoards) ? data.sessionBoards : {},
+    sessionCustomizations: data.sessionCustomizations && typeof data.sessionCustomizations === "object" && !Array.isArray(data.sessionCustomizations) ? data.sessionCustomizations : {},
   };
 }
 

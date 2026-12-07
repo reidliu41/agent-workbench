@@ -1,0 +1,30 @@
+export const TERMINAL_SCROLLBACK = 50_000;
+
+// Keep the browser palette and the colors reported to native CLIs identical.
+export const TERMINAL_THEME = {
+  background: "#101415",
+  foreground: "#e7e2d7",
+  cursor: "#d7ff7a",
+  cursorAccent: "#101415",
+  selectionBackground: "#3a453d",
+  selectionInactiveBackground: "#303a34",
+  scrollbarSliderBackground: "#59665d80",
+  scrollbarSliderHoverBackground: "#7d927faa",
+  scrollbarSliderActiveBackground: "#a7c58eb3",
+  black: "#151a1d",
+  red: "#ff776d",
+  green: "#9be564",
+  yellow: "#ffd866",
+  blue: "#7aa2ff",
+  magenta: "#d99cff",
+  cyan: "#68d8ef",
+  white: "#e7e2d7",
+  brightBlack: "#88958f",
+  brightRed: "#ff9a8f",
+  brightGreen: "#b8ff8d",
+  brightYellow: "#ffe88a",
+  brightBlue: "#9bb8ff",
+  brightMagenta: "#f0a7ff",
+  brightCyan: "#8eeaff",
+  brightWhite: "#ffffff",
+};

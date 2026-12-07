@@ -1,0 +1,83 @@
+import React, { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { questionPreview, type TerminalQuestionEntry } from "./terminalQuestions";
+
+export function TerminalQuestionNavigator({ questions, open, loading, error, onToggle, onJump, actions, enabled = true }: {
+  questions: TerminalQuestionEntry[];
+  open: boolean;
+  loading: boolean;
+  error?: string;
+  onToggle: (open: boolean) => void;
+  onJump: (id: string) => boolean;
+  actions?: React.ReactNode;
+  enabled?: boolean;
+}): React.JSX.Element {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const hideTimer = useRef<number | undefined>(undefined);
+  const tooltipId = useId();
+  const panelId = useId();
+  const [selected, setSelected] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const [tooltip, setTooltip] = useState<{ question: TerminalQuestionEntry; top: number; right: number; width: number }>();
+
+  function keepTooltip(): void {
+    if (hideTimer.current !== undefined) window.clearTimeout(hideTimer.current);
+  }
+  function hideTooltip(): void {
+    keepTooltip();
+    hideTimer.current = window.setTimeout(() => setTooltip(undefined), 120);
+  }
+  function showTooltip(question: TerminalQuestionEntry, element: HTMLElement): void {
+    keepTooltip();
+    const rect = element.getBoundingClientRect();
+    const width = Math.min(460, Math.max(200, rect.left - 28));
+    const right = Math.min(window.innerWidth - width - 12, window.innerWidth - rect.left + 12);
+    setTooltip({ question, width, right, top: Math.max(12, Math.min(rect.top, window.innerHeight - 372)) });
+  }
+
+  useEffect(() => {
+    if (!open) { setTooltip(undefined); return; }
+    const outside = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node) && !tooltipRef.current?.contains(event.target as Node)) onToggle(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open, onToggle]);
+  useEffect(() => () => { if (hideTimer.current !== undefined) window.clearTimeout(hideTimer.current); }, []);
+
+  return (
+    <div className="terminal-question-navigator" ref={containerRef} onKeyDown={(event) => {
+      if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); onToggle(false); }
+    }}>
+      <div className="terminal-question-actions">
+        {actions}
+        {enabled ? <button aria-label="Question navigator" aria-controls={panelId} aria-expanded={open} className="terminal-question-toggle"
+          onClick={() => onToggle(!open)} title="问题目录" type="button">☷</button> : null}
+      </div>
+      {open ? <section aria-label="问题目录" className="terminal-question-panel" id={panelId}>
+        <header><strong>问题目录</strong><small>{questions.length}</small><button aria-label="Close question navigator" onClick={() => onToggle(false)} type="button">×</button></header>
+        {notice ? <p className="terminal-question-notice" role="status">{notice}</p> : null}
+        {error ? <p className="terminal-question-notice" role="alert">{error}</p> : null}
+        <div className="terminal-question-list" onScroll={() => setTooltip(undefined)}>
+          {questions.map((question, index) => <button aria-current={selected === question.id ? "location" : undefined}
+            aria-describedby={tooltip?.question.id === question.id ? tooltipId : undefined} className={`terminal-question-row ${question.available ? "" : "unavailable"}`}
+            key={question.id} onMouseEnter={(event) => showTooltip(question, event.currentTarget)} onMouseLeave={hideTooltip}
+            onFocus={(event) => showTooltip(question, event.currentTarget)} onBlur={hideTooltip}
+            onClick={() => {
+              if (onJump(question.id)) { setSelected(question.id); setNotice(undefined); setTooltip(undefined); }
+              else setNotice("这条问题尚未显示，或已超出当前终端保留的历史范围。");
+            }} type="button">
+            <small>{String(index + 1).padStart(2, "0")}</small><span>{questionPreview(question.text)}</span>
+          </button>)}
+          {!questions.length ? <p className="terminal-question-empty">{loading ? "正在加载问题…" : "还没有已发送的问题"}</p> : null}
+        </div>
+      </section> : null}
+      {open && tooltip ? createPortal(<div className="terminal-question-tooltip" id={tooltipId} onMouseEnter={keepTooltip} onMouseLeave={hideTooltip}
+        ref={tooltipRef} role="tooltip" style={{ top: tooltip.top, right: tooltip.right, width: tooltip.width }}>
+        <strong>完整问题</strong><div>{tooltip.question.text}</div>
+        {!tooltip.question.available ? <small>此问题暂未匹配到当前终端历史</small> : null}
+      </div>, document.body) : null}
+    </div>
+  );
+}

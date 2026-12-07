@@ -1,0 +1,80 @@
+import type { IBuffer } from "@xterm/xterm";
+import type { SessionQuestion } from "@agent-workbench/protocol";
+import { cleanQuestionText } from "@agent-workbench/protocol";
+
+interface PromptBlock { line: number; text: string; shaded: boolean; }
+
+export interface TerminalQuestionEntry extends SessionQuestion { available: boolean; }
+
+function normalizeQuestion(text: string): string {
+  return cleanQuestionText(text).normalize("NFKC").replace(/\s+/gu, "");
+}
+
+// Codex renders committed user messages as shaded blocks prefixed with ›.
+// Match against saved questions, not keystrokes, and exclude the live composer.
+export function locateTerminalQuestions(buffer: IBuffer, questions: SessionQuestion[]): Map<string, number> {
+  const blocks: PromptBlock[] = [];
+  const cursor = buffer.baseY + buffer.cursorY;
+  for (let row = 0; row < buffer.length; row++) {
+    const line = buffer.getLine(row);
+    if (line?.isWrapped || !/^\s*[›❯>]/u.test(line?.translateToString(false, 0, 4) ?? "")) continue;
+    const text = line?.translateToString(true) ?? "";
+    const prefix = /^\s*[›❯>]\s?(.*)$/u.exec(text);
+    if (!prefix) continue;
+    const firstCell = line?.getCell(0);
+    const background = firstCell && !firstCell.isBgDefault() ? `${firstCell.getBgColorMode()}:${firstCell.getBgColor()}` : undefined;
+    let content = prefix[1] ?? "";
+    let end = row + 1;
+    for (; end < buffer.length; end++) {
+      const continuation = buffer.getLine(end);
+      const next = continuation?.translateToString(true) ?? "";
+      const cell = continuation?.getCell(0);
+      const sameBackground = background && cell && !cell.isBgDefault() && `${cell.getBgColorMode()}:${cell.getBgColor()}` === background;
+      if (/^\s*[›❯>]\s/u.test(next) && !continuation?.isWrapped) break;
+      if (background ? !sameBackground : !continuation?.isWrapped && (!next.trim() || !/^\s{2}/u.test(next))) break;
+      content += `\n${next.trimStart()}`;
+      if (content.length > 32_000) break;
+    }
+    // The current draft can look exactly like an earlier submitted question.
+    if (row <= cursor && cursor < end) continue;
+    const normalized = normalizeQuestion(content);
+    if (normalized) blocks.push({ line: row, text: normalized, shaded: Boolean(background) });
+  }
+  const hasShadedPrompts = blocks.some((block) => block.shaded);
+  const result = new Map<string, number>();
+  let before = blocks.length;
+  for (let questionIndex = questions.length - 1; questionIndex >= 0; questionIndex--) {
+    const question = questions[questionIndex]!;
+    const text = normalizeQuestion(question.text);
+    if (!text) continue;
+    let best = -1;
+    let bestScore = 0;
+    for (let blockIndex = before - 1; blockIndex >= 0; blockIndex--) {
+      const block = blocks[blockIndex]!;
+      if (hasShadedPrompts && !block.shaded) continue;
+      let common = 0;
+      const limit = Math.min(text.length, block.text.length, 512);
+      while (common < limit && text[common] === block.text[common]) common++;
+      const exact = text === block.text;
+      const score = exact ? 10_000 + common : common >= 12 && common === limit ? common : 0;
+      if (score > bestScore) { best = blockIndex; bestScore = score; }
+    }
+    if (best !== -1) {
+      result.set(question.id, blocks[best]!.line);
+      before = best;
+    }
+  }
+  return result;
+}
+
+const graphemes = new Intl.Segmenter("zh", { granularity: "grapheme" });
+
+export function questionPreview(text: string): string {
+  let preview = "";
+  let count = 0;
+  for (const { segment } of graphemes.segment(cleanQuestionText(text).replace(/\s+/gu, " "))) {
+    if (count++ === 10) return `${preview}…`;
+    preview += segment;
+  }
+  return preview;
+}

@@ -2,12 +2,17 @@ import Database from "better-sqlite3";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
+import { moveSessionOnBoard, mergeSessionCustomization } from "@agent-workbench/protocol";
 import type {
   AgentEvent,
   ApprovalRequest,
   DiffSnapshot,
   Project,
   SessionSnapshot,
+  SessionBoardState,
+  MoveSessionBoardRequest,
+  SessionCustomization,
+  UpdateSessionCustomizationRequest,
   Task,
 } from "@agent-workbench/protocol";
 import { defaultStorePath, type LocalStoreHealth, parseStore, type WorkbenchStore } from "./localStore.js";
@@ -117,6 +122,21 @@ export class SqliteStore implements WorkbenchStore {
     return task;
   }
 
+  async getSessionBoard(backendId: string): Promise<SessionBoardState> {
+    const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(`session_board:${backendId}`) as { value: string } | undefined;
+    return row ? parseJson<SessionBoardState>(row.value) : { todo: [], doing: [], done: [] };
+  }
+
+  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState> {
+    return this.open().transaction(() => {
+      const key = `session_board:${move.backendId}`;
+      const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
+      const board = moveSessionOnBoard(row ? parseJson<SessionBoardState>(row.value) : { todo: [], doing: [], done: [] }, sessionIds, move);
+      this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, JSON.stringify(board));
+      return board;
+    })();
+  }
+
   async deleteTask(taskId: string): Promise<void> {
     const db = this.open();
     const remove = db.transaction(() => {
@@ -127,6 +147,52 @@ export class SqliteStore implements WorkbenchStore {
       db.prepare("DELETE FROM snapshots WHERE task_id = ?").run(taskId);
     });
     remove();
+  }
+
+  async getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>> {
+    const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(`session_customizations:${backendId}`) as { value: string } | undefined;
+    return row ? parseJson<Record<string, SessionCustomization>>(row.value) : {};
+  }
+
+  async deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]> {
+    const ids = new Set(sessionIds);
+    return this.open().transaction(() => {
+      const db = this.open();
+      const tasks = (db.prepare("SELECT json FROM tasks").all() as JsonRow[]).map((row) => parseJson<Task>(row.json));
+      const taskIds = tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id)).map((task) => task.id);
+      for (const id of taskIds) {
+        db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+        for (const table of ["events", "approvals", "diffs", "snapshots"]) db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
+      }
+      const boardKey = `session_board:${backendId}`;
+      const boardRow = db.prepare("SELECT value FROM meta WHERE key = ?").get(boardKey) as { value: string } | undefined;
+      if (boardRow) {
+        const board = parseJson<SessionBoardState>(boardRow.value);
+        for (const column of ["todo", "doing", "done"] as const) board[column] = board[column].filter((id) => !ids.has(id));
+        db.prepare("UPDATE meta SET value = ? WHERE key = ?").run(JSON.stringify(board), boardKey);
+      }
+      const preferenceKey = `session_customizations:${backendId}`;
+      const preferenceRow = db.prepare("SELECT value FROM meta WHERE key = ?").get(preferenceKey) as { value: string } | undefined;
+      if (preferenceRow) {
+        const preferences = parseJson<Record<string, SessionCustomization>>(preferenceRow.value);
+        for (const id of ids) delete preferences[id];
+        db.prepare("UPDATE meta SET value = ? WHERE key = ?").run(JSON.stringify(preferences), preferenceKey);
+      }
+      return taskIds;
+    })();
+  }
+
+  async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
+    return this.open().transaction(() => {
+      const key = `session_customizations:${input.backendId}`;
+      const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
+      const entries = row ? parseJson<Record<string, SessionCustomization>>(row.value) : {};
+      const next = mergeSessionCustomization(entries[input.sessionId] ?? {}, input);
+      if (Object.keys(next).length) entries[input.sessionId] = next;
+      else delete entries[input.sessionId];
+      this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, JSON.stringify(entries));
+      return next;
+    })();
   }
 
   async appendEvent(taskId: string, event: AgentEvent): Promise<void> {
@@ -230,6 +296,12 @@ export class SqliteStore implements WorkbenchStore {
         }
         for (const snapshot of data.snapshots) {
           snapshotStmt.run(snapshot.id, snapshot.taskId, snapshot.createdAt, JSON.stringify(snapshot));
+        }
+        for (const [backendId, board] of Object.entries(data.sessionBoards)) {
+          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_board:${backendId}`, JSON.stringify(board));
+        }
+        for (const [backendId, entries] of Object.entries(data.sessionCustomizations)) {
+          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_customizations:${backendId}`, JSON.stringify(entries));
         }
         db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legacy_imported_from', ?)").run(this.legacyJsonPath);
       });
