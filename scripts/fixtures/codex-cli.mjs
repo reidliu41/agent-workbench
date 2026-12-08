@@ -10,7 +10,7 @@ const read = () => JSON.parse(readFileSync(statePath, "utf8"));
 const write = (state) => writeFileSync(statePath, JSON.stringify(state));
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
-  console.log("codex-cli native-smoke");
+  console.log("codex-cli 0.174.0");
 } else if (args[0] === "delete") {
   const id = args[1];
   const state = read();
@@ -29,6 +29,9 @@ if (args.includes("--version")) {
   state.threads = state.threads.filter((thread) => !removed.has(thread.id));
   write(state);
   console.log(`Deleted session ${id}.`);
+} else if (args[0] === "app-server" && args[1] === "daemon") {
+  // This fixture has no managed daemon; the gateway must use native defaults.
+  process.exit(0);
 } else if (args[0] === "app-server") {
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {
@@ -82,9 +85,27 @@ if (args.includes("--version")) {
   }
   log({ kind: "tty.start", id, cwd: process.cwd(), args, forceColor: process.env.FORCE_COLOR, colorTerm: process.env.COLORTERM });
   process.stdin.setRawMode?.(true);
-  const alternateScreen = args.includes("--no-alt-screen") ? "" : "\x1b[?1049h";
+  // Legacy stream fixtures exercise normal-buffer history independently of the
+  // real fullscreen Codex UI, which is checked against the installed CLI.
+  const alternateScreen = "";
   process.stdout.write(`${alternateScreen}\x1b[2J\x1b[HSESSION ${id}\r\n\x1b[32mNATIVE COLOR\x1b[0m\r\n> \x1b[6n\x1b[8$p\x1b[?1007$p\x1b]10;?\x07\x1b]11;?\x07`);
   let commandInput = "";
+  let scrollBenchmark = false;
+  let scrollOffset = 6000;
+  let scrollExpanded = false;
+  let scrollDraft = "";
+  let scrollReset = 0;
+  function drawScrollBenchmark() {
+    const rows = process.stdout.rows || 30;
+    const lines = [`SCROLL_OFFSET=${scrollOffset} RESET=${scrollReset}`, `${scrollExpanded ? "▾" : "▸"} Worked for sample task`];
+    for (let row = lines.length; row < rows - 2; row++) {
+      const number = String(scrollOffset + row).padStart(5, "0");
+      lines.push(`\x1b[32mHistory ${number}\x1b[0m  \x1b[1;38;2;104;216;239mSample output\x1b[0m  ${scrollExpanded ? "Expanded sample details" : "Completed sample response"}`);
+    }
+    lines.push(`› ${scrollDraft}`, scrollOffset < 9000 ? "Find · ctrl+p older · ctrl+n newer · esc latest" : "Ask Codex to do anything");
+    process.stdout.write(`\x1b[?25l\x1b[H\x1b[2J${lines.join("\r\n")}`);
+  }
+  process.stdout.on("resize", () => { if (scrollBenchmark) drawScrollBenchmark(); });
   function writeQuestion(text, index) {
     appendFileSync(thread.path, `${JSON.stringify({ type: "event_msg", timestamp: new Date().toISOString(), payload: { type: "user_message", message: text } })}\n`);
     const displayed = text.replace(/^<image[^>]*>\s*\[Image #1\]\s*/u, "");
@@ -96,8 +117,40 @@ if (args.includes("--version")) {
     log({ kind: "tty.input", id, data });
     if (/\x1b\[\d+;\d+R|\x1b\[\??\d+;\d+\$y|\x1b\](?:10|11);rgb:/.test(data)) return;
     if (data.includes("\x03")) process.exit(0);
+    if (data === "AW_SCROLL_BENCH\r") {
+      scrollBenchmark = true;
+      scrollReset++;
+      scrollOffset = 6000; scrollExpanded = false; scrollDraft = "";
+      process.stdout.write("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h");
+      drawScrollBenchmark();
+      return;
+    }
+    if (scrollBenchmark) {
+      if (data === "AW_SCROLL_OFF\r") {
+        scrollBenchmark = false;
+        process.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?1049l\x1b[?25h\r\nSCROLL_BENCH_ENDED\r\n");
+        return;
+      }
+      for (const match of data.matchAll(/\x1b\[<(\d+);\d+;(\d+)([Mm])/g)) {
+        const button = Number(match[1]);
+        if (match[3] !== "M") continue;
+        if ((button & 0x40) !== 0) scrollOffset = Math.max(0, Math.min(9000, scrollOffset + (button & 1 ? 1 : -1)));
+        else if (button === 0 && Number(match[2]) === 2) scrollExpanded = !scrollExpanded;
+      }
+      if (data.includes("\x1b[1;5F") || data === "\x1b") scrollOffset = 9000;
+      scrollDraft += data.replace(/\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[\d;]*[A-Za-z]|\x1bO[A-Z]|\x1b/g, "");
+      drawScrollBenchmark();
+      return;
+    }
     process.stdout.write(data.replaceAll("\r", "\r\n> ").replaceAll("\x1b[13;2u", "\r\n  "));
     commandInput += data;
+    const clipboard = commandInput.match(/^AW_CLIPBOARD(_ST)? ([^\r]*)\r$/);
+    if (clipboard) {
+      const sequence = `\x1b]52;${clipboard[2]}${clipboard[1] ? "\x1b\\" : "\x07"}`;
+      // Split inside the payload to exercise the streaming OSC parser.
+      process.stdout.write(sequence.slice(0, 10));
+      setTimeout(() => process.stdout.write(sequence.slice(10)), 5);
+    }
     if (commandInput.endsWith("AW_QUESTIONS\r")) {
       for (let index = 0; index < 36; index++) {
         const text = index === 3 ? "这是一个完整的多行问题，第一行不能丢。\n第二行还有需要检查的内容。".repeat(12)
@@ -119,9 +172,18 @@ if (args.includes("--version")) {
       }
       process.stdout.write("\r\n> ");
     }
+    if (commandInput.endsWith("AW_LONG_HISTORY\r")) {
+      process.stdout.write(Array.from({ length: 10000 }, (_, line) => `\r\n\x1b[32mLONG_HISTORY_${line}\x1b[0m \x1b[1;38;2;104;216;239mSample output\x1b[0m`).join("") + "\r\n> ");
+    }
     if (commandInput.endsWith("AW_APPEND\r")) {
       for (let line = 0; line < 20; line++) process.stdout.write(`\r\nLIVE_APPEND_${String(line).padStart(3, "0")}`);
       process.stdout.write("\r\n> ");
+    }
+    if (commandInput.endsWith("AW_MOUSE\r")) {
+      process.stdout.write("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[HMOUSE_CONTROL");
+    }
+    if (commandInput.endsWith("AW_MOUSE_OFF\r")) {
+      process.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[2J\x1b[HMOUSE_DISABLED");
     }
     if (data.includes("\r")) commandInput = "";
   });

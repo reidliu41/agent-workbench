@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
 import { ProjectShellPanel } from "./ProjectShellPanel";
+import { PromptLibrary } from "./PromptLibrary";
 import { SessionSummary } from "./SessionSummary";
 import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
+import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
 import { useTerminalSession } from "./useTerminalSession";
 
 const shellWidthKey = "agent-workbench.project-terminal-width";
@@ -32,7 +34,7 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   const [questionsOpen, setQuestionsOpen] = useState(false);
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
-  const { containerRef, connectionRef, status, error, isAtBottom, questionEntries } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated });
+  const { containerRef, connectionRef, status, error, isAtBottom, questionEntries, clipboardState } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated });
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
   const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
 
@@ -109,6 +111,10 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
         <nav className="session-tabs native-session-controls" aria-label="Session tabs">
           <button aria-current="page" className="selected" onClick={() => connectionRef.current?.focus()} type="button">Agent CLI</button>
           <div className="native-agent-controls">
+            <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content) => {
+              if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
+              connectionRef.current.insertPrompt(content);
+            }} />
             <span className={`terminal-status ${status}`}>{status}</span>
             <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Resume" : "Reconnect"}</button>
             <button className="danger compact-button" disabled={status !== "running"} onClick={() => connectionRef.current?.stop()} type="button">Stop</button>
@@ -118,6 +124,7 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
         {error ? <div className="error" role="alert">{error}</div> : null}
         <div aria-label="Session terminal output" className="native-terminal-output">
           <div className="native-terminal-surface" ref={containerRef} />
+          <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
           <TerminalQuestionNavigator enabled={task.backendId === "codex"} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
             actions={<div aria-label="Terminal zoom" className="terminal-zoom-controls">

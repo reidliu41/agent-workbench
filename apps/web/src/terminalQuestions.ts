@@ -12,10 +12,11 @@ function normalizeQuestion(text: string): string {
 
 // Codex renders committed user messages as shaded blocks prefixed with ›.
 // Match against saved questions, not keystrokes, and exclude the live composer.
-export function locateTerminalQuestions(buffer: IBuffer, questions: SessionQuestion[]): Map<string, number> {
+export function locateTerminalQuestions(buffer: IBuffer, questions: SessionQuestion[], options: { endLine?: number; cursorLine?: number } = {}): Map<string, number> {
   const blocks: PromptBlock[] = [];
-  const cursor = buffer.baseY + buffer.cursorY;
-  for (let row = 0; row < buffer.length; row++) {
+  const cursor = options.cursorLine ?? buffer.baseY + buffer.cursorY;
+  const endLine = Math.min(buffer.length, options.endLine ?? buffer.length);
+  for (let row = 0; row < endLine; row++) {
     const line = buffer.getLine(row);
     if (line?.isWrapped || !/^\s*[›❯>]/u.test(line?.translateToString(false, 0, 4) ?? "")) continue;
     const text = line?.translateToString(true) ?? "";
@@ -25,7 +26,7 @@ export function locateTerminalQuestions(buffer: IBuffer, questions: SessionQuest
     const background = firstCell && !firstCell.isBgDefault() ? `${firstCell.getBgColorMode()}:${firstCell.getBgColor()}` : undefined;
     let content = prefix[1] ?? "";
     let end = row + 1;
-    for (; end < buffer.length; end++) {
+    for (; end < endLine; end++) {
       const continuation = buffer.getLine(end);
       const next = continuation?.translateToString(true) ?? "";
       const cell = continuation?.getCell(0);

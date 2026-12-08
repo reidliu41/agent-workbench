@@ -149,7 +149,7 @@ try {
   await waitFor(async () => (await events()).filter((event) => event.kind === "tty.input")
     .flatMap((event) => [...event.data.matchAll(/\x1b\](?:10|11);rgb:[\da-f/]+/g)]).length === 2, "native foreground/background color replies");
   const nativeStart = (await events()).find((event) => event.kind === "tty.start");
-  assert.ok(nativeStart.args.includes("--no-alt-screen"), "Codex must retain normal terminal scrollback");
+  assert.equal(nativeStart.args.includes("--no-alt-screen"), false, "do not disable native transcript disclosure");
   assert.equal(nativeStart.args.includes("--remote"), false, "without a daemon, keep Codex's normal startup behavior");
   assert.equal(nativeStart.args.includes("-c"), false, "a renderer override must not force a private backend during daemon startup");
   assert.equal(nativeStart.forceColor, "3", "Codex must receive truecolor support");
@@ -165,8 +165,14 @@ try {
   const other = await request("/api/native-sessions/open", { backendId: "codex", sessionId: threads[1].id });
   await attach(other);
   const sharedStart = (await events()).find((event) => event.kind === "tty.start" && event.id === threads[1].id);
-  assert.deepEqual(sharedStart.args.slice(0, 2), ["--remote", `unix://${daemonSocket}`], "attach to the advertised shared backend explicitly");
-  assert.ok(sharedStart.args.includes("tui.terminal_resize_reflow_max_rows=50000"), "explicit attachment must retain the long terminal replay setting");
+  assert.equal(sharedStart.args[0], "--remote", "attach to the shared backend explicitly");
+  const uiSocket = sharedStart.args[1].replace(/^unix:\/\//, "");
+  assert.notEqual(uiSocket, daemonSocket, "native history uses the connection-scoped compatibility bridge");
+  assert.ok((await stat(uiSocket)).isSocket());
+  assert.equal((await stat(dirname(uiSocket))).mode & 0o077, 0, "the UI compatibility socket directory must be private");
+  for (const setting of ["tui.fullscreen_transcript=true", "tui.collapse_turn_details=true", 'tui.alternate_screen="always"']) {
+    assert.ok(sharedStart.args.includes(setting), `native transcript preference: ${setting}`);
+  }
   assert.equal((await events()).filter((event) => event.kind === "tty.start").length, 2);
   await request(`/api/sessions/${task.id}`, { notes: "Keep native notes" }, "PATCH");
   assert.equal((await request("/api/native-sessions/open", { backendId: "codex", sessionId: threads[0].id })).notes, "Keep native notes");
@@ -214,6 +220,16 @@ try {
   const restoredHistory = await attach(task, "terminal", 100, 30, "HISTORY_299");
   assert.ok(restoredHistory.output.includes("HISTORY_000") && restoredHistory.output.includes("HISTORY_299"), "reattaching must retain history beyond the visible screen");
   assert.ok(restoredHistory.output.includes("38;2;104;216;239"), "history snapshots must retain RGB highlights");
+  a.socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data: "AW_MOUSE\r" }));
+  await waitFor(() => a.output.includes("MOUSE_CONTROL"), "fullscreen mouse controls");
+  const restoredMouse = await attach(task, "terminal", 100, 30, "MOUSE_CONTROL");
+  assert.ok(restoredMouse.output.includes("\x1b[?1049h"), "reattach must restore the alternate screen");
+  assert.ok(restoredMouse.output.includes("\x1b[?1000h"), "reattach must restore native mouse tracking");
+  assert.ok(restoredMouse.output.includes("\x1b[?1006h"), "reattach must restore SGR mouse coordinates omitted by SerializeAddon");
+  a.socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data: "AW_MOUSE_OFF\r" }));
+  await waitFor(() => a.output.includes("MOUSE_DISABLED"), "disabled mouse protocol");
+  const disabledMouse = await attach(task, "terminal", 100, 30, "MOUSE_DISABLED");
+  assert.equal(disabledMouse.output.includes("\x1b[?1006h"), false, "do not reactivate a mouse encoding disabled by the CLI");
   await request(`/api/sessions/${task.id}`, undefined, "DELETE");
   assert.ok((await stat(project)).isDirectory(), "removing a binding must preserve the native project directory");
   assert.equal(JSON.parse(await readFile(statePath, "utf8")).threads.some((thread) => thread.id === threads[0].id), true, "removing a binding must preserve Codex history");

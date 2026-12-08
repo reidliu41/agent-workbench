@@ -2,7 +2,8 @@ import Database from "better-sqlite3";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { moveSessionOnBoard, mergeSessionCustomization } from "@agent-workbench/protocol";
+import { randomUUID } from "node:crypto";
+import { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, moveSessionOnBoard, mergeSessionCustomization } from "@agent-workbench/protocol";
 import type {
   AgentEvent,
   ApprovalRequest,
@@ -14,6 +15,10 @@ import type {
   SessionCustomization,
   UpdateSessionCustomizationRequest,
   Task,
+  SavedPrompt,
+  SavePromptRequest,
+  SessionGraphState,
+  SessionGraphOperation,
 } from "@agent-workbench/protocol";
 import { defaultStorePath, type LocalStoreHealth, parseStore, type WorkbenchStore } from "./localStore.js";
 
@@ -36,6 +41,11 @@ export class SqliteStore implements WorkbenchStore {
       CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS prompts (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        json TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY,
@@ -81,6 +91,46 @@ export class SqliteStore implements WorkbenchStore {
     if (!existed) {
       await this.importLegacyJsonIfPresent();
     }
+  }
+
+  async getSessionGraph(backendId: string): Promise<SessionGraphState> {
+    const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(`session_graph:${backendId}`) as { value: string } | undefined;
+    return normalizeSessionGraph(row ? parseJson<SessionGraphState>(row.value) : emptySessionGraph());
+  }
+
+  async updateSessionGraph(backendId: string, operation: SessionGraphOperation, sessionIds: string[], revision: number): Promise<SessionGraphState> {
+    return this.open().transaction(() => {
+      const key = `session_graph:${backendId}`;
+      const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
+      const graph = updateSessionGraph(row ? parseJson<SessionGraphState>(row.value) : emptySessionGraph(), operation, sessionIds, revision, { id: randomUUID(), now: new Date().toISOString() });
+      this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, JSON.stringify(graph));
+      return graph;
+    })();
+  }
+
+  async listPrompts(): Promise<SavedPrompt[]> {
+    return (this.open().prepare("SELECT json FROM prompts ORDER BY created_at, rowid").all() as JsonRow[]).map((row) => parseJson<SavedPrompt>(row.json));
+  }
+
+  async createPrompt(input: SavePromptRequest): Promise<SavedPrompt> {
+    const now = new Date().toISOString();
+    const prompt = { ...input, id: randomUUID(), createdAt: now, updatedAt: now };
+    this.open().prepare("INSERT INTO prompts (id, created_at, json) VALUES (?, ?, ?)").run(prompt.id, now, JSON.stringify(prompt));
+    return prompt;
+  }
+
+  async updatePrompt(id: string, input: SavePromptRequest): Promise<SavedPrompt | undefined> {
+    return this.open().transaction(() => {
+      const row = this.open().prepare("SELECT json FROM prompts WHERE id = ?").get(id) as JsonRow | undefined;
+      if (!row) return undefined;
+      const prompt = { ...parseJson<SavedPrompt>(row.json), ...input, updatedAt: new Date().toISOString() };
+      this.open().prepare("UPDATE prompts SET json = ? WHERE id = ?").run(JSON.stringify(prompt), id);
+      return prompt;
+    })();
+  }
+
+  async deletePrompt(id: string): Promise<boolean> {
+    return this.open().prepare("DELETE FROM prompts WHERE id = ?").run(id).changes > 0;
   }
 
   async listProjects(): Promise<Project[]> {
@@ -178,6 +228,9 @@ export class SqliteStore implements WorkbenchStore {
         for (const id of ids) delete preferences[id];
         db.prepare("UPDATE meta SET value = ? WHERE key = ?").run(JSON.stringify(preferences), preferenceKey);
       }
+      const graphKey = `session_graph:${backendId}`;
+      const graphRow = db.prepare("SELECT value FROM meta WHERE key = ?").get(graphKey) as { value: string } | undefined;
+      if (graphRow) db.prepare("UPDATE meta SET value = ? WHERE key = ?").run(JSON.stringify(removeGraphSessions(parseJson<SessionGraphState>(graphRow.value), ids)), graphKey);
       return taskIds;
     })();
   }
@@ -302,6 +355,12 @@ export class SqliteStore implements WorkbenchStore {
         }
         for (const [backendId, entries] of Object.entries(data.sessionCustomizations)) {
           db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_customizations:${backendId}`, JSON.stringify(entries));
+        }
+        for (const prompt of data.prompts) {
+          db.prepare("INSERT OR IGNORE INTO prompts (id, created_at, json) VALUES (?, ?, ?)").run(prompt.id, prompt.createdAt, JSON.stringify(prompt));
+        }
+        for (const [backendId, graph] of Object.entries(data.sessionGraphs)) {
+          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_graph:${backendId}`, JSON.stringify(graph));
         }
         db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legacy_imported_from', ?)").run(this.legacyJsonPath);
       });

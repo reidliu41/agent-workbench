@@ -10,13 +10,18 @@ import * as pty from "node-pty";
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { codexResumeArgs } from "./codexTerminal.js";
+import { CodexHistoryBridge } from "./codexHistoryBridge.js";
+import { trackMouseEncoding } from "./terminalMouseEncoding.js";
+import { ShellInputrc } from "./shellInputrc.js";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
-import { SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
+import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
 import { EventBus, GitClient, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
+  SavePromptRequest,
+  UpdateSessionGraphRequest,
   AddProjectChangesRequest,
   ApplySessionRequest,
   CommitProjectRequest,
@@ -103,6 +108,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
 
   const app = Fastify({ logger: options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1" });
   await app.register(websocket);
+  app.addHook("onClose", () => terminals.close());
 
   app.setErrorHandler((error, _request, reply) => {
     const normalized = normalizeApiError(error);
@@ -343,6 +349,29 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return orchestrator.importNativeCliSession(params.id, body.backendId, body.sessionId, body.modeId);
   });
 
+  const promptBodySchema = {
+    type: "object", required: ["title", "content"], additionalProperties: false,
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: PROMPT_TITLE_LIMIT, pattern: "\\S", not: { pattern: PROMPT_CONTROL_PATTERN } },
+      content: { type: "string", minLength: 1, maxLength: PROMPT_CONTENT_LIMIT, pattern: "\\S", not: { pattern: PROMPT_CONTROL_PATTERN } },
+    },
+  };
+  app.get("/api/prompts", async () => store.listPrompts());
+  app.post("/api/prompts", { schema: { body: promptBodySchema } }, async (request) => {
+    const input = request.body as SavePromptRequest;
+    return store.createPrompt({ title: input.title.trim(), content: input.content });
+  });
+  app.put("/api/prompts/:id", { schema: { body: promptBodySchema } }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const input = request.body as SavePromptRequest;
+    const prompt = await store.updatePrompt(id, { title: input.title.trim(), content: input.content });
+    return prompt ?? reply.code(404).send({ message: "Prompt not found." });
+  });
+  app.delete("/api/prompts/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    return await store.deletePrompt(id) ? { deleted: true } : reply.code(404).send({ message: "Prompt not found." });
+  });
+
   app.get("/api/tasks", async () => orchestrator.listTasks());
 
   app.get("/api/sessions", async () => orchestrator.listTasks());
@@ -372,6 +401,40 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
 
   const boardBackendSchema = { type: "string", enum: ["codex", "claude", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
+  app.get("/api/session-graph", {
+    schema: { querystring: { type: "object", required: ["backendId"], properties: { backendId: boardBackendSchema } } },
+  }, async (request) => store.getSessionGraph((request.query as { backendId: string }).backendId));
+
+  app.patch("/api/session-graph", {
+    schema: { body: {
+      type: "object", required: ["backendId", "revision", "operation"], additionalProperties: false,
+      properties: {
+        backendId: boardBackendSchema,
+        revision: { type: "integer", minimum: 0 },
+        operation: { type: "object", required: ["type"], additionalProperties: false, properties: {
+          type: { type: "string", enum: ["stack.create", "stack.update", "stack.delete", "dependency.add", "dependency.remove", "positions.update", "layout.reset", "tag.create", "tag.update", "tag.delete", "tags.assign"] },
+          name: { type: "string", minLength: 1, maxLength: 100 },
+          stackId: { type: "string", minLength: 1, maxLength: 512 },
+          tagId: { type: "string", minLength: 1, maxLength: 512 },
+          tagIds: { type: "array", maxItems: 100, items: { type: "string", minLength: 1, maxLength: 512 } },
+          color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+          sessionIds: { type: "array", maxItems: 1000, items: { type: "string", minLength: 1, maxLength: 512 } },
+          source: { type: "string", minLength: 1, maxLength: 512 },
+          target: { type: "string", minLength: 1, maxLength: 512 },
+          positions: { type: "object", maxProperties: 1000, additionalProperties: { type: "object", required: ["x", "y"], additionalProperties: false,
+            properties: { x: { type: "number", minimum: -100000, maximum: 100000 }, y: { type: "number", minimum: -100000, maximum: 100000 } } } },
+        } },
+      },
+    } },
+  }, async (request, reply) => {
+    const { backendId, revision, operation } = request.body as UpdateSessionGraphRequest;
+    const catalog = await orchestrator.listNativeSessions(backendId);
+    try { return await store.updateSessionGraph(backendId, operation, catalog.sessions.map((session) => session.id), revision); }
+    catch (error) {
+      if (error instanceof SessionGraphError) return reply.code(error.statusCode).send({ message: error.message });
+      throw error;
+    }
+  });
   app.patch("/api/native-sessions/customization", {
     schema: { body: {
       type: "object", required: ["backendId", "sessionId"], minProperties: 3, additionalProperties: false,
@@ -965,6 +1028,7 @@ interface TerminalHandle {
   buffer: string[];
   screen: HeadlessTerminal;
   serializer: SerializeAddon;
+  mouseEncoding: () => string;
   channel: "agent" | "project-shell";
   cols: number;
   command: string;
@@ -989,18 +1053,23 @@ interface TerminalHandle {
 
 class TerminalManager {
   private readonly sessions = new Map<string, TerminalHandle>();
+  private readonly codexHistory = new CodexHistoryBridge();
+  private readonly shellInputrc = new ShellInputrc();
 
   constructor(private readonly orchestrator: WorkbenchOrchestrator) {}
+
+  async close(): Promise<void> { await Promise.all([this.codexHistory.close(), this.shellInputrc.close()]); }
 
   async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     const nativeArgs = context.task.workspaceKind === "native" && context.task.backendId === "codex" && context.task.agentSessionId
-      ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId) : undefined;
+      ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, (socket) => this.codexHistory.socket(socket)) : undefined;
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
     const key = terminalKey(taskId, "agent");
     const existing = this.sessions.get(key);
-    const command = normalizeTerminalCommand(size.command, context.task, context.worktreePath);
+    const command = nativeArgs ? [process.env.CODEX_CLI_COMMAND ?? "codex", ...nativeArgs].map(shellQuote).join(" ")
+      : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
     if (existing?.exited) existing.screen.dispose();
     const handle = existing && !existing.exited ? existing : this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
     if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resize(taskId, cols, rows);
@@ -1081,7 +1150,8 @@ class TerminalManager {
     const shell = process.env.SHELL || "/bin/bash";
     const command = process.env.AGENT_WORKBENCH_PROJECT_SHELL_COMMAND?.trim() || `exec ${shellQuote(shell)} -l`;
     if (existing?.exited) existing.screen.dispose();
-    const handle = existing && !existing.exited ? existing : this.start(key, "project-shell", taskId, context.task, context.worktreePath, cols, rows, command);
+    const inputrc = existing && !existing.exited ? undefined : await this.shellInputrc.path();
+    const handle = existing && !existing.exited ? existing : this.start(key, "project-shell", taskId, context.task, context.worktreePath, cols, rows, command, undefined, { INPUTRC: inputrc! });
     if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows);
     await this.attachSocket(taskId, handle, socket);
   }
@@ -1135,11 +1205,11 @@ class TerminalManager {
     handle.process.kill();
   }
 
-  private start(key: string, channel: "agent" | "project-shell", taskId: string, task: Task, cwd: string, cols: number, rows: number, command: string, nativeArgs?: string[]): TerminalHandle {
+  private start(key: string, channel: "agent" | "project-shell", taskId: string, task: Task, cwd: string, cols: number, rows: number, command: string, nativeArgs?: string[], extraEnv: Record<string, string> = {}): TerminalHandle {
     const shell = process.env.SHELL || "/bin/bash";
     const nativeWorkspace = task.workspaceKind === "native";
     const guardedCommand = terminalWorktreeCommand(command, cwd, channel === "project-shell" ? "session worktree" : "isolated worktree", nativeWorkspace);
-    const env = { ...process.env };
+    const env = { ...process.env, ...extraEnv };
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
     const nativeCodex = nativeWorkspace && channel === "agent" && task.backendId === "codex";
@@ -1173,6 +1243,7 @@ class TerminalManager {
       buffer: header ? [header] : [],
       screen,
       serializer,
+      mouseEncoding: trackMouseEncoding(screen),
       channel,
       cols,
       command,
@@ -1243,7 +1314,7 @@ class TerminalManager {
       this.send(socket, {
         type: handle.channel === "project-shell" ? "shell.output" : "terminal.output",
         taskId,
-        data: handle.serializer.serialize({ scrollback: TERMINAL_SCROLLBACK }),
+        data: handle.serializer.serialize({ scrollback: TERMINAL_SCROLLBACK }) + handle.mouseEncoding(),
       });
       handle.subscribers.add(socket);
       resolve();
@@ -1385,8 +1456,7 @@ function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: 
     const sessionId = nativeCodexCliSessionId(task);
     const cd = worktreePath ? ` --cd ${shellQuote(worktreePath)}` : "";
     const executable = shellQuote(process.env.CODEX_CLI_COMMAND ?? "codex");
-    const inline = task.workspaceKind === "native" ? ` --no-alt-screen -c tui.terminal_resize_reflow_max_rows=${TERMINAL_SCROLLBACK}` : "";
-    return sessionId ? `${executable} resume${inline}${cd} ${shellQuote(sessionId)}` : `${executable}${cd}`;
+    return sessionId ? `${executable} resume${cd} ${shellQuote(sessionId)}` : `${executable}${cd}`;
   }
   if (task?.backendId === "claude") {
     const sessionId = nativeClaudeCliSessionId(task);

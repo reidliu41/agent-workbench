@@ -28,12 +28,15 @@ export function SessionActionButton({ session, onMenu }: { session: NativeCliSes
   </button>;
 }
 
-export function SessionActionsMenu({ session, anchor, onSave, onDelete, onClose }: {
+export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelete, onClose, onAddToStack, onEditTags }: {
   session: NativeCliSession;
   anchor: SessionMenuAnchor;
+  newTabUrl: string;
   onSave: (session: NativeCliSession, patch: SessionCustomization) => Promise<void>;
   onDelete: (session: NativeCliSession) => Promise<void>;
   onClose: () => void;
+  onAddToStack?: (session: NativeCliSession) => void;
+  onEditTags?: (session: NativeCliSession) => void;
 }): React.JSX.Element {
   const [mode, setMode] = useState<"menu" | "rename" | "icon" | "delete">("menu");
   const [name, setName] = useState(session.displayName);
@@ -62,7 +65,7 @@ export function SessionActionsMenu({ session, anchor, onSave, onDelete, onClose 
       left: Math.max(8, Math.min(anchor.x - (anchor.alignEnd ? width : 0), window.innerWidth - width - 8)),
       top: Math.max(8, Math.min(anchor.y, window.innerHeight - height - 8)),
     });
-    menuRef.current.querySelector<HTMLButtonElement>("button")?.focus();
+    menuRef.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [mode, anchor]);
 
   useEffect(() => {
@@ -119,8 +122,8 @@ export function SessionActionsMenu({ session, anchor, onSave, onDelete, onClose 
   return createPortal(mode === "menu" ? (
     <div aria-label="Session actions" className="session-actions-menu" onContextMenu={(event) => event.preventDefault()} ref={menuRef} role="menu" style={position}
       onKeyDown={(event) => {
-        const items = [...menuRef.current!.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')];
-        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+        const items = [...menuRef.current!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        const index = items.indexOf(document.activeElement as HTMLElement);
         if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
           event.preventDefault();
           const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
@@ -128,9 +131,12 @@ export function SessionActionsMenu({ session, anchor, onSave, onDelete, onClose 
         } else if (event.key === "Escape") { event.preventDefault(); close(); }
         else if (event.key === "Tab") close(false);
       }}>
+      <a href={newTabUrl} onClick={() => close()} rel="noopener" role="menuitem" target="_blank"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" /></svg>Open in new tab</a>
       <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem" type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
       <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>
       <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
+      {onAddToStack ? <button disabled={busy} onClick={() => onAddToStack(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>Add to Stack…</button> : null}
+      {onEditTags ? <button disabled={busy} onClick={() => onEditTags(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11Z" /><circle cx="7" cy="7" r="1" /></svg>Edit tags…</button> : null}
       {session.backendId === "codex" ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
       {error ? <p className="session-action-error" role="alert">{error}</p> : null}
     </div>

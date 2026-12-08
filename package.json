@@ -1,6 +1,6 @@
 {
   "name": "@agent-workbench/cli",
-  "version": "0.1.12",
+  "version": "0.2.0",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -9,9 +9,28 @@
   },
   "files": [
     "README.md",
-    "docs",
-    "dist",
-    "apps/web/dist"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.txt",
+    "docs/adapters.md",
+    "docs/architecture.md",
+    "docs/data_model.md",
+    "docs/design.md",
+    "docs/gemini_parity.md",
+    "docs/implementation_plan.md",
+    "docs/market_analysis.md",
+    "docs/product.md",
+    "docs/roadmap.md",
+    "docs/security.md",
+    "docs/session_native_direction.md",
+    "docs/tech_stack.md",
+    "docs/assets/agent-workbench-logo.svg",
+    "docs/assets/home-preview.png",
+    "docs/assets/board-preview.png",
+    "docs/assets/graph-preview.png",
+    "dist/cli/index.js",
+    "apps/web/dist/index.html",
+    "apps/web/dist/assets/*.js",
+    "apps/web/dist/assets/*.css"
   ],
   "workspaces": [
     "apps/*",
@@ -20,14 +39,18 @@
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @agent-workbench/server\" \"npm run dev -w @agent-workbench/web\"",
     "build": "npm run build --workspaces --if-present",
-    "build:package": "npm run build -w @agent-workbench/web && esbuild apps/cli/src/index.ts --bundle --platform=node --format=esm --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);' --external:node-pty --outfile=dist/cli/index.js && node scripts/chmod-package-bin.mjs",
+    "build:package": "npm run build -w @agent-workbench/web && esbuild apps/cli/src/index.ts --bundle --platform=node --format=esm --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);' --external:node-pty --outfile=dist/cli/index.js && node scripts/chmod-package-bin.mjs && node scripts/third-party-notices.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "serve": "tsx apps/cli/src/index.ts serve",
     "doctor": "tsx apps/cli/src/index.ts doctor",
     "pack:local": "npm run build:package && npm_config_cache=/tmp/agent-workbench-npm-cache npm pack",
+    "check:package": "node scripts/check-package-contents.mjs",
+    "prepack": "node scripts/check-package-contents.mjs",
     "smoke": "node scripts/smoke.mjs && tsx scripts/queue-smoke.ts",
-    "smoke:native": "node scripts/native-smoke.mjs",
-    "smoke:questions": "node --import tsx scripts/questions-smoke.mjs"
+    "smoke:native": "node --import tsx scripts/codex-history-smoke.mjs && node scripts/native-smoke.mjs",
+    "smoke:questions": "node --import tsx scripts/questions-smoke.mjs",
+    "smoke:prompts": "node --import tsx scripts/prompts-smoke.mjs",
+    "smoke:graph": "node --import tsx scripts/graph-smoke.mjs"
   },
   "engines": {
     "node": ">=20.19.0"

@@ -1,19 +1,25 @@
 import React from "react";
 import type { Task } from "@agent-workbench/protocol";
 import { useTerminalSession } from "./useTerminalSession";
+import { PromptLibrary } from "./PromptLibrary";
+import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
 
 export function ProjectShellPanel({ task, token }: { task?: Task; token: string }): React.JSX.Element {
   return task ? <ProjectShellSession task={task} token={token} /> : <p className="empty">Select a session to open a shell.</p>;
 }
 
 function ProjectShellSession({ task, token }: { task: Task; token: string }): React.JSX.Element {
-  const { containerRef, connectionRef, status, cwd, error, isAtBottom } = useTerminalSession({ task, token, channel: "shell" });
+  const { containerRef, connectionRef, status, cwd, error, isAtBottom, clipboardState } = useTerminalSession({ task, token, channel: "shell" });
   return (
     <div className="native-project-shell">
       <header className="native-project-shell-heading">
         <h3>Shell</h3>
         <small title={cwd}>{cwd}</small>
         <div className="native-shell-controls">
+          <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content) => {
+            if (!connectionRef.current) throw new Error("The shell is not connected yet.");
+            connectionRef.current.insertPrompt(content);
+          }} />
           <span className={`terminal-status ${status}`}>{status}</span>
           <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Start" : "Reconnect"}</button>
           <button className="secondary compact-button" onClick={() => connectionRef.current?.clear()} type="button">Clear</button>
@@ -23,6 +29,7 @@ function ProjectShellSession({ task, token }: { task: Task; token: string }): Re
       {error ? <div className="error" role="alert">{error}</div> : null}
       <div aria-label="Project shell terminal" className="native-project-shell-terminal">
         <div className="native-terminal-surface" ref={containerRef} />
+        <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
         {!isAtBottom ? <button aria-label="Back to bottom" className="native-terminal-scroll-bottom" onClick={() => connectionRef.current?.scrollToBottom()} type="button">↓ Back to bottom <kbd>Esc</kbd></button> : null}
       </div>
     </div>

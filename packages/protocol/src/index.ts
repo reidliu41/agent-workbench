@@ -1,4 +1,8 @@
 export { TERMINAL_SCROLLBACK, TERMINAL_THEME } from "./terminal.js";
+export { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, stackUsesStepOrder, matchesSessionTags, SessionGraphError } from "./sessionGraph.js";
+export type { SessionStack, SessionDependency, SessionGraphPosition, SessionGraphState, SessionGraphOperation, UpdateSessionGraphRequest, SessionTag } from "./sessionGraph.js";
+export { PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN } from "./prompts.js";
+export type { SavedPrompt, SavePromptRequest } from "./prompts.js";
 export { cleanQuestionText } from "./questions.js";
 export { SESSION_BOARD_COLUMNS, populateSessionBoard, moveSessionOnBoard } from "./sessionBoard.js";
 export type { SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";

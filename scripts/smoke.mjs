@@ -351,6 +351,7 @@ async function waitForHealth(port, logs) {
 async function terminalSmoke(port) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
   let output = "";
+  let exited = false;
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       socket.close();
@@ -372,12 +373,13 @@ async function terminalSmoke(port) {
         output += message.data || "";
       }
       if (message.type === "terminal.status" && message.taskId === terminalTaskId && message.terminal?.status === "exited") {
+        exited = true;
+      }
+      // A short command can exit before attachment; its initial status then
+      // arrives before the replay. Require both, independent of their order.
+      if (exited && output.includes("terminal-smoke")) {
         clearTimeout(timeout);
         socket.close();
-        if (!output.includes("terminal-smoke")) {
-          reject(new Error(`terminal output missing: ${JSON.stringify(output)}`));
-          return;
-        }
         resolve();
       }
       if (message.type === "error") {

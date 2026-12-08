@@ -8,7 +8,7 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
   loading: boolean;
   error?: string;
   onToggle: (open: boolean) => void;
-  onJump: (id: string) => boolean;
+  onJump: (id: string) => boolean | Promise<boolean>;
   actions?: React.ReactNode;
   enabled?: boolean;
 }): React.JSX.Element {
@@ -19,6 +19,8 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
   const panelId = useId();
   const [selected, setSelected] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [jumping, setJumping] = useState<string>();
+  const jumpVersion = useRef(0);
   const [tooltip, setTooltip] = useState<{ question: TerminalQuestionEntry; top: number; right: number; width: number }>();
 
   function keepTooltip(): void {
@@ -58,15 +60,24 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
       {open ? <section aria-label="问题目录" className="terminal-question-panel" id={panelId}>
         <header><strong>问题目录</strong><small>{questions.length}</small><button aria-label="Close question navigator" onClick={() => onToggle(false)} type="button">×</button></header>
         {notice ? <p className="terminal-question-notice" role="status">{notice}</p> : null}
+        {jumping ? <p className="terminal-question-notice" role="status">正在定位问题…</p> : null}
         {error ? <p className="terminal-question-notice" role="alert">{error}</p> : null}
         <div className="terminal-question-list" onScroll={() => setTooltip(undefined)}>
           {questions.map((question, index) => <button aria-current={selected === question.id ? "location" : undefined}
             aria-describedby={tooltip?.question.id === question.id ? tooltipId : undefined} className={`terminal-question-row ${question.available ? "" : "unavailable"}`}
-            key={question.id} onMouseEnter={(event) => showTooltip(question, event.currentTarget)} onMouseLeave={hideTooltip}
+            disabled={jumping === question.id} key={question.id} onMouseEnter={(event) => showTooltip(question, event.currentTarget)} onMouseLeave={hideTooltip}
             onFocus={(event) => showTooltip(question, event.currentTarget)} onBlur={hideTooltip}
-            onClick={() => {
-              if (onJump(question.id)) { setSelected(question.id); setNotice(undefined); setTooltip(undefined); }
-              else setNotice("这条问题尚未显示，或已超出当前终端保留的历史范围。");
+            onClick={async () => {
+              const version = ++jumpVersion.current;
+              setJumping(question.id);
+              setNotice(undefined);
+              setTooltip(undefined);
+              try {
+                const found = await onJump(question.id);
+                if (version !== jumpVersion.current) return;
+                if (found) setSelected(question.id);
+                else setNotice("未能定位这条问题。可以在 Agent CLI 按 F3 搜索，或稍后重试。");
+              } finally { if (version === jumpVersion.current) setJumping(undefined); }
             }} type="button">
             <small>{String(index + 1).padStart(2, "0")}</small><span>{questionPreview(question.text)}</span>
           </button>)}

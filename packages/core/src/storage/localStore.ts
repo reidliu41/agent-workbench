@@ -1,7 +1,8 @@
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { moveSessionOnBoard, mergeSessionCustomization } from "@agent-workbench/protocol";
+import { randomUUID } from "node:crypto";
+import { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, moveSessionOnBoard, mergeSessionCustomization } from "@agent-workbench/protocol";
 import type {
   AgentEvent,
   ApprovalRequest,
@@ -13,6 +14,10 @@ import type {
   SessionCustomization,
   UpdateSessionCustomizationRequest,
   Task,
+  SavedPrompt,
+  SavePromptRequest,
+  SessionGraphState,
+  SessionGraphOperation,
 } from "@agent-workbench/protocol";
 
 export interface StoreData {
@@ -24,6 +29,8 @@ export interface StoreData {
   snapshots: SessionSnapshot[];
   sessionBoards: Record<string, SessionBoardState>;
   sessionCustomizations: Record<string, Record<string, SessionCustomization>>;
+  prompts: SavedPrompt[];
+  sessionGraphs: Record<string, SessionGraphState>;
 }
 
 export interface LocalStoreHealth {
@@ -42,6 +49,12 @@ export interface LocalStoreHealth {
 export interface WorkbenchStore {
   readonly path: string;
   init(): Promise<void>;
+  getSessionGraph(backendId: string): Promise<SessionGraphState>;
+  updateSessionGraph(backendId: string, operation: SessionGraphOperation, sessionIds: string[], revision: number): Promise<SessionGraphState>;
+  listPrompts(): Promise<SavedPrompt[]>;
+  createPrompt(input: SavePromptRequest): Promise<SavedPrompt>;
+  updatePrompt(id: string, input: SavePromptRequest): Promise<SavedPrompt | undefined>;
+  deletePrompt(id: string): Promise<boolean>;
   listProjects(): Promise<Project[]>;
   upsertProject(project: Project): Promise<Project>;
   deleteProject(projectId: string): Promise<void>;
@@ -76,6 +89,8 @@ export function emptyStore(): StoreData {
     snapshots: [],
     sessionBoards: {},
     sessionCustomizations: {},
+    prompts: [],
+    sessionGraphs: {},
   };
 }
 
@@ -104,6 +119,51 @@ export class LocalStore implements WorkbenchStore {
         await this.write(emptyStore(), { backupExisting: false });
       }
     }
+  }
+
+  async getSessionGraph(backendId: string): Promise<SessionGraphState> {
+    await this.writeQueue;
+    return normalizeSessionGraph((await this.read()).sessionGraphs[backendId] ?? emptySessionGraph());
+  }
+
+  async updateSessionGraph(backendId: string, operation: SessionGraphOperation, sessionIds: string[], revision: number): Promise<SessionGraphState> {
+    return this.mutate((data) => {
+      const graph = updateSessionGraph(data.sessionGraphs[backendId] ?? emptySessionGraph(), operation, sessionIds, revision, { id: randomUUID(), now: new Date().toISOString() });
+      data.sessionGraphs[backendId] = graph;
+      return graph;
+    });
+  }
+
+  async listPrompts(): Promise<SavedPrompt[]> {
+    await this.writeQueue;
+    return (await this.read()).prompts;
+  }
+
+  async createPrompt(input: SavePromptRequest): Promise<SavedPrompt> {
+    return this.mutate((data) => {
+      const now = new Date().toISOString();
+      const prompt = { ...input, id: randomUUID(), createdAt: now, updatedAt: now };
+      data.prompts.push(prompt);
+      return prompt;
+    });
+  }
+
+  async updatePrompt(id: string, input: SavePromptRequest): Promise<SavedPrompt | undefined> {
+    return this.mutate((data) => {
+      const index = data.prompts.findIndex((prompt) => prompt.id === id);
+      if (index < 0) return undefined;
+      const prompt = { ...data.prompts[index]!, ...input, updatedAt: new Date().toISOString() };
+      data.prompts[index] = prompt;
+      return prompt;
+    });
+  }
+
+  async deletePrompt(id: string): Promise<boolean> {
+    return this.mutate((data) => {
+      const before = data.prompts.length;
+      data.prompts = data.prompts.filter((prompt) => prompt.id !== id);
+      return data.prompts.length !== before;
+    });
   }
 
   async listProjects(): Promise<Project[]> {
@@ -202,6 +262,8 @@ export class LocalStore implements WorkbenchStore {
       if (board) for (const column of ["todo", "doing", "done"] as const) board[column] = board[column].filter((id) => !ids.has(id));
       const preferences = data.sessionCustomizations[backendId];
       if (preferences) for (const id of ids) delete preferences[id];
+      const graph = data.sessionGraphs[backendId];
+      if (graph) data.sessionGraphs[backendId] = removeGraphSessions(graph, ids);
       return [...taskIds];
     });
   }
@@ -390,6 +452,8 @@ export function normalizeStore(data: Partial<StoreData>): StoreData {
     tasks: Array.isArray(data.tasks) ? data.tasks : [],
     sessionBoards: data.sessionBoards && typeof data.sessionBoards === "object" && !Array.isArray(data.sessionBoards) ? data.sessionBoards : {},
     sessionCustomizations: data.sessionCustomizations && typeof data.sessionCustomizations === "object" && !Array.isArray(data.sessionCustomizations) ? data.sessionCustomizations : {},
+    prompts: Array.isArray(data.prompts) ? data.prompts : [],
+    sessionGraphs: data.sessionGraphs && typeof data.sessionGraphs === "object" && !Array.isArray(data.sessionGraphs) ? data.sessionGraphs : {},
   };
 }
 
