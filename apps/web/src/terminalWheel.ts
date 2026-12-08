@@ -55,7 +55,11 @@ export function attachTerminalWheel(terminal: Terminal, options: {
   }
 
   terminal.attachCustomWheelEventHandler((event) => {
-    if (disposed || event === replay || !enabled()) return true;
+    if (disposed || event === replay) return true;
+    if (!enabled()) {
+      if (options.enabled && event.deltaY) options.onIntent();
+      return true;
+    }
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) { flush(); return true; }
     if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return false;
     if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return true;

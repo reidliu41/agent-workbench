@@ -12,7 +12,7 @@ function normalizeQuestion(text: string): string {
 
 // Codex renders committed user messages as shaded blocks prefixed with ›.
 // Match against saved questions, not keystrokes, and exclude the live composer.
-export function locateTerminalQuestions(buffer: IBuffer, questions: SessionQuestion[], options: { endLine?: number; cursorLine?: number } = {}): Map<string, number> {
+export function locateTerminalQuestions(buffer: IBuffer, questions: SessionQuestion[], options: { endLine?: number; cursorLine?: number; preferShaded?: boolean } = {}): Map<string, number> {
   const blocks: PromptBlock[] = [];
   const cursor = options.cursorLine ?? buffer.baseY + buffer.cursorY;
   const endLine = Math.min(buffer.length, options.endLine ?? buffer.length);
@@ -41,7 +41,7 @@ export function locateTerminalQuestions(buffer: IBuffer, questions: SessionQuest
     const normalized = normalizeQuestion(content);
     if (normalized) blocks.push({ line: row, text: normalized, shaded: Boolean(background) });
   }
-  const hasShadedPrompts = blocks.some((block) => block.shaded);
+  const hasShadedPrompts = options.preferShaded !== false && blocks.some((block) => block.shaded);
   const result = new Map<string, number>();
   let before = blocks.length;
   for (let questionIndex = questions.length - 1; questionIndex >= 0; questionIndex--) {

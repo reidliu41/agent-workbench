@@ -77,6 +77,10 @@ import {
   findClaudeProjectSession,
   findLatestClaudeProjectSession,
   listClaudeProjectSessions,
+  listClaudeSessions,
+  findClaudeSession,
+  listClaudeSessionQuestions,
+  deleteClaudeSession,
 } from "../integrations/claudeSessions.js";
 import {
   findLatestCodexProjectSession,
@@ -250,7 +254,9 @@ export class WorkbenchOrchestrator {
   async listSessionQuestions(taskId: string): Promise<SessionQuestionListResponse> {
     const task = await this.options.store.getTask(taskId);
     if (!task) throw new Error("Session not found.");
-    if (task.backendId !== "codex" || !task.agentSessionId) return { questions: [] };
+    if (!task.agentSessionId) return { questions: [] };
+    if (task.backendId === "claude") return { questions: await listClaudeSessionQuestions(task.agentSessionId) };
+    if (task.backendId !== "codex") return { questions: [] };
     return { questions: await listNativeCodexQuestions(task.agentSessionId) };
   }
 
@@ -284,6 +290,24 @@ export class WorkbenchOrchestrator {
           };
         }).map(decorate),
       };
+    }
+    if (backendId === "claude") {
+      const native = await listClaudeSessions(refresh);
+      const byId = new Map(tasks.filter((task) => task.backendId === "claude" && task.agentSessionId).map((task) => [task.agentSessionId!, task]));
+      const sessions: NativeCliSession[] = native.map((session) => ({
+        backendId: "claude", backendName: "Claude Code", id: session.id, cwd: session.cwd!,
+        displayName: session.displayName, firstUserMessage: session.firstUserMessage,
+        startTime: session.startTime, lastUpdated: session.lastUpdated, messageCount: session.messageCount,
+        taskId: byId.get(session.id)?.id,
+      }));
+      const present = new Set(sessions.map((session) => session.id));
+      for (const task of tasks) if (task.backendId === "claude" && !present.has(task.agentSessionId ?? task.id) &&
+        (task.workspaceKind !== "native" || task.agentSessionResumeMode === "new")) {
+        sessions.push({ backendId: "claude", backendName: "Claude Code", id: task.agentSessionId ?? task.id,
+          cwd: task.worktreePath ?? process.cwd(), displayName: task.title, firstUserMessage: task.prompt,
+          startTime: task.createdAt, lastUpdated: task.updatedAt, messageCount: 0, taskId: task.id });
+      }
+      return { defaultCwd: process.cwd(), sessions: sessions.sort((a, b) => Date.parse(b.lastUpdated) - Date.parse(a.lastUpdated)).map(decorate) };
     }
     return {
       defaultCwd: process.cwd(),
@@ -321,7 +345,10 @@ export class WorkbenchOrchestrator {
     const backendId = input.backendId;
     if (backendId !== BRAINSTORM_BACKEND_ID && !this.backends.has(backendId)) throw new Error("Backend not found.");
     const native = backendId === "codex" && input.sessionId ? await readNativeCodexThread(input.sessionId) : undefined;
-    const cwd = resolve(native?.cwd ?? input.cwd ?? process.cwd());
+    const claude = backendId === "claude" && input.sessionId ? await findClaudeSession(input.sessionId) : undefined;
+    const saved = input.sessionId ? (await this.options.store.listTasks()).find((task) => task.backendId === backendId && task.agentSessionId === input.sessionId) : undefined;
+    if (backendId === "claude" && input.sessionId && !claude && saved?.agentSessionResumeMode !== "new") throw new Error("Claude session not found. Refresh the session list.");
+    const cwd = resolve(native?.cwd ?? claude?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
     if (!(await stat(cwd)).isDirectory()) throw new Error(`Session directory is not a directory: ${cwd}`);
     const projects = await this.options.store.listProjects();
     const now = new Date().toISOString();
@@ -332,21 +359,21 @@ export class WorkbenchOrchestrator {
       return this.createBrainstormSession(project, { backendId, projectId: project.id, title: "New discussion" });
     }
     const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd) : undefined;
-    const existing = thread ? (await this.options.store.listTasks()).find((task) => task.backendId === "codex" && task.agentSessionId === thread.id) : undefined;
-    const agentSessionId = thread?.id ?? (usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
+    const existing = saved ?? (thread ? (await this.options.store.listTasks()).find((task) => task.backendId === "codex" && task.agentSessionId === thread.id) : undefined);
+    const agentSessionId = thread?.id ?? claude?.id ?? existing?.agentSessionId ?? (usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
     return this.updateTask({
       ...existing,
       id: existing?.id ?? randomUUID(),
       projectId: project.id,
       backendId,
-      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || existing?.title || "New session",
+      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || claude?.displayName || existing?.title || "New session",
       prompt: existing?.prompt ?? "",
       status: existing?.status === "running" && this.activeTerminals.has(existing.id) ? "running" : "created",
       agentSessionId,
       agentSessionKind: agentSessionId ? "native-cli" : undefined,
-      agentSessionOrigin: input.sessionId ? "imported" : "new",
-      agentSessionResumeMode: thread ? "resume" : "new",
-      agentContextStatus: thread ? "resumed" : "new_process",
+      agentSessionOrigin: existing?.agentSessionOrigin ?? (input.sessionId ? "imported" : "new"),
+      agentSessionResumeMode: thread || claude ? "resume" : existing?.agentSessionResumeMode ?? "new",
+      agentContextStatus: thread || claude ? "resumed" : "new_process",
       workspaceKind: "native",
       worktreePath: cwd,
       baseBranch: undefined,
@@ -1490,6 +1517,16 @@ export class WorkbenchOrchestrator {
       warning = "Codex deleted the session, but Workbench could not finish cleaning its saved display settings. Refresh the session list.";
     }
     return { deletedSessionIds: [...deletedSessionIds], deletedTaskIds, warning };
+  }
+
+  async deleteNativeClaudeSession(sessionId: string): Promise<DeleteNativeCliSessionResponse> {
+    const session = await findClaudeSession(sessionId);
+    const saved = (await this.options.store.listTasks()).find((task) => task.backendId === "claude" && task.agentSessionId === sessionId);
+    if (!session && saved?.agentSessionResumeMode !== "new") throw new Error("Claude session not found. Refresh the session list.");
+    if (session) await deleteClaudeSession(sessionId);
+    const deletedTaskIds = await this.options.store.deleteNativeSessions("claude", [sessionId]);
+    for (const id of deletedTaskIds) { this.clearQueuedTurns(id); this.activeTurns.delete(id); }
+    return { deletedSessionIds: [sessionId], deletedTaskIds };
   }
 
   async listSessionBranches(taskId: string): Promise<SessionBranchListResponse> {

@@ -244,6 +244,7 @@ function startServer(port, store, extraEnv = {}) {
     env: {
       ...process.env,
       AGENT_WORKBENCH_STORE_PATH: store,
+      CLAUDE_CONFIG_DIR: join(store, "..", "claude-home"),
       AGENT_WORKBENCH_TOKEN: token,
       ...extraEnv,
     },

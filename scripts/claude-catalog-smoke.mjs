@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, appendFile, readFile, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { listClaudeSessions, listClaudeSessionQuestions, findClaudeProjectSession, deleteClaudeSession } from "../packages/core/src/integrations/claudeSessions.ts";
+const root = await mkdtemp(join(tmpdir(), "aw-claude-catalog-"));
+const previous = process.env.CLAUDE_CONFIG_DIR; process.env.CLAUDE_CONFIG_DIR = join(root, "profile");
+const project = join(root, "project with spaces.and_unicode"), directory = join(process.env.CLAUDE_CONFIG_DIR, "projects", "encoded-project");
+const id = (n) => `20000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const path = (n) => join(directory, `${id(n)}.jsonl`);
+const record = (n, content, uuid = `prompt-${n}`) => ({ type: "user", uuid, sessionId: id(n), cwd: project, timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content } });
+try {
+  await mkdir(directory, { recursive: true }); await mkdir(project);
+  const privateBlob = JSON.stringify({ type: "api-request-blob", credential: "PRIVATE_NATIVE_DATA_MUST_STAY_PRIVATE", message: { type: "user", content: "x".repeat(65536) } });
+  for (let n = 1; n <= 160; n++) await writeFile(path(n), JSON.stringify(record(n, `Sample question ${n}`)) + "\n" + privateBlob + "\n");
+  await writeFile(join(directory, 'sessions-index.json'), JSON.stringify({ entries: [{ sessionId: id(999), summary: 'Stale metadata without a transcript' }] }));
+  await mkdir(join(directory, id(1), 'subagents'), { recursive: true });
+  await writeFile(join(directory, id(1), 'subagents', 'agent-child.jsonl'), JSON.stringify(record(1, 'Not a standalone conversation')) + '\n');
+  const started = performance.now(), cold = await listClaudeSessions(true), coldMs = performance.now() - started;
+  assert.equal(cold.length, 160); assert.equal(JSON.stringify(cold).includes('PRIVATE_NATIVE_DATA'), false);
+  const warmStart = performance.now(), warm = await listClaudeSessions(), warmMs = performance.now() - warmStart;
+  assert.equal(warm.length, 160); assert.ok(warmMs < 1500, 'unchanged catalog refresh should remain responsive');
+  const row = record(1, [{ type: 'image', source: { data: 'private-image-data' } }, { type: 'text', text: '多行问题\nSecond line' }], 'multiline');
+  const bytes = Buffer.from(JSON.stringify(row) + '\n');
+  const split = bytes.indexOf(Buffer.from('行')) + 1;
+  await appendFile(path(1), bytes.subarray(0, split));
+  assert.equal((await listClaudeSessionQuestions(id(1))).length, 1, 'ignore incomplete UTF-8 records');
+  await appendFile(path(1), bytes.subarray(split));
+  assert.equal((await listClaudeSessionQuestions(id(1)))[1].text, '多行问题\nSecond line');
+  await appendFile(path(1), JSON.stringify(row) + '\n');
+  await appendFile(path(1), JSON.stringify({ ...record(1, [{ type: 'tool_result', content: 'Tool output' }]), uuid: 'tool-result' }) + '\n');
+  await appendFile(path(1), JSON.stringify({ ...record(1, 'Hidden task'), isSidechain: true, uuid: 'agent' }) + '\n');
+  await appendFile(path(1), JSON.stringify({ ...record(1, 'Compacted context'), isCompactSummary: true, uuid: 'compact' }) + '\n');
+  assert.equal((await listClaudeSessionQuestions(id(1))).length, 2, 'exclude tool results, sidechains, compact summaries and duplicate UUIDs');
+  await appendFile(path(1), JSON.stringify({ type: 'custom-title', customTitle: 'Updated native name', sessionId: id(1) }) + '\n');
+  assert.equal((await listClaudeSessions()).find((s) => s.id === id(1)).displayName, 'Updated native name');
+  assert.equal(await findClaudeProjectSession(root, id(1)), undefined, 'never bind a conversation to the wrong project');
+  await writeFile(path(2), JSON.stringify(record(2, 'Rewritten question', 'rewritten')) + '\n');
+  assert.equal((await listClaudeSessionQuestions(id(2)))[0].text, 'Rewritten question');
+  const other = await readFile(path(2), 'utf8');
+  await deleteClaudeSession(id(1)); await assert.rejects(stat(path(1)), { code: 'ENOENT' });
+  assert.equal(await readFile(path(2), 'utf8'), other); await stat(project);
+  assert.equal((await listClaudeSessions(true)).length, 159);
+  console.log(`Claude catalog passed: 160 sessions, cold ${coldMs.toFixed(1)}ms, cached ${warmMs.toFixed(1)}ms; partial UTF-8, native titles, append/truncation, duplicate records, typed content, private API blobs, sidechains and targeted deletion.`);
+} finally {
+  if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = previous;
+  await rm(root, { recursive: true, force: true });
+}

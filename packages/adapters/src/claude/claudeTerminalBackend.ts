@@ -63,7 +63,7 @@ export class ClaudeTerminalBackend implements AgentBackend {
       status: "completed",
       taskId: input.task.id,
       title: "Use the native Claude Code terminal.",
-      details: "Claude Code is attached through the right-side native terminal so slash commands, plugins, skills, permissions, and resume behavior stay inside Claude Code.",
+      details: "Claude Code is attached through the Agent CLI terminal so slash commands, plugins, skills, permissions, and resume behavior stay inside Claude Code.",
       data: {
         kind: "terminal",
       },
@@ -80,8 +80,8 @@ async function emitClaudeTerminalNotice(taskId: string, emit: (event: AgentEvent
     taskId,
     title: "Claude Code terminal session ready.",
     details: sessionId
-      ? `Attach the right-side terminal to start Claude Code with fixed session id ${sessionId}. Future attaches use claude --resume.`
-      : "Attach the right-side terminal to start Claude Code in this isolated worktree.",
+      ? `Attach the Agent CLI terminal to start Claude Code with fixed session id ${sessionId}. Future attaches use claude --resume.`
+      : "Attach the Agent CLI terminal to start Claude Code in this isolated worktree.",
     data: {
       kind: "terminal",
       command: "claude",
@@ -93,7 +93,7 @@ async function emitClaudeTerminalNotice(taskId: string, emit: (event: AgentEvent
 
 function claudeTerminalProfile(): NonNullable<BackendStatus["profile"]> {
   return {
-    summary: "Native Claude Code backend. It preserves Claude Code's full terminal experience while Workbench manages isolated worktrees, review, snapshots, and delivery.",
+    summary: "Native Claude Code backend. It preserves Claude Code's full terminal experience while Workbench manages native sessions, task status, dependencies, tags, summaries, and prompts.",
     features: [
       {
         id: "chat",
@@ -107,7 +107,7 @@ function claudeTerminalProfile(): NonNullable<BackendStatus["profile"]> {
         label: "Persistent session",
         support: "supported",
         source: "terminal",
-        description: "Workbench creates a stable Claude session id up front and reattaches with claude --resume.",
+        description: "Workbench discovers saved conversations across projects, creates stable new session IDs, and resumes the original ID and directory.",
       },
       {
         id: "slash_commands",
@@ -143,21 +143,21 @@ function claudeTerminalProfile(): NonNullable<BackendStatus["profile"]> {
         label: "Native terminal",
         support: "supported",
         source: "terminal",
-        description: "The right-side terminal is the primary Claude Code interface.",
+        description: "The Agent CLI terminal is the primary Claude Code interface.",
       },
       {
-        id: "worktree_isolation",
-        label: "Worktree isolation",
+        id: "memory",
+        label: "Project context",
         support: "supported",
-        source: "workbench",
-        description: "Claude Code runs inside the session isolated worktree.",
+        source: "terminal",
+        description: "Native sessions run in their original project directory and retain its Claude settings.",
       },
       {
-        id: "diff_review",
-        label: "Diff review",
+        id: "models",
+        label: "Model configuration",
         support: "supported",
-        source: "workbench",
-        description: "Workbench reviews changes made by Claude Code in the isolated worktree.",
+        source: "terminal",
+        description: "Claude Code loads its own provider and model configuration, including supported local model providers.",
       },
     ],
     commands: [
@@ -184,12 +184,12 @@ function claudeTerminalProfile(): NonNullable<BackendStatus["profile"]> {
     ],
     recommendedUse: [
       "Running Claude Code, Codex, and Gemini sessions side by side across the same projects.",
-      "Using Claude Code's native CLI while keeping Workbench diff, snapshot, apply, and delivery controls.",
+      "Tracking Claude Code sessions across the Board and dependency Graph.",
     ],
     limitations: [
       "Workbench does not yet parse Claude Code structured transcript events into first-class Workbench events.",
       "Claude Code approvals remain inside the terminal.",
-      "Claude Code must be installed and authenticated separately.",
+      "Claude Code must be installed and its provider configured separately.",
     ],
   };
 }

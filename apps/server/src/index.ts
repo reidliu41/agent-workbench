@@ -400,6 +400,21 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return result;
   });
 
+  app.delete("/api/native-sessions/claude/:sessionId", {
+    schema: {
+      params: { type: "object", required: ["sessionId"], properties: { sessionId: { type: "string", pattern: "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" } } },
+      body: { type: "object", required: ["confirmedSessionId"], additionalProperties: false, properties: { confirmedSessionId: { type: "string" } } },
+    },
+  }, async (request, reply) => {
+    const { sessionId } = request.params as { sessionId: string };
+    const { confirmedSessionId } = request.body as { confirmedSessionId: string };
+    if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
+    await terminals.stopClaudeSession(sessionId);
+    const result = await orchestrator.deleteNativeClaudeSession(sessionId);
+    for (const id of result.deletedTaskIds) terminals.stopProjectShell(id);
+    return result;
+  });
+
   const boardBackendSchema = { type: "string", enum: ["codex", "claude", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
   app.get("/api/session-graph", {
     schema: { querystring: { type: "object", required: ["backendId"], properties: { backendId: boardBackendSchema } } },
@@ -1062,13 +1077,17 @@ class TerminalManager {
 
   async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
-    const nativeArgs = context.task.workspaceKind === "native" && context.task.backendId === "codex" && context.task.agentSessionId
-      ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, (socket) => this.codexHistory.socket(socket)) : undefined;
+    const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
+      ? context.task.backendId === "codex"
+        ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, (socket) => this.codexHistory.socket(socket))
+        : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId] : undefined
+      : undefined;
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
     const key = terminalKey(taskId, "agent");
     const existing = this.sessions.get(key);
-    const command = nativeArgs ? [process.env.CODEX_CLI_COMMAND ?? "codex", ...nativeArgs].map(shellQuote).join(" ")
+    const executable = context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
+    const command = nativeArgs ? [executable, ...nativeArgs].map(shellQuote).join(" ")
       : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
     if (existing?.exited) existing.screen.dispose();
     const handle = existing && !existing.exited ? existing : this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
@@ -1139,6 +1158,20 @@ class TerminalManager {
     for (const handle of this.sessions.values()) {
       handle.subscribers.delete(socket);
     }
+  }
+
+  async stopClaudeSession(sessionId: string): Promise<void> {
+    await Promise.all([...this.sessions.values()].filter((handle) => handle.channel === "agent" &&
+      handle.task.backendId === "claude" && handle.task.agentSessionId === sessionId && !handle.exited).map((handle) => new Promise<void>((resolve, reject) => {
+      handle.obsolete = true;
+      this.clearSessionLinkRefresh(handle);
+      const timer = setTimeout(() => { exit.dispose(); handle.obsolete = false; reject(new Error("Claude did not stop. The conversation was not deleted. Try again after it exits.")); }, 2000);
+      const exit = handle.process.onExit(({ exitCode }) => {
+        clearTimeout(timer); exit.dispose(); handle.exited = { exitCode }; handle.screen.dispose();
+        this.sessions.delete(terminalKey(handle.task.id, "agent")); resolve();
+      });
+      handle.process.kill();
+    })));
   }
 
   async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
@@ -1212,10 +1245,10 @@ class TerminalManager {
     const env = { ...process.env, ...extraEnv };
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
-    const nativeCodex = nativeWorkspace && channel === "agent" && task.backendId === "codex";
-    if (nativeCodex && !task.agentSessionId) throw new Error("Codex session has no native session ID.");
-    const executable = nativeCodex ? process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
-    const args = nativeCodex ? nativeArgs! : ["-lc", guardedCommand];
+    const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude"].includes(task.backendId);
+    if (nativeAgent && !task.agentSessionId) throw new Error("The agent session has no native session ID.");
+    const executable = nativeAgent ? task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
+    const args = nativeAgent ? nativeArgs! : ["-lc", guardedCommand];
     const processHandle = pty.spawn(executable, args, {
       cols,
       cwd,
@@ -1322,6 +1355,7 @@ class TerminalManager {
   }
 
   private captureNativeSessionFromTerminal(taskId: string, handle: TerminalHandle): void {
+    if (handle.task.workspaceKind === "native" && handle.task.backendId === "claude" && handle.task.agentSessionId) return;
     if (handle.task.backendId === "codex") {
       this.captureCodexSessionFromTerminal(taskId, handle);
       return;
@@ -1460,10 +1494,11 @@ function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: 
   }
   if (task?.backendId === "claude") {
     const sessionId = nativeClaudeCliSessionId(task);
+    const executable = shellQuote(process.env.CLAUDE_CODE_COMMAND ?? "claude");
     if (sessionId) {
-      return task.agentSessionResumeMode === "resume" ? `claude --resume ${sessionId}` : `claude --session-id ${sessionId} --name ${shellQuote(task.title)}`;
+      return task.agentSessionResumeMode === "resume" ? `${executable} --resume ${shellQuote(sessionId)}` : `${executable} --session-id ${shellQuote(sessionId)}`;
     }
-    return "claude";
+    return executable;
   }
   if (task?.backendId === "qwen") {
     const sessionId = nativeQwenCliSessionId(task);

@@ -18,6 +18,8 @@ coverage/
 
 # Local environment and credentials. Only sanitized templates may be committed.
 .env*
+*.env
+*.env.*
 !.env.example
 !.env.sample
 !.env.template
@@ -36,6 +38,7 @@ coverage/
 .config/gcloud/
 .config/
 .credentials/
+.credentials.json*
 .kube/
 .terraform/
 .docker/config.json
@@ -76,6 +79,11 @@ id_ed25519*
 .agent-workbench/
 .codex/
 .claude/
+# Native profile and MCP connection files can contain account data or secrets.
+.claude.json*
+.mcp.json*
+mcp.json*
+.ollama/
 .gemini/
 .qwen/
 .copilot/

@@ -50,7 +50,9 @@
     "smoke:native": "node --import tsx scripts/codex-history-smoke.mjs && node scripts/native-smoke.mjs",
     "smoke:questions": "node --import tsx scripts/questions-smoke.mjs",
     "smoke:prompts": "node --import tsx scripts/prompts-smoke.mjs",
-    "smoke:graph": "node --import tsx scripts/graph-smoke.mjs"
+    "smoke:graph": "node --import tsx scripts/graph-smoke.mjs",
+    "smoke:claude": "node --import tsx scripts/claude-catalog-smoke.mjs && node --import tsx scripts/claude-smoke.mjs",
+    "smoke:claude:local": "node --import tsx scripts/claude-local-smoke.mjs"
   },
   "engines": {
     "node": ">=20.19.0"

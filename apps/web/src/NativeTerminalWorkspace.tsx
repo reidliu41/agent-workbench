@@ -55,14 +55,14 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   }, [zoom]);
 
   useEffect(() => {
-    if (!questionsOpen || task.backendId !== "codex") return;
+    if (!questionsOpen || !["codex", "claude"].includes(task.backendId)) return;
     const controller = new AbortController();
     let timer: number | undefined;
     async function refresh(): Promise<void> {
       setQuestionsLoading(true);
       try {
         const response = await fetch(`/api/sessions/${task.id}/questions?token=${encodeURIComponent(token)}`, { signal: controller.signal });
-        if (!response.ok) throw new Error("问题目录加载失败，请稍后重试。");
+        if (!response.ok) throw new Error("Could not load questions. Please try again.");
         const result = await response.json() as SessionQuestionListResponse;
         if (!controller.signal.aborted) {
           connectionRef.current?.updateQuestions(result.questions);
@@ -125,7 +125,7 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
         <div aria-label="Session terminal output" className="native-terminal-output">
           <div className="native-terminal-surface" ref={containerRef} />
           <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
-          <TerminalQuestionNavigator enabled={task.backendId === "codex"} error={questionsError} loading={questionsLoading}
+          <TerminalQuestionNavigator enabled={["codex", "claude"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
             actions={<div aria-label="Terminal zoom" className="terminal-zoom-controls">
               <button aria-label="Zoom out" disabled={zoom <= 80} onClick={() => setZoom((current) => Math.max(80, current - 10))} title="Zoom out" type="button">−</button>

@@ -55,12 +55,12 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
       <div className="terminal-question-actions">
         {actions}
         {enabled ? <button aria-label="Question navigator" aria-controls={panelId} aria-expanded={open} className="terminal-question-toggle"
-          onClick={() => onToggle(!open)} title="问题目录" type="button">☷</button> : null}
+          onClick={() => onToggle(!open)} title="Questions" type="button">☷</button> : null}
       </div>
-      {open ? <section aria-label="问题目录" className="terminal-question-panel" id={panelId}>
-        <header><strong>问题目录</strong><small>{questions.length}</small><button aria-label="Close question navigator" onClick={() => onToggle(false)} type="button">×</button></header>
+      {open ? <section aria-label="Questions" className="terminal-question-panel" id={panelId}>
+        <header><strong>Questions</strong><small>{questions.length}</small><button aria-label="Close question navigator" onClick={() => onToggle(false)} type="button">×</button></header>
         {notice ? <p className="terminal-question-notice" role="status">{notice}</p> : null}
-        {jumping ? <p className="terminal-question-notice" role="status">正在定位问题…</p> : null}
+        {jumping ? <p className="terminal-question-notice" role="status">Locating question…</p> : null}
         {error ? <p className="terminal-question-notice" role="alert">{error}</p> : null}
         <div className="terminal-question-list" onScroll={() => setTooltip(undefined)}>
           {questions.map((question, index) => <button aria-current={selected === question.id ? "location" : undefined}
@@ -76,18 +76,18 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
                 const found = await onJump(question.id);
                 if (version !== jumpVersion.current) return;
                 if (found) setSelected(question.id);
-                else setNotice("未能定位这条问题。可以在 Agent CLI 按 F3 搜索，或稍后重试。");
+                else setNotice("This question is not in the loaded terminal history. Open the native transcript viewer or try again.");
               } finally { if (version === jumpVersion.current) setJumping(undefined); }
             }} type="button">
             <small>{String(index + 1).padStart(2, "0")}</small><span>{questionPreview(question.text)}</span>
           </button>)}
-          {!questions.length ? <p className="terminal-question-empty">{loading ? "正在加载问题…" : "还没有已发送的问题"}</p> : null}
+          {!questions.length ? <p className="terminal-question-empty">{loading ? "Loading questions…" : "No sent questions yet."}</p> : null}
         </div>
       </section> : null}
       {open && tooltip ? createPortal(<div className="terminal-question-tooltip" id={tooltipId} onMouseEnter={keepTooltip} onMouseLeave={hideTooltip}
         ref={tooltipRef} role="tooltip" style={{ top: tooltip.top, right: tooltip.right, width: tooltip.width }}>
-        <strong>完整问题</strong><div>{tooltip.question.text}</div>
-        {!tooltip.question.available ? <small>此问题暂未匹配到当前终端历史</small> : null}
+        <strong>Full question</strong><div>{tooltip.question.text}</div>
+        {!tooltip.question.available ? <small>Not currently located in the terminal history.</small> : null}
       </div>, document.body) : null}
     </div>
   );

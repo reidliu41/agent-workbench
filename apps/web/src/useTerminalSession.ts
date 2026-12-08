@@ -7,6 +7,7 @@ import { locateTerminalQuestions, type TerminalQuestionEntry } from "./terminalQ
 import { invalidateNativeQuestionNavigation, isPassiveTerminalInput, jumpToNativeQuestion, nativeFindEditing, nativeTranscriptReading } from "./nativeTranscriptNavigation";
 import { attachTerminalClipboard, type TerminalClipboardState } from "./terminalClipboard";
 import { attachTerminalWheel } from "./terminalWheel";
+import { claudeTranscriptViewing, jumpToClaudeQuestion } from "./nativeClaudeNavigation";
 import "@xterm/xterm/css/xterm.css";
 
 interface TerminalConnection {
@@ -66,6 +67,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     let navigationFind = false;
     let restoreComposerOnConnect = false;
     const nativeCodex = channel === "terminal" && task.backendId === "codex";
+    const nativeClaude = channel === "terminal" && task.backendId === "claude";
     const questionMarkers = new Map<string, IMarker>();
     const terminal = new Terminal({
       allowProposedApi: true,
@@ -99,7 +101,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       if (questionTimer !== undefined) window.clearTimeout(questionTimer);
       questionTimer = undefined;
       if (disposed || !questions.length) return;
-      if (nativeCodex && terminal.buffer.active.type === "alternate") {
+      if ((nativeCodex || nativeClaude) && terminal.buffer.active.type === "alternate") {
         latestQuestionLocated = true;
         setQuestionEntries(questions.map((question) => ({ ...question, available: true })));
         return;
@@ -109,7 +111,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       for (const marker of questionMarkers.values()) marker.dispose();
       questionMarkers.clear();
       const buffer = terminal.buffer.normal;
-      const locations = locateTerminalQuestions(buffer, questions);
+      const locations = locateTerminalQuestions(buffer, questions, nativeClaude ? { preferShaded: false } : {});
       for (const [id, line] of locations) {
         const marker = terminal.registerMarker(line - buffer.baseY - buffer.cursorY);
         if (!marker) continue;
@@ -138,6 +140,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
           if (buffer.getLine(row)?.translateToString(true).includes("↓ Back to bottom")) { atBottom = true; break; }
         }
       }
+      if (nativeClaude && buffer.type === "alternate") atBottom = !claudeTranscriptViewing(terminal);
       if (atBottom !== lastAtBottom) { lastAtBottom = atBottom; setIsAtBottom(atBottom); }
     }
     function scheduleScrollPosition(): void {
@@ -161,6 +164,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
 
     function cancelNavigation(restoreComposer = false): void {
       const closeFind = restoreComposer && navigation && navigationFind;
+      if (restoreComposer && navigation && nativeClaude && claudeTranscriptViewing(terminal)) send("input", { data: "\x0f" });
       navigationVersion++;
       navigation?.abort();
       navigation = undefined;
@@ -175,7 +179,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     function interactiveInput(data: string): void {
       wheel.flush();
       const restoreComposer = navigation && navigationFind;
-      cancelNavigation();
+      cancelNavigation(Boolean(nativeClaude && navigation));
       // A user can type while an automatic Find is still queued. Ctrl+End
       // safely closes it before their input reaches the original composer.
       const escape = data === "\x1b" || data === "\x1b[27u";
@@ -185,7 +189,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     const wheel = attachTerminalWheel(terminal, {
       enabled: channel === "terminal",
       onInput: interactiveInput,
-      onIntent: () => { if (navigation) cancelNavigation(true); },
+      onIntent: () => { if (navigation) cancelNavigation(nativeCodex); },
     });
     const input = terminal.onData((data) => {
       if (wheel.consumeInput(data)) return;
@@ -201,12 +205,12 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         if (event.type === "keydown") terminal.scrollToBottom();
         return false;
       }
-      if (channel !== "terminal" || task.backendId !== "codex" || event.key !== "Enter" ||
+      if (channel !== "terminal" || !["codex", "claude"].includes(task.backendId) || event.key !== "Enter" ||
           !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return true;
-      // Legacy terminal encoding loses Shift on Enter. Codex understands CSI-u's
-      // explicit Shift+Enter, so this inserts a newline rather than submitting.
+      // Legacy terminal encoding loses Shift on Enter. Codex accepts CSI-u's
+      // Shift+Enter; Claude accepts Ctrl+J as an unsubmitted newline.
       event.preventDefault();
-      if (event.type === "keydown") interactiveInput("\x1b[13;2u");
+      if (event.type === "keydown") interactiveInput(task.backendId === "claude" ? "\n" : "\x1b[13;2u");
       return false;
     });
 
@@ -326,7 +330,9 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         if (!terminal.modes.bracketedPasteMode) throw new Error("Safe multiline paste is not available. Try again when the terminal input is ready.");
         wheel.reset();
         const restoringFind = Boolean(navigation && navigationFind);
+        const restoringClaude = Boolean(nativeClaude && navigation);
         cancelNavigation(true);
+        if (!restoringClaude && nativeClaude && claudeTranscriptViewing(terminal)) send("input", { data: "\x0f" });
         if (!restoringFind && nativeCodex && (nativeFindEditing(terminal) || nativeTranscriptReading(terminal))) send("input", { data: "\x1b[1;5F" });
         terminal.scrollToBottom();
         terminal.focus();
@@ -337,7 +343,8 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       scrollToBottom: () => {
         wheel.reset();
         cancelNavigation();
-        if (nativeCodex && terminal.buffer.active.type === "alternate") send("input", { data: "\x1b[1;5F" });
+        if (nativeClaude && claudeTranscriptViewing(terminal)) send("input", { data: "\x0f" });
+        else if ((nativeCodex || nativeClaude) && terminal.buffer.active.type === "alternate") send("input", { data: "\x1b[1;5F" });
         else terminal.scrollToBottom();
         terminal.focus();
       },
@@ -365,6 +372,15 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       },
       jumpToQuestion: (id) => {
         wheel.reset();
+        if (nativeClaude && (terminal.buffer.active.type === "alternate" || !questionMarkers.has(id) || questionMarkers.get(id)?.isDisposed)) {
+          navigation?.abort();
+          const controller = new AbortController(); navigation = controller;
+          const version = ++navigationVersion;
+          terminal.focus();
+          return jumpToClaudeQuestion(terminal, questions, id, (data) => send("input", { data }),
+            () => !disposed && version === navigationVersion && socket?.readyState === WebSocket.OPEN, controller.signal)
+            .finally(() => { if (navigation === controller) navigation = undefined; rebuildQuestionIndex(); });
+        }
         if (nativeCodex && terminal.buffer.active.type === "alternate") {
           const restart = Boolean(navigation);
           navigation?.abort();

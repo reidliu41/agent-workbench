@@ -267,8 +267,8 @@ function App(): React.JSX.Element {
     try {
       const task = await api<Task>("/api/native-sessions/open", {
         method: "POST",
-        body: JSON.stringify(session.backendId === "codex"
-          ? { backendId: "codex", sessionId: session.id }
+        body: JSON.stringify(["codex", "claude"].includes(session.backendId)
+          ? { backendId: session.backendId, sessionId: session.id }
           : { backendId: session.backendId, taskId: session.taskId }),
       });
       const current = navigation.getRoute();
@@ -359,15 +359,15 @@ function App(): React.JSX.Element {
 
   async function deleteNativeSession(session: NativeCliSession): Promise<void> {
     const version = selectionVersion.current;
-    const result = await api<DeleteNativeCliSessionResponse>(`/api/native-sessions/codex/${encodeURIComponent(session.id)}`, {
+    const result = await api<DeleteNativeCliSessionResponse>(`/api/native-sessions/${session.backendId}/${encodeURIComponent(session.id)}`, {
       method: "DELETE", body: JSON.stringify({ confirmedSessionId: session.id }),
     });
     const ids = new Set(result.deletedSessionIds);
     listVersion.current++;
     setLoading(false);
-    setSessions((current) => current.filter((item) => item.backendId !== "codex" || !ids.has(item.id)));
+    setSessions((current) => current.filter((item) => item.backendId !== session.backendId || !ids.has(item.id)));
     const selected = selectedTaskRef.current;
-    if (selected?.backendId === "codex" && (ids.has(selected.agentSessionId ?? "") || result.deletedTaskIds.includes(selected.id))
+    if (selected?.backendId === session.backendId && (ids.has(selected.agentSessionId ?? "") || result.deletedTaskIds.includes(selected.id))
       || version === selectionVersion.current && openingId && ids.has(openingId)) {
       selectionVersion.current++;
       setSelectedTask(undefined);
@@ -375,7 +375,7 @@ function App(): React.JSX.Element {
       setOpeningId(undefined);
     }
     const current = navigation.getRoute();
-    if (current.backendId === "codex" && current.sessionId && (ids.has(current.sessionId) || result.deletedTaskIds.includes(current.sessionId))) navigation.navigate({ sessionId: undefined }, { replace: true });
+    if (current.backendId === session.backendId && current.sessionId && (ids.has(current.sessionId) || result.deletedTaskIds.includes(current.sessionId))) navigation.navigate({ sessionId: undefined }, { replace: true });
     setError(result.warning);
     void organization.refresh();
   }

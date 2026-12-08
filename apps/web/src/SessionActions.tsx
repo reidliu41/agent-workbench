@@ -137,19 +137,19 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
       <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
       {onAddToStack ? <button disabled={busy} onClick={() => onAddToStack(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>Add to Stack…</button> : null}
       {onEditTags ? <button disabled={busy} onClick={() => onEditTags(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11Z" /><circle cx="7" cy="7" r="1" /></svg>Edit tags…</button> : null}
-      {session.backendId === "codex" ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
+      {["codex", "claude"].includes(session.backendId) ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
       {error ? <p className="session-action-error" role="alert">{error}</p> : null}
     </div>
   ) : (
     <div className="modal-backdrop session-action-backdrop" onMouseDown={() => close()}>
       <div aria-labelledby="session-action-title" aria-modal="true" className="modal session-action-dialog" onKeyDown={dialogKeys} onMouseDown={(event) => event.stopPropagation()} ref={dialogRef} role="dialog">
-        <header><h2 id="session-action-title">{mode === "delete" ? "Delete Codex session?" : mode === "rename" ? "Rename session" : "Edit session icon"}</h2><button aria-label="Close" className="secondary compact-button" disabled={busy} onClick={() => close()} type="button">×</button></header>
+        <header><h2 id="session-action-title">{mode === "delete" ? `Delete ${session.backendId === "claude" ? "Claude" : "Codex"} session?` : mode === "rename" ? "Rename session" : "Edit session icon"}</h2><button aria-label="Close" className="secondary compact-button" disabled={busy} onClick={() => close()} type="button">×</button></header>
         <form onSubmit={(event) => { event.preventDefault(); if (mode === "delete") void deleteSession(); else void save(mode === "rename" ? { name } : { icon }); }}>
           <div className="modal-body">
             {mode === "delete" ? <div className="session-delete-details">
               <strong>{session.displayName}</strong><code>{session.id}</code>
               {session.originalDisplayName && session.originalDisplayName !== session.displayName ? <small>Original: {session.originalDisplayName}</small> : null}
-              <p>This permanently deletes the original Codex conversation and any subagent sessions. This cannot be undone.</p>
+              <p>This permanently deletes the original {session.backendId === "claude" ? "Claude" : "Codex"} conversation and its recorded subagent history. This cannot be undone.</p>
             </div> : mode === "rename" ? <>
               <label className="field"><span>Name in Workbench</span><input autoFocus disabled={busy} maxLength={200} onChange={(event) => setName(event.target.value)} onFocus={(event) => event.target.select()} value={name} /></label>
               <p className="session-original-name">Original: {session.originalDisplayName ?? session.displayName}</p>
