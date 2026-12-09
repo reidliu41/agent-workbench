@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+const exec = promisify(execFile);
+const repository = dirname(dirname(fileURLToPath(import.meta.url)));
+const entry = join(repository, "dist/cli/index.js");
+const manifest = JSON.parse(await readFile(join(repository, "package.json"), "utf8"));
+const root = await mkdtemp(join(tmpdir(), "aw-cli-smoke-")), home = join(root, "home"), bin = join(root, "bin"), config = join(root, "user config % sample");
+const statePath = join(root, "systemctl-state.json"), envPath = join(home, ".agent-workbench/gateway-service.env"), unitPath = join(config, "systemd/user/agent-workbench.service");
+const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: config, PATH: bin + ":" + process.env.PATH, CLAUDE_CONFIG_DIR: join(root, "claude-profile"), CODEX_HOME: join(root, "codex-profile"), AGENT_WORKBENCH_STORE_PATH: join(root, "private-data/store.json"), AGENT_WORKBENCH_TEST_SYSTEMCTL_STATE: statePath };
+delete env.AGENT_WORKBENCH_TOKEN; delete env.AGENT_WORKBENCH_HOST; delete env.AGENT_WORKBENCH_PORT;
+const command = async (args, success = true, name = "aw") => {
+  try {
+    const result = await exec(join(bin, name), args, { env, timeout: 30000, maxBuffer: 1024 * 1024 });
+    assert.ok(success, "The command unexpectedly succeeded"); return result;
+  } catch (error) {
+    if (success) throw error;
+    assert.equal(typeof error.code, "number"); assert.notEqual(error.code, 0); return error;
+  }
+};
+const state = async () => JSON.parse(await readFile(statePath, "utf8"));
+const variables = async () => Object.fromEntries((await readFile(envPath, "utf8")).trim().split("\n").map((line) => { const i = line.indexOf("="); return [line.slice(0, i), JSON.parse(line.slice(i + 1))]; }));
+async function freePort() {
+  const socket = net.createServer(); await new Promise((done) => socket.listen(0, "127.0.0.1", done));
+  const port = socket.address().port; await new Promise((done) => socket.close(done)); return port;
+}
+let foreign;
+try {
+  await mkdir(home); await mkdir(bin);
+  await copyFile(new URL("./fixtures/systemctl.mjs", import.meta.url), join(bin, "systemctl")); await chmod(join(bin, "systemctl"), 0o755);
+  for (const name of ["aw", "agent-workbench"]) {
+    assert.equal(manifest.bin[name], "dist/cli/index.js");
+    await symlink(entry, join(bin, name));
+    assert.equal((await command(["--version"], true, name)).stdout.trim(), manifest.version);
+    const help = (await command(["--help"], true, name)).stdout;
+    for (const sub of ["start", "stop", "restart", "status", "url", "serve", "doctor"]) assert.ok(help.includes(sub));
+  }
+  if (process.platform !== "linux") { console.log("CLI aliases passed; Linux user-service lifecycle skipped on this platform."); }
+  else {
+    assert.match((await command(["status"])).stdout, /not installed/);
+    assert.match((await command(["start", "--port", "3031x"], false)).stderr, /Port must be an integer/);
+    assert.match((await command(["start", "--port", "0"], false)).stderr, /Port must be an integer/);
+    const port = await freePort();
+    assert.match((await command(["start", "--host", "127.0.0.1", "--port", String(port)])).stdout, /active/);
+    const first = await state(), saved = await variables();
+    assert.ok(first.pid > 0); assert.equal(first.starts, 1);
+    assert.ok(saved.AGENT_WORKBENCH_TOKEN); assert.equal(saved.AGENT_WORKBENCH_PORT, String(port));
+    assert.equal((await lstat(envPath)).mode & 0o077, 0);
+    assert.equal((await lstat(dirname(envPath))).mode & 0o077, 0);
+    const unit = await readFile(unitPath, "utf8");
+    assert.ok(unit.includes("StandardOutput=null")); assert.equal(unit.includes("npm"), false); assert.equal(unit.includes(saved.AGENT_WORKBENCH_TOKEN), false);
+    const status = (await command(["status"])).stdout;
+    assert.ok(status.includes(String(first.pid))); assert.equal(status.includes(saved.AGENT_WORKBENCH_TOKEN), false);
+    const urls = (await command(["url"])).stdout;
+    assert.ok(urls.includes(`127.0.0.1:${port}`)); assert.ok(urls.includes(encodeURIComponent(saved.AGENT_WORKBENCH_TOKEN)));
+    await command(["start"]); await Promise.all([command(["start"]), command(["start"])]);
+    assert.equal((await state()).pid, first.pid); assert.equal((await state()).starts, 1, "repeated and concurrent starts must reuse the running service");
+    const otherPort = await freePort();
+    assert.match((await command(["start", "--port", String(otherPort)], false)).stderr, /already running with a different address/);
+    assert.equal((await state()).pid, first.pid);
+    const response = await fetch(`http://127.0.0.1:${port}/api/prompts`, { method: "POST", headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ title: "Fictional CLI test", content: "Keep this private test prompt across service restarts." }) });
+    assert.equal(response.status, 200, await response.text());
+    await command(["restart", "--port", String(otherPort)]);
+    const restarted = await state(); assert.notEqual(restarted.pid, first.pid); assert.equal((await variables()).AGENT_WORKBENCH_TOKEN, saved.AGENT_WORKBENCH_TOKEN);
+    const prompts = await fetch(`http://127.0.0.1:${otherPort}/api/prompts`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } }).then((r) => r.json());
+    assert.ok(JSON.stringify(prompts).includes("Fictional CLI test"));
+    await command(["stop"]); await command(["stop"]); assert.equal((await state()).running, false);
+    await command(["start"]); assert.equal((await variables()).AGENT_WORKBENCH_PORT, String(otherPort));
+    await command(["stop"]);
+    // Existing manually configured Workbench services retain their address,
+    // token, data directory, PATH and extra environment settings on adoption.
+    const legacy = `[Unit]\nDescription=Agent Workbench local gateway\n[Service]\nEnvironmentFile=${envPath}\nExecStart=${process.execPath} ${entry} serve --host 127.0.0.1 --port ${port}\nRestart=on-failure\nStandardOutput=null\n`;
+    await writeFile(unitPath, legacy);
+    const extra = { ...await variables(), PRIVATE_TEST_SETTING: "preserved", AGENT_WORKBENCH_PORT: String(otherPort) };
+    await writeFile(envPath, Object.entries(extra).map(([k, v]) => k + "=" + JSON.stringify(v)).join("\n") + "\n", { mode: 0o600 });
+    await command(["start"]);
+    assert.equal((await variables()).AGENT_WORKBENCH_PORT, String(port)); assert.equal((await variables()).PRIVATE_TEST_SETTING, "preserved"); assert.equal((await variables()).AGENT_WORKBENCH_TOKEN, saved.AGENT_WORKBENCH_TOKEN);
+    await command(["stop"]);
+    // Never commandeer another application's process or unit.
+    const owned = await readFile(unitPath, "utf8"), before = await readFile(envPath, "utf8");
+    const unrelated = "[Unit]\nDescription=Other test application\n[Service]\nExecStart=/bin/sleep 60\n";
+    await writeFile(unitPath, unrelated);
+    assert.match((await command(["start"], false)).stderr, /unrelated user service/);
+    assert.equal(await readFile(unitPath, "utf8"), unrelated); assert.equal(await readFile(envPath, "utf8"), before);
+    await writeFile(unitPath, owned);
+    await rename(envPath, envPath + ".saved"); const target = join(root, "untouched.json"); await writeFile(target, "PRIVATE_TEST_SENTINEL", { mode: 0o600 }); await symlink(target, envPath);
+    assert.match((await command(["start"], false)).stderr, /configuration file/); assert.equal(await readFile(target, "utf8"), "PRIVATE_TEST_SENTINEL");
+    await unlink(envPath); await rename(envPath + ".saved", envPath);
+    await chmod(envPath, 0o644); assert.match((await command(["status"], false)).stderr, /configuration file/); await chmod(envPath, 0o600);
+    await writeFile(join(home, ".agent-workbench/gateway-service.lock"), "99999999", { mode: 0o600 }); await command(["start"]); await command(["stop"]);
+    foreign = createServer((_req, res) => { res.setHeader("content-type", "application/json"); res.end('{"ok":true}'); });
+    await new Promise((done) => foreign.listen(0, "127.0.0.1", done));
+    const occupied = foreign.address().port;
+    const occupiedResult = await command(["start", "--port", String(occupied)], false);
+    assert.match(occupiedResult.stderr, /did not become active/); assert.equal(occupiedResult.stderr.includes(saved.AGENT_WORKBENCH_TOKEN), false);
+    assert.equal((await state()).running, false, "a failed start must stop its own restart loop");
+    assert.equal((await fetch(`http://127.0.0.1:${occupied}`)).status, 200, "a foreign process must never be killed to free the port");
+    await command(["stop"]);
+    await command(["start", "--port", String(port)]); await command(["stop"]);
+    const broken = await state(); await writeFile(statePath, JSON.stringify({ ...broken, fail: true }));
+    const failed = await command(["status"], false); assert.match(failed.stderr, /systemd --user/); assert.equal(failed.stderr.includes("PRIVATE_TEST_FAILURE_DETAILS"), false);
+    await writeFile(statePath, JSON.stringify(broken));
+    assert.equal((await state()).calls.includes("enable"), false, "starting must not silently enable login-time startup");
+    console.log("CLI smoke passed: both executable aliases, real packaged gateway lifecycle, authenticated readiness, duplicate/concurrent starts, stable private token and data, legacy service adoption, port conflicts without killing other apps, unsafe-config rejection and redacted failures.");
+  }
+  // Source registration replaces the old npm launcher, forwards arguments,
+  // backs it up privately, and never shadows an unrelated executable.
+  if (process.platform !== "win32") {
+    const installer = join(repository, "scripts/install-local-cli.mjs");
+    const installEnv = { ...env, AGENT_WORKBENCH_BIN_DIR: bin, PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":") };
+    await unlink(join(bin, "agent-workbench"));
+    const legacyLauncher = `#!/usr/bin/env bash\ncd ${repository}\nexec npm run serve -- "$@"\n`;
+    await writeFile(join(bin, "agent-workbench"), legacyLauncher, { mode: 0o755 });
+    await exec(process.execPath, [installer], { env: installEnv });
+    for (const name of ["aw", "agent-workbench"]) {
+      assert.equal((await command(["--version"], true, name)).stdout.trim(), manifest.version);
+      assert.equal((await readFile(join(bin, name), "utf8")).includes("npm"), false);
+    }
+    const backupDirectory = join(home, ".agent-workbench/backups/launchers");
+    const { readdir } = await import("node:fs/promises");
+    const backups = await readdir(backupDirectory); assert.equal(backups.length, 1);
+    assert.equal(await readFile(join(backupDirectory, backups[0]), "utf8"), legacyLauncher);
+    assert.equal((await lstat(join(backupDirectory, backups[0]))).mode & 0o077, 0);
+    await exec(process.execPath, [installer], { env: installEnv });
+    assert.equal((await readdir(backupDirectory)).length, 1, "registering an unchanged launcher must be idempotent");
+    const foreignBin = join(root, "other-bin"); await mkdir(foreignBin);
+    await writeFile(join(foreignBin, "aw"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const before = await readFile(join(bin, "aw"), "utf8");
+    await assert.rejects(exec(process.execPath, [installer], { env: { ...installEnv, PATH: foreignBin + ":" + installEnv.PATH } }), /already supplied by another executable/);
+    assert.equal(await readFile(join(bin, "aw"), "utf8"), before);
+    await writeFile(join(bin, "aw"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await assert.rejects(exec(process.execPath, [installer], { env: installEnv }), /unrelated aw file/);
+    await writeFile(join(bin, "aw"), before, { mode: 0o755 });
+    console.log("CLI registration passed: direct Node launchers, argument forwarding, private legacy backup, idempotence and command-collision rejection.");
+  }
+} finally {
+  await command(["stop"]).catch(() => undefined);
+  if (foreign) await new Promise((done) => foreign.close(done));
+  await rm(root, { recursive: true, force: true });
+}

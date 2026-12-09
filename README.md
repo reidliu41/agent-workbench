@@ -40,20 +40,47 @@ A sample Stack showing ordered steps and branching dependencies between sessions
 - Native transcript disclosure requires a Codex version supporting `tui.fullscreen_transcript` and `tui.collapse_turn_details` (verified with 0.174.0).
 - Install and authenticate other coding CLIs separately if you use them.
 
+## Install and run
+
+```bash
+npm install -g @agent-workbench/cli
+aw start --host 0.0.0.0 --port 3031
+aw url
+```
+
+`aw` is the short command; `agent-workbench` provides the same commands if the short name is already used by another tool. Both run the packaged CLI directly. Background management currently uses a Linux systemd user service and does not require root. `start` waits for the authenticated gateway to become ready and reuses an already running service. Its address and private token persist across restarts; it preserves an existing Workbench service's settings. It does not enable login-time startup automatically.
+
+```bash
+aw status
+aw stop
+aw start
+aw restart
+aw doctor
+aw --version
+```
+
+`stop` and `restart` affect the whole Workbench service, including its running session terminals. Switching sessions and closing browser tabs still preserve their processes; there is no automatic idle timeout. `status` hides the token; `url` deliberately prints private, tokenized access links. Service credentials remain in `~/.agent-workbench/gateway-service.env` with owner-only permissions. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
+
+Use a foreground server on any supported platform, or where a systemd user service is unavailable:
+
+```bash
+aw serve --host 0.0.0.0 --port 3031
+```
+
 ## Run from source
 
 ```bash
 npm install
-npm run build
-npm run serve
+npm run build:package
+node dist/cli/index.js serve
 ```
 
-The server prints a URL containing its access token. The default bind address is `127.0.0.1:3030`.
+The foreground server prints a URL containing its access token. The default bind address is `127.0.0.1:3030`.
 
 To access the service through the machine's IP:
 
 ```bash
-npm run serve -- --host 0.0.0.0 --port 3031
+node dist/cli/index.js serve --host 0.0.0.0 --port 3031
 ```
 
 Keep the tokenized URL private. Voice and clipboard capabilities depend on browser permissions and the browser's secure-context requirements.
@@ -61,8 +88,17 @@ Keep the tokenized URL private. Voice and clipboard capabilities depend on brows
 Check local dependencies:
 
 ```bash
-npm run doctor
+node dist/cli/index.js doctor
 ```
+
+To register `aw` and `agent-workbench` from a built source checkout in `~/bin`:
+
+```bash
+node scripts/install-local-cli.mjs
+aw --help
+```
+
+The installer checks existing executable names, refuses to overwrite unrelated commands, and privately backs up an older Workbench launcher before replacing it. Set `AGENT_WORKBENCH_BIN_DIR` to select a different bin directory.
 
 `CODEX_CLI_COMMAND` can select a specific Codex executable. Workbench uses the same executable for session discovery and terminal resume.
 
@@ -93,6 +129,7 @@ Validation:
 ```bash
 npm run typecheck
 npm run build:package
+npm run smoke:cli
 npm run smoke:native
 npm run smoke:questions
 npm run smoke:graph

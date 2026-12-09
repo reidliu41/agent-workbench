@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { defaultStorePath } from "@agent-workbench/core";
 import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
+import { WorkbenchService, servicePort, type ServiceOptions, type ServiceStatus } from "./service.js";
 
 const program = new Command();
 
 program
-  .name("agent-workbench")
-  .description("Local-first web workbench for Gemini CLI and coding agents.")
+  .name("aw")
+  .description("Manage native coding-agent sessions in a local web workbench.")
   .version(packageVersion())
   .helpOption("--help", "display help");
 
@@ -37,14 +38,32 @@ program
     } catch (error) {
       if (isListenInUseError(error)) {
         console.error(`Port ${options.host}:${port} is already in use.`);
-        console.error(`Use another port: npm run serve -- -h ${options.host} -p ${port + 1}`);
-        console.error("Or stop the existing agent-workbench process.");
+        console.error(`Use another port: aw serve --host ${options.host} --port ${port + 1}`);
+        console.error("Use aw status to inspect a managed Workbench service.");
         process.exitCode = 1;
         return;
       }
       throw error;
     }
   });
+
+const service = new WorkbenchService(resolveEntry());
+for (const command of ["start", "restart"] as const) {
+  program.command(command)
+    .description(command === "start" ? "Start the background user service (Linux/systemd)." : "Restart the background user service (stops its running sessions).")
+    .option("--host <host>", "Bind address; defaults to the saved service setting")
+    .option("--port <port>", "Port; defaults to the saved service setting", servicePort)
+    .action(async (options: ServiceOptions) => {
+      const status = await service[command](options);
+      printServiceStatus(status);
+      console.log("Run aw url to show the private access URL.");
+    });
+}
+program.command("stop").description("Stop the background user service and its running sessions.").action(async () => printServiceStatus(await service.stop()));
+program.command("status").description("Show the background user service status without exposing its token.").action(async () => printServiceStatus(await service.status()));
+program.command("url").description("Show the running service's private, tokenized access URLs.").action(async () => {
+  for (const url of await service.urls()) console.log(url);
+});
 
 program.command("doctor").description("Check local prerequisites.").action(async () => {
   const host = process.env.AGENT_WORKBENCH_HOST ?? "127.0.0.1";
@@ -71,7 +90,23 @@ program.command("doctor").description("Check local prerequisites.").action(async
   }
 });
 
-program.parseAsync(process.argv);
+program.parseAsync(process.argv).catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : "The Workbench command failed.");
+  process.exitCode = 1;
+});
+
+function resolveEntry(): string {
+  return realpathSync(process.argv[1] || fileURLToPath(import.meta.url));
+}
+
+function printServiceStatus(status: ServiceStatus): void {
+  console.log(`Agent Workbench: ${status.installed ? status.state : "not installed"}`);
+  if (status.pid) console.log(`PID: ${status.pid}`);
+  if (status.installed) {
+    const host = status.host.includes(":") && !status.host.startsWith("[") ? `[${status.host}]` : status.host;
+    console.log(`Bind: ${host}:${status.port}`);
+  }
+}
 
 function packageVersion(): string {
   let current = dirname(fileURLToPath(import.meta.url));

@@ -137,6 +137,7 @@ codex-state.json.*
 *.log.*
 *.pid
 *.pid.lock
+gateway-service.lock
 *.sock
 
 # Local backups and temporary output may contain copied session data or secrets.

@@ -1925,7 +1925,7 @@ function isAllowedOrigin(origin: string, requestHost?: string): boolean {
   }
 }
 
-function createAccessUrls(host: string, port: number, token: string): StartedServer["urls"] {
+export function createAccessUrls(host: string, port: number, token: string): StartedServer["urls"] {
   const localHosts: string[] = [];
   const networkHosts: string[] = [];
 
