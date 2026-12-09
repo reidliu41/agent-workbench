@@ -25,6 +25,7 @@ import { TagEditor } from "./TagEditor";
 import { SessionTagBadges } from "./SessionTags";
 import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
 import { NewSessionDialog } from "./NewSessionDialog";
+import { HandoffCenter } from "./HandoffCenter";
 import { PinIcon, SessionIcon, SessionActionButton, SessionActionsMenu, type SessionMenuAnchor, type SessionMenuHandler } from "./SessionActions";
 import "./styles.css";
 import "./theme.css";
@@ -504,6 +505,7 @@ function App(): React.JSX.Element {
       {tagEditor ? <TagEditor key={tagEditor.session?.id ?? "library"} onClose={() => { setTagEditor(undefined); organization.clearError(); }} organization={organization} session={tagEditor.session} /> : null}
       {folderDialog ? <NewSessionDialog backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId} creating={creating}
         onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
+      <HandoffCenter backendId={backendId} token={token} />
     </main>
   );
 }

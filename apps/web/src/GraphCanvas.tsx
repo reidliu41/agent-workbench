@@ -7,13 +7,14 @@ import { dependencyPath, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, layoutSessionGraph
 
 type Drag = { type: "pan" | "node"; id?: string; x: number; y: number; start: SessionGraphPosition; moved: boolean; capture?: HTMLElement };
 
-export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, selectedTags, onOpen, onSessionMenu, onPositions, onConnect, onRemove, onReset, onEdit, onViewStack }: {
+export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, selectedTags, onOpen, onSessionMenu, onPositions, onConnect, onRemove, onReset, onEdit, onViewStack, onHandoff }: {
   graph: SessionGraphState; stack: SessionStack; sessions: NativeCliSession[]; board: SessionBoardState; busy: boolean; fitToken: number;
   selectedTags: string[];
   onOpen: (session: NativeCliSession) => void; onSessionMenu: SessionMenuHandler;
   onPositions: (positions: Record<string, SessionGraphPosition>) => Promise<void>;
   onConnect: (source: string, target: string) => Promise<void>; onRemove: (edge: SessionDependency) => Promise<void>;
   onReset: () => void; onEdit: () => void; onViewStack: (id: string) => void;
+  onHandoff?: (edge: SessionDependency, mode: "review" | "auto") => Promise<void>;
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const markerId = useId().replace(/:/g, "");
@@ -23,12 +24,20 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
   const [viewport, setViewport] = useState({ x: 40, y: 40, scale: 0.85 });
   const [local, setLocal] = useState<Record<string, SessionGraphPosition>>();
   const [selectedEdge, setSelectedEdge] = useState<SessionDependency>();
+  const [hoveredSource, setHoveredSource] = useState<string>();
   const [linkSource, setLinkSource] = useState<string>();
   const [linkPointer, setLinkPointer] = useState<SessionGraphPosition>();
   const drag = useRef<Drag | undefined>(undefined);
   const connectionDrag = useRef<{ x: number; y: number; moved: boolean } | undefined>(undefined);
   const suppressClick = useRef(false);
   const positions = { ...layout.positions, ...local };
+  const outgoing = useMemo(() => {
+    const result = new Map<string, SessionDependency[]>();
+    for (const edge of layout.edges) result.set(edge.source, [...(result.get(edge.source) ?? []), edge]);
+    return result;
+  }, [layout.edges]);
+  const selectedLink = selectedEdge && graph.dependencies.find((edge) => edge.source === selectedEdge.source && edge.target === selectedEdge.target);
+  const handoffTargets = selectedLink ? outgoing.get(selectedLink.source) ?? [] : [];
   const signature = JSON.stringify(layout.ids);
   const worldWidth = Math.max(1200, ...Object.values(positions).map((position) => position.x + GRAPH_NODE_WIDTH + 100));
   const worldHeight = Math.max(800, ...Object.values(positions).map((position) => position.y + GRAPH_NODE_HEIGHT + 100));
@@ -99,7 +108,7 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
   return <div aria-label="Session dependency graph" className={`graph-canvas ${linkSource ? "connecting" : ""}`} ref={ref} tabIndex={0}
     onKeyDown={(event) => {
       if (event.key === "Escape") { setLinkSource(undefined); setLinkPointer(undefined); setSelectedEdge(undefined); }
-      if ((event.key === "Delete" || event.key === "Backspace") && selectedEdge && !busy) { event.preventDefault(); void onRemove(selectedEdge); setSelectedEdge(undefined); }
+      if ((event.key === "Delete" || event.key === "Backspace") && selectedLink && !busy && !(event.target as Element).closest("button, input, textarea, select")) { event.preventDefault(); void onRemove(selectedLink); setSelectedEdge(undefined); }
     }}
     onPointerDown={(event) => {
       if (event.button !== 0 || (event.target as Element).closest(".graph-node, .graph-controls, .graph-edge, .graph-edge-inspector, .graph-empty")) return;
@@ -131,7 +140,7 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
       <svg aria-label="Dependencies" className="graph-edges" height={worldHeight} width={worldWidth}>
         <defs><marker id={markerId} markerHeight="8" markerWidth="8" orient="auto" refX="8" refY="4"><path d="M0,0 L8,4 L0,8 Z" fill="currentColor" /></marker></defs>
         {layout.edges.map((edge) => {
-          const selected = selectedEdge?.source === edge.source && selectedEdge.target === edge.target;
+          const selected = (selectedLink?.source === edge.source && selectedLink.target === edge.target) || hoveredSource === edge.source;
           const dim = selectedTags.length > 0 && !matchesSessionTags(edge.source, graph.sessionTags, selectedTags) && !matchesSessionTags(edge.target, graph.sessionTags, selectedTags);
           return <g aria-label={`Dependency: ${byId.get(edge.source)?.displayName ?? edge.source} → ${byId.get(edge.target)?.displayName ?? edge.target}`} className={`graph-edge ${selected ? "selected" : ""} ${dim ? "tag-dim" : ""}`} data-source={edge.source} data-target={edge.target} key={`${edge.source}:${edge.target}`} role="button" tabIndex={0}
             onClick={(event) => { event.stopPropagation(); setSelectedEdge(edge); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedEdge(edge); } }}>
@@ -146,8 +155,10 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
         const column = board.done.includes(id) ? "done" : board.doing.includes(id) ? "doing" : "todo";
         const title = session?.displayName ?? `Unavailable session · ${id.slice(0, 8)}`;
         const external = !own.has(id);
+        const links = outgoing.get(id) ?? [];
+        const highlighted = hoveredSource && (outgoing.get(hoveredSource) ?? []).some((edge) => edge.target === id);
         const tagState = selectedTags.length ? matchesSessionTags(id, graph.sessionTags, selectedTags) ? "tag-match" : "tag-dim" : "";
-        return <article className={`graph-node ${column} ${external ? "external" : ""} ${linkSource === id ? "link-source" : ""} ${tagState}`} data-graph-node={id} key={id}
+        return <article className={`graph-node ${column} ${external ? "external" : ""} ${linkSource === id ? "link-source" : ""} ${highlighted ? "handoff-target" : ""} ${tagState}`} data-graph-node={id} key={id}
           style={{ left: position.x, top: position.y, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT }}
           onContextMenu={(event) => { if (session) onSessionMenu(session, event); }}
           onPointerDown={(event) => {
@@ -165,10 +176,21 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
           <button aria-label={`Start dependency from ${title}`} className="graph-node-handle source" disabled={busy || !session} title="Drag to a dependent step, or click then choose its left connector" type="button"
             onPointerDown={(event) => { event.stopPropagation(); event.preventDefault(); setLinkSource(id); setLinkPointer(point(event.clientX, event.clientY)); connectionDrag.current = { x: event.clientX, y: event.clientY, moved: false }; ref.current?.setPointerCapture(event.pointerId); }}
             onClick={(event) => { event.stopPropagation(); if (event.detail === 0) setLinkSource(id); }} />
+          {onHandoff && links.length ? <button aria-label={`Handoff from ${title}`} aria-expanded={selectedLink?.source === id} className="graph-handoff-button" data-handoff-source={id} disabled={busy || !session} title={links.length === 1 ? `${title} → ${byId.get(links[0]!.target)?.displayName ?? links[0]!.target} · ${links[0]!.handoffMode === "auto" ? "Auto" : "Review"}` : `Choose a target for ${title} · ${links.length} connections`} type="button"
+            onPointerDown={(event) => event.stopPropagation()} onMouseEnter={() => setHoveredSource(id)} onMouseLeave={() => setHoveredSource(undefined)} onFocus={() => setHoveredSource(id)} onBlur={() => setHoveredSource(undefined)}
+            onClick={(event) => { event.stopPropagation(); setLinkSource(undefined); setLinkPointer(undefined); setSelectedEdge(selectedLink?.source === id ? undefined : links[0]); }}>
+            Handoff{links.length > 1 ? " ▾" : null}{links.length === 1 && links[0]!.handoffMode === "auto" ? <i aria-label="Auto enabled" /> : null}
+          </button> : null}
         </article>;
       })}
     </div>
     {linkSource ? <p className="graph-connection-hint" role="status">Choose the dependent step’s left connector · Esc to cancel</p> : <p className="graph-canvas-hint">Drag nodes to arrange · Drag background to pan · Ctrl/Cmd + scroll to zoom</p>}
-    {selectedEdge ? <div className="graph-edge-inspector" onPointerDown={(event) => event.stopPropagation()}><span>{byId.get(selectedEdge.source)?.displayName ?? selectedEdge.source} → {byId.get(selectedEdge.target)?.displayName ?? selectedEdge.target}</span><button className="danger compact-button" disabled={busy} onClick={() => { void onRemove(selectedEdge); setSelectedEdge(undefined); }} type="button">Remove link</button><button aria-label="Close dependency details" className="secondary compact-button" onClick={() => setSelectedEdge(undefined)} type="button">×</button></div> : null}
+    {selectedLink ? <div aria-label={onHandoff ? "Handoff settings" : "Dependency details"} className={`graph-edge-inspector ${onHandoff ? "graph-handoff-settings" : ""}`} role="region" onPointerDown={(event) => event.stopPropagation()}>
+      <header><strong>{onHandoff ? "Handoff" : "Dependency"}</strong><button aria-label="Close dependency details" className="secondary compact-button" onClick={() => setSelectedEdge(undefined)} type="button">×</button></header>
+      {onHandoff ? <div className="handoff-mode" aria-label="Handoff mode">{(["review", "auto"] as const).map((mode) => <button aria-pressed={(selectedLink.handoffMode ?? "review") === mode} className="secondary compact-button" disabled={busy || !byId.has(selectedLink.source) || !byId.has(selectedLink.target)} key={mode} onClick={() => { setSelectedEdge(undefined); setHoveredSource(undefined); void onHandoff(selectedLink, mode); }} title={mode === "review" ? "Open an editable review before sending" : "Send this handoff now without review and enable Auto for later Done moves"} type="button"><strong>{mode === "review" ? "Review…" : "Auto"}</strong><small>{mode === "review" ? "Edit and approve" : "Skip review"}</small></button>)}</div> : null}
+      <div className="graph-handoff-route"><div><small>Source · shares its work</small><strong>{byId.get(selectedLink.source)?.displayName ?? selectedLink.source}</strong><code>{selectedLink.source.slice(0, 8)}</code></div><span aria-hidden="true">→</span><div><small>Target · receives summary</small>{handoffTargets.length > 1 ? <select aria-label="Handoff target" disabled={busy} value={selectedLink.target} onChange={(event) => setSelectedEdge(handoffTargets.find((edge) => edge.target === event.target.value))}>{handoffTargets.map((edge) => <option key={edge.target} value={edge.target}>{byId.get(edge.target)?.displayName ?? edge.target} · {edge.target.slice(0, 8)}</option>)}</select> : <strong>{byId.get(selectedLink.target)?.displayName ?? selectedLink.target}</strong>}<code>{selectedLink.target.slice(0, 8)}</code></div></div>
+      {onHandoff ? <small className="handoff-mode-hint" role="status">{selectedLink.handoffMode === "auto" ? "Auto sends the latest saved draft for this connection now, or prepares one if none exists. Later moves of the source into Done also send without review." : "Review… opens an editable draft for approval. Auto sends now without review, using a saved draft if available, and enables automatic handoffs on later moves to Done."}</small> : null}
+      <button className="danger compact-button graph-remove-link" disabled={busy} onClick={() => { void onRemove(selectedLink); setSelectedEdge(undefined); }} type="button">Remove link</button>
+    </div> : null}
   </div>;
 }

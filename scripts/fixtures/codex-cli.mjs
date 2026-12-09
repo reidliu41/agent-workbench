@@ -11,6 +11,15 @@ const write = (state) => writeFileSync(statePath, JSON.stringify(state));
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
   console.log("codex-cli 0.174.0");
+} else if (args[0] === "queue") {
+  const state = read(), id = args[args.indexOf("--thread") + 1], text = args[args.indexOf("--message") + 1];
+  const thread = state.threads.find((item) => item.id === id);
+  if (!thread || thread.failQueue) { console.error("Queue refused by fixture."); process.exit(1); }
+  log({ kind: "native.queue", id, text, cwd: process.cwd() });
+  const timestamp = new Date().toISOString();
+  appendFileSync(thread.path, JSON.stringify({ type: "event_msg", timestamp, payload: { type: "user_message", message: text } }) + "\n");
+  appendFileSync(thread.path, JSON.stringify({ type: "event_msg", timestamp, payload: { type: "task_complete", last_agent_message: thread.queueReply ?? "Fictional handoff response." } }) + "\n");
+  console.log("Queued message.");
 } else if (args[0] === "delete") {
   const id = args[1];
   const state = read();

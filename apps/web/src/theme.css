@@ -185,3 +185,78 @@ button.new-session-folder:hover { background: var(--aw-control-hover); color: va
 .settings-side, .settings-section, .doctor-check, .doctor-storage, .doctor-bind { border-color: var(--aw-divider); }
 .doctor-check.ok span { background: #2a3d1d; border-color: #b3d479; color: #d7ff7a; }
 .settings-list code { color: #d2e5be; }
+
+/* Reviewed handoffs share the workspace palette and stay within the viewport. */
+.graph-edge-inspector { align-items: stretch; bottom: auto; flex-direction: column; gap: 12px; left: auto; max-width: calc(100% - 32px); padding: 15px; right: 16px; top: 64px; transform: none; width: 410px; }
+.graph-edge-inspector > header { align-items: center; display: flex; justify-content: space-between; }
+.graph-edge-inspector > header > strong { font-size: 14px; }
+.graph-edge-inspector > header button { min-height: 24px; padding: 1px 8px; }
+button.graph-handoff-button { align-items: center; background: #24392b; border: 1px solid #a0bc81; border-radius: 14px; color: #dfedcc; cursor: pointer; display: flex; font-size: 10px; gap: 5px; height: 25px; justify-content: center; left: calc(100% + 12px); min-height: 25px; padding: 3px 9px; pointer-events: auto; position: absolute; top: calc(50% - 39px); white-space: nowrap; z-index: 5; }
+button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="true"] { background: #3b5136; border-color: #c6df9f; color: #f0f6e8; }
+.graph-handoff-button i { background: #c5e59b; border-radius: 50%; height: 5px; width: 5px; }
+.graph-node.handoff-target { border-color: #cae5a4; box-shadow: 0 0 0 1px #c5e59b55; }
+.handoff-mode { display: flex; gap: 7px; }
+.graph-handoff-settings .handoff-mode button { align-items: center; display: flex; flex: 1; flex-direction: column; gap: 5px; padding: 10px; }
+.graph-handoff-settings .handoff-mode button strong { font-size: 13px; }
+.graph-handoff-settings .handoff-mode button small { color: var(--aw-secondary); font-size: 10px; font-weight: 400; }
+.graph-handoff-route { align-items: center; background: #1a2920; border: 1px solid #566d51; border-radius: 7px; display: flex; gap: 12px; padding: 11px; }
+.graph-handoff-route > div { display: flex; flex: 1; flex-direction: column; gap: 5px; min-width: 0; }
+.graph-handoff-route small, .graph-handoff-route code { color: var(--aw-secondary); font-size: 10px; }
+.graph-handoff-route strong { font-size: 12px; overflow-wrap: anywhere; }
+.graph-handoff-route > span { color: #cae5a4; }
+.graph-handoff-route select { font-size: 11px; min-width: 0; padding: 5px; width: 100%; }
+.graph-remove-link { align-self: flex-start; font-size: 10px; }
+.handoff-mode button[aria-pressed="true"] { background: #34442d; border-color: #b4cf8c; color: #e0efc8; }
+.handoff-mode-hint { color: var(--aw-secondary); font-size: 11px; line-height: 1.6; }
+.graph-handoff-notice { background: #223426; border: 1px solid #7f9e67; border-radius: 7px; color: #dfedce; font-size: 12px; margin: 0; padding: 10px 14px; }
+button.handoff-inbox { align-items: center; bottom: 18px; box-shadow: 0 4px 18px #0006; display: flex; gap: 8px; padding: 8px 12px; position: fixed; right: 22px; z-index: 50; }
+.handoff-inbox span { background: #cee8a4; border-radius: 20px; color: #17200f; font-size: 11px; min-width: 19px; padding: 2px 5px; }
+.modal.handoff-dialog { display: flex; flex-direction: column; height: min(900px, 92vh); max-height: 92vh; max-width: calc(100vw - 36px); padding: 0; width: 1180px; }
+.handoff-dialog > header { border-bottom: 1px solid var(--aw-divider); flex-shrink: 0; padding: 17px 22px; }
+.handoff-dialog > header h2 { font-size: 21px; margin: 0; }
+.handoff-layout { display: grid; flex: 1; grid-template-columns: 200px minmax(0, 1fr); min-height: 0; }
+.handoff-history { background: #14201c; border-right: 1px solid var(--aw-divider); display: flex; flex-direction: column; gap: 9px; overflow: auto; padding: 18px 12px; }
+.handoff-history > small { color: var(--aw-secondary); margin-bottom: 8px; }
+.handoff-history button { background: #1e2c26; border: 1px solid #4e6353; border-radius: 8px; color: var(--aw-text); display: flex; flex-direction: column; gap: 5px; padding: 10px; text-align: left; }
+.handoff-history button:hover { background: #2d3d31; }
+.handoff-history button.selected { background: #2b3a29; border-color: #bbd68a; }
+.handoff-history button strong, .handoff-history button span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
+.handoff-history button small { color: var(--aw-secondary); font-size: 10px; }
+.handoff-main { min-height: 0; min-width: 0; overflow: auto; padding: 20px; }
+.handoff-route { align-items: center; background: #24352a; border: 1px solid #698164; border-radius: 10px; display: flex; gap: 20px; padding: 14px 18px; }
+.handoff-route > div { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 0; }
+.handoff-route strong { overflow-wrap: anywhere; }
+.handoff-route small, .handoff-route code { color: #bed2b8; font-size: 10px; }
+.handoff-route > span:not(.handoff-state) { color: #cfeba4; font-size: 23px; }
+.handoff-state { background: #35472a; border: 1px solid #96b77a; border-radius: 20px; color: #e3efce; font-size: 11px; padding: 5px 9px; white-space: nowrap; }
+.handoff-description { color: var(--aw-secondary); font-size: 12px; line-height: 1.6; margin: 14px 0 19px; }
+.handoff-instructions { background: #1a2821; border: 1px solid #586e54; border-radius: 9px; margin-bottom: 20px; padding: 13px; }
+.handoff-instructions label { display: flex; flex-direction: column; gap: 8px; }
+.handoff-instructions label > span { color: #e0e8d8; font-size: 13px; font-weight: 650; }
+.handoff-instructions small { color: var(--aw-secondary); font-size: 11px; line-height: 1.6; }
+.handoff-instruction-actions { display: flex; gap: 8px; margin: 10px 0; }
+.handoff-regenerate-hint { display: block; }
+.handoff-instructions textarea:read-only { border-color: #465a47; }
+.handoff-content { align-items: start; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) minmax(0, .85fr); }
+.handoff-fields { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.handoff-fields label { display: flex; flex-direction: column; gap: 8px; }
+.handoff-fields label > span { align-items: center; color: #e0e8d8; display: flex; font-size: 12px; font-weight: 650; gap: 8px; }
+.handoff-fields i { background: #324630; border-radius: 5px; color: #d1eaa8; font-size: 10px; font-style: normal; padding: 4px 6px; }
+.handoff-fields textarea, .handoff-preview textarea, .handoff-instructions textarea { background: #15211d; border: 1px solid #62735e; border-radius: 7px; color: #e3e9de; font-size: 12px; line-height: 1.65; min-width: 0; overflow-wrap: anywhere; padding: 10px; resize: vertical; white-space: pre-wrap; width: 100%; }
+.handoff-fields textarea:focus, .handoff-instructions textarea:focus { border-color: #c5e39b; outline: 1px solid #c5e39b44; }
+.handoff-preview { background: #1a2821; border: 1px solid #586e54; border-radius: 9px; padding: 13px; position: sticky; top: 0; }
+.handoff-preview h3, .handoff-reply h3 { font-size: 13px; margin: 0 0 8px; }
+.handoff-preview p, .handoff-reply small { color: var(--aw-secondary); font-size: 11px; line-height: 1.6; }
+.handoff-preview textarea { border-color: #3d5140; font-family: ui-monospace, monospace; height: min(470px, 52vh); resize: vertical; }
+.handoff-warning { background: #3c3421; border: 1px solid #8c7c4d; border-radius: 7px; color: #e9ddb9; font-size: 12px; padding: 12px; }
+.handoff-reply { border-top: 1px solid var(--aw-divider); margin-top: 18px; padding-top: 16px; }
+.handoff-reply pre { max-height: 240px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+.handoff-footer { align-items: center; border-top: 1px solid var(--aw-divider); display: flex; flex-shrink: 0; flex-wrap: wrap; gap: 8px; padding: 14px 20px; }
+.handoff-footer small { flex: 1; font-size: 11px; min-width: 180px; }
+@media (max-width: 850px) {
+  .handoff-layout { grid-template-columns: minmax(0, 1fr); }
+  .handoff-history { display: none; }
+  .handoff-content { grid-template-columns: minmax(0, 1fr); }
+  .handoff-preview { position: static; }
+  .handoff-route { flex-wrap: wrap; }
+}

@@ -72,6 +72,16 @@ Claude sessions support the Board, Stacks, dependencies, tags, Workbench names/i
 
 ## Development
 
+In Codex CLI and Claude Code Graphs, each source with outgoing connections has a visible **Handoff** button beside its connector. Handoffs stay within the selected CLI. Open the button to see the source → target route and choose **Review** or **Auto**; sources with multiple downstream sessions have a target selector, and every connection keeps its own mode. Review opens an editable dialog with six sections and the exact complete message, including the source and target names/IDs and a report of the source session's work. The sections cover the source goal, work summary, workspace, actions/changes, test results and open items. Saving or closing a draft never sends it. Clicking Auto immediately sends the latest saved draft for that connection, preserving its instructions and report edits; if none exists, it prepares and sends a new handoff. Auto also applies to future transitions of that source into **Done** on the Board. A normal model reply or process exit does not trigger a handoff. Moving a source to Done in Review mode creates a draft for human approval. Longer chains are supported; each link is configured separately.
+
+New handoffs start with **Message instructions**. The default asks the target to read for context, reply exactly `Yes, I understand`, and wait for the user's next instruction without starting work or returning another report. In Review, use **Edit → Save** below the prompt to change or clear it; this saves only the instructions and preserves unsaved report edits. **Regenerate** refreshes the six report sections from the latest locally saved source summary and workspace metadata, replacing manual report edits while preserving the saved instructions. It does not call a model API or use the prompt to rewrite the report. **Save draft** saves your manually edited report. The footer has Close, Save draft and Send handoff; closing never sends, and the Review/Auto choice panel closes after either choice. Instructions stay in the private draft, appear in the exact preview, and are sent exactly as reviewed. Auto reuses a saved draft when available; newly prepared Auto handoffs use the default instructions. Send handoff closes the dialog once the native CLI has queued the message; failures keep the content visible with an explanation.
+
+Starting or refreshing Workbench loads historical drafts without opening a review dialog. Resume a saved draft through **Handoffs**. Explicit Review clicks and newly created Done-triggered reviews during the current page visit still open the dialog; background polling and focus do not reopen historical drafts.
+
+Codex delivery uses its installed CLI's native message queue. Claude Code delivery on Linux and macOS uses the selected session's local inbox, reusing an open process or resuming its exact UUID in its original directory. It leaves the target's input draft untouched. Claude's native inbound rules and permission prompts remain authoritative: a socket write is recorded as queued, and receipt/reply is confirmed only from the native transcript. Held or refused messages are never reported as received; a restart before confirmation becomes uncertain and is not replayed automatically. Late native confirmation can resolve that state. The Claude inbox adapter is compatibility-tested against Claude Code 2.1.339; missing or incompatible metadata fails with the saved message preserved. See [Claude Code cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging).
+
+Both paths reuse the CLI's existing authentication and model/provider configuration. Workbench does not call a paid model API to prepare, regenerate or transport the report. A target's model response still consumes its configured subscription allowance or provider usage. The handoff history distinguishes queued messages, native receipt and replies; a reply is not an acceptance verdict. Drafts use the saved summary/latest final reply and current workspace metadata, and test results remain explicitly unverified until edited. Records stay in the private local store.
+
 ```bash
 npm run dev
 ```
@@ -87,7 +97,11 @@ npm run smoke:native
 npm run smoke:questions
 npm run smoke:graph
 npm run smoke:claude
+npm run smoke:handoffs
+npm run smoke:handoffs:claude
 ```
+
+The Handoff checks use fictional temporary profiles and cover exact reviewed delivery, duplicate requests, native reply correlation, recovery without replay, provider isolation, and native hold/refuse rules. Run the shared browser suite with `AGENT_WORKBENCH_BROWSER_CHECK=scripts/handoff-browser-check.mjs` for either Handoff smoke command. For an opt-in real Claude CLI check using an already installed local Ollama model, run `AGENT_WORKBENCH_TEST_CLAUDE_MODEL=<local-model> npm run smoke:handoffs:claude:local`. Its sessions, provider settings and data remain in temporary directories and are removed afterward.
 
 The native smoke check uses a temporary mock Codex executable and temporary directories. It checks pagination, persistent board positions, Workbench names/icons/pins without native renames or agent startup, lazy attachment, native IDs and directories, PTY reuse, ANSI screen restoration, terminal query replies, durable new sessions, an independent project shell with resize and reattachment, summaries, and preservation of original directories and history.
 

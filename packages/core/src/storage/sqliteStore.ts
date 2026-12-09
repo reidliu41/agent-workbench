@@ -3,6 +3,7 @@ import { mkdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { putSessionHandoff, type SessionHandoff } from "@agent-workbench/protocol";
 import { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, moveSessionOnBoard, mergeSessionCustomization } from "@agent-workbench/protocol";
 import type {
   AgentEvent,
@@ -27,6 +28,18 @@ export function defaultSqliteStorePath(): string {
 }
 
 export class SqliteStore implements WorkbenchStore {
+  async listHandoffs(): Promise<SessionHandoff[]> {
+    const row = this.open().prepare("SELECT value FROM meta WHERE key = 'handoffs'").get() as { value: string } | undefined;
+    return row ? parseJson<SessionHandoff[]>(row.value) : [];
+  }
+  async putHandoff(record: SessionHandoff, expectedRevision: number): Promise<void> {
+    this.open().transaction(() => {
+      const row = this.open().prepare("SELECT value FROM meta WHERE key = 'handoffs'").get() as { value: string } | undefined;
+      const records: SessionHandoff[] = row ? parseJson(row.value) : [];
+      putSessionHandoff(records, record, expectedRevision);
+      this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('handoffs', ?)").run(JSON.stringify(records));
+    })();
+  }
   private db?: Database.Database;
 
   constructor(readonly path = defaultSqliteStorePath(), private readonly legacyJsonPath = defaultStorePath()) {}
@@ -209,6 +222,11 @@ export class SqliteStore implements WorkbenchStore {
     return this.open().transaction(() => {
       const db = this.open();
       const tasks = (db.prepare("SELECT json FROM tasks").all() as JsonRow[]).map((row) => parseJson<Task>(row.json));
+      const handoffRow = db.prepare("SELECT value FROM meta WHERE key = 'handoffs'").get() as { value: string } | undefined;
+      if (handoffRow) {
+        const records = parseJson<SessionHandoff[]>(handoffRow.value).filter((item) => item.backendId !== backendId || !ids.has(item.source) && !ids.has(item.target));
+        db.prepare("UPDATE meta SET value = ? WHERE key = 'handoffs'").run(JSON.stringify(records));
+      }
       const taskIds = tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id)).map((task) => task.id);
       for (const id of taskIds) {
         db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
@@ -362,6 +380,7 @@ export class SqliteStore implements WorkbenchStore {
         for (const [backendId, graph] of Object.entries(data.sessionGraphs)) {
           db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_graph:${backendId}`, JSON.stringify(graph));
         }
+        db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('handoffs', ?)").run(JSON.stringify(data.handoffs));
         db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legacy_imported_from', ?)").run(this.legacyJsonPath);
       });
       importAll();

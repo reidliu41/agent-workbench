@@ -6,7 +6,7 @@ export interface SessionStack {
   updatedAt: string;
 }
 
-export interface SessionDependency { source: string; target: string }
+export interface SessionDependency { source: string; target: string; handoffMode?: "review" | "auto" }
 export interface SessionGraphPosition { x: number; y: number }
 export interface SessionTag { id: string; name: string; color: string }
 export interface SessionGraphState {
@@ -19,6 +19,7 @@ export interface SessionGraphState {
 }
 
 export type SessionGraphOperation =
+  | { type: "handoff.mode"; source: string; target: string; mode: "review" | "auto" }
   | { type: "stack.create"; name: string; sessionIds: string[] }
   | { type: "stack.update"; stackId: string; name: string; sessionIds: string[] }
   | { type: "stack.delete"; stackId: string }
@@ -114,6 +115,10 @@ export function updateSessionGraph(current: SessionGraphState, operation: Sessio
   } else if (operation.type === "stack.delete") {
     const stack = findStack(operation.stackId);
     graph.stacks = graph.stacks.filter((item) => item.id !== stack.id);
+  } else if (operation.type === "handoff.mode") {
+    const edge = graph.dependencies.find((item) => item.source === operation.source && item.target === operation.target);
+    if (!edge || !["review", "auto"].includes(operation.mode)) throw new SessionGraphError("Choose an existing dependency and a valid handoff mode.");
+    edge.handoffMode = operation.mode;
   } else if (operation.type === "dependency.add" || operation.type === "dependency.remove") {
     if (!members.has(operation.source) || !members.has(operation.target)) throw new SessionGraphError("Both sessions must belong to a Stack.");
     if (operation.type === "dependency.add") {

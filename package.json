@@ -52,7 +52,10 @@
     "smoke:prompts": "node --import tsx scripts/prompts-smoke.mjs",
     "smoke:graph": "node --import tsx scripts/graph-smoke.mjs",
     "smoke:claude": "node --import tsx scripts/claude-catalog-smoke.mjs && node --import tsx scripts/claude-smoke.mjs",
-    "smoke:claude:local": "node --import tsx scripts/claude-local-smoke.mjs"
+    "smoke:claude:local": "node --import tsx scripts/claude-local-smoke.mjs",
+    "smoke:handoffs": "node --import tsx scripts/handoff-smoke.mjs",
+    "smoke:handoffs:claude": "node --import tsx scripts/claude-handoff-smoke.mjs",
+    "smoke:handoffs:claude:local": "node --import tsx scripts/claude-handoff-local-smoke.mjs"
   },
   "engines": {
     "node": ">=20.19.0"

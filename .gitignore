@@ -187,6 +187,22 @@ tags.json.*
 session-tags.json
 session-tags.json.*
 graph-exports/
+handoffs.json
+handoffs.json.*
+handoff-exports/
+handoff-drafts.json
+handoff-drafts.json.*
+
+# Custom local CLI profiles and copied live-session/inbox metadata.
+/claude-profile/
+/claude-home/
+/codex-profile/
+/codex-home/
+/handoff-inboxes/
+claude-agents.json
+claude-agents.json.*
+claude-inboxes.json
+claude-inboxes.json.*
 
 # Browser profiles, recordings, screenshots, and local test/debug reports.
 .playwright/

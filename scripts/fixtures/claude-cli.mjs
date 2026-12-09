@@ -1,10 +1,20 @@
 #!/usr/bin/env node
-import { readFileSync, appendFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, appendFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, chmodSync, unlinkSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 const args = process.argv.slice(2);
 if (args.includes("--version")) { console.log("2.1.339 (Claude Code)"); process.exit(0); }
 const cwd = process.cwd(), home = process.env.CLAUDE_CONFIG_DIR;
+const state = () => { try { return JSON.parse(readFileSync(process.env.AGENT_WORKBENCH_TEST_CLAUDE_STATE, "utf8")); } catch { return {}; } };
+if (args[0] === "agents" && args.includes("--json")) {
+  if (state().failList) process.exit(4);
+  const entries = [];
+  if (home && existsSync(join(home, "sessions"))) for (const name of readdirSync(join(home, "sessions"))) {
+    try { const item = JSON.parse(readFileSync(join(home, "sessions", name), "utf8")); process.kill(item.pid, 0); entries.push({ pid: item.pid, sessionId: item.sessionId, cwd: item.cwd, status: "idle", kind: "interactive" }); } catch {}
+  }
+  console.log(JSON.stringify(entries)); process.exit(0);
+}
 const id = args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1];
 if (!id || !home) process.exit(2);
 const directory = join(home, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
@@ -13,6 +23,45 @@ const log = (event) => appendFileSync(process.env.AGENT_WORKBENCH_TEST_CLAUDE_LO
 if (args.includes("--resume") && !existsSync(file)) { console.error("NO CLAUDE CONVERSATION FOUND"); process.exit(3); }
 mkdirSync(directory, { recursive: true });
 log({ kind: "start", id, cwd, args });
+mkdirSync(join(home, "sessions"), { recursive: true, mode: 0o700 });
+mkdirSync(join(home, "inboxes"), { recursive: true, mode: 0o700 });
+const inbox = join(home, "inboxes", `${process.pid}.sock`), registration = join(home, "sessions", `${process.pid}.json`);
+const waiting = [];
+const deliver = (packet) => {
+  const config = state().threads?.find((item) => item.id === id) ?? {};
+  if (config.inbound === "refuse") { log({ kind: "inbox.refused", id }); return; }
+  if (config.inbound === "hold") { waiting.push(packet); log({ kind: "inbox.held", id }); return; }
+  const text = packet.message?.content;
+  if (packet.type !== "user" || typeof text !== "string") return;
+  const commit = () => {
+    const promptId = randomUUID();
+    appendFileSync(file, JSON.stringify({ type: "user", sessionId: id, uuid: promptId, cwd, isMeta: true, origin: { kind: "peer", from: packet.from }, timestamp: new Date().toISOString(), message: { role: "user", content: `Another Claude session sent a message:\n${text}\n\nNative peer safety context.` } }) + "\n");
+    appendFileSync(file, JSON.stringify({ type: "assistant", sessionId: id, uuid: randomUUID(), parentUuid: promptId, cwd, timestamp: new Date().toISOString(), message: { role: "assistant", content: [{ type: "text", text: config.reply ?? "Yes, I understand" }], stop_reason: "end_turn" } }) + "\n");
+    process.stdout.write(`\r\nPeer message received\r\n● ${config.reply ?? "Yes, I understand"}\r\n❯ ${draft}`);
+  };
+  setTimeout(commit, config.delayMs ?? 0);
+};
+const server = createServer((socket) => {
+  let buffered = "";
+  socket.on("data", (data) => {
+    buffered += data.toString();
+    if (buffered.length > 160000) { socket.destroy(); return; }
+    let end;
+    while ((end = buffered.indexOf("\n")) >= 0) {
+      const line = buffered.slice(0, end); buffered = buffered.slice(end + 1);
+      try { const packet = JSON.parse(line); log({ kind: "native.queue", id, cwd, text: packet.message?.content }); deliver(packet); } catch {}
+    }
+  });
+});
+server.listen(inbox, () => {
+  chmodSync(inbox, 0o600);
+  writeFileSync(registration, JSON.stringify({ pid: process.pid, sessionId: id, cwd, messagingSocketPath: inbox, peerProtocol: 1 }), { mode: 0o600 });
+});
+const release = setInterval(() => {
+  if (state().threads?.find((item) => item.id === id)?.inbound === "hold") return;
+  for (const packet of waiting.splice(0)) deliver(packet);
+}, 100); release.unref();
+process.on("exit", () => { for (const path of [registration, inbox]) try { unlinkSync(path); } catch {} });
 process.stdin.setRawMode?.(true);
 process.stdout.write(`\x1b[?2004h\x1b[2J\x1b[HCLAUDE SESSION ${id}\r\nDIRECTORY ${cwd}\r\n`);
 if (existsSync(file)) for (const line of readFileSync(file, "utf8").trim().split("\n")) {

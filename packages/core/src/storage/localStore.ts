@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/prom
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { putSessionHandoff, type SessionHandoff } from "@agent-workbench/protocol";
 import { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, moveSessionOnBoard, mergeSessionCustomization } from "@agent-workbench/protocol";
 import type {
   AgentEvent,
@@ -21,6 +22,7 @@ import type {
 } from "@agent-workbench/protocol";
 
 export interface StoreData {
+  handoffs: SessionHandoff[];
   projects: Project[];
   tasks: Task[];
   events: Record<string, AgentEvent[]>;
@@ -47,6 +49,8 @@ export interface LocalStoreHealth {
 }
 
 export interface WorkbenchStore {
+  listHandoffs(): Promise<SessionHandoff[]>;
+  putHandoff(record: SessionHandoff, expectedRevision: number): Promise<void>;
   readonly path: string;
   init(): Promise<void>;
   getSessionGraph(backendId: string): Promise<SessionGraphState>;
@@ -81,6 +85,7 @@ export interface WorkbenchStore {
 
 export function emptyStore(): StoreData {
   return {
+    handoffs: [],
     projects: [],
     tasks: [],
     events: {},
@@ -99,6 +104,13 @@ export function defaultStorePath(): string {
 }
 
 export class LocalStore implements WorkbenchStore {
+  async listHandoffs(): Promise<SessionHandoff[]> {
+    await this.writeQueue;
+    return (await this.read()).handoffs;
+  }
+  async putHandoff(record: SessionHandoff, expectedRevision: number): Promise<void> {
+    await this.mutate((data) => putSessionHandoff(data.handoffs, record, expectedRevision));
+  }
   private lastRecovery: LocalStoreHealth["lastRecovery"];
   private writeQueue: Promise<void> = Promise.resolve();
 
@@ -252,6 +264,7 @@ export class LocalStore implements WorkbenchStore {
   async deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]> {
     return this.mutate((data) => {
       const ids = new Set(sessionIds);
+      data.handoffs = data.handoffs.filter((item) => item.backendId !== backendId || !ids.has(item.source) && !ids.has(item.target));
       const taskIds = new Set(data.tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id)).map((task) => task.id));
       data.tasks = data.tasks.filter((task) => !taskIds.has(task.id));
       for (const id of taskIds) delete data.events[id];
@@ -444,6 +457,7 @@ export function parseStore(raw: string): { data: StoreData; recovered: boolean }
 
 export function normalizeStore(data: Partial<StoreData>): StoreData {
   return {
+    handoffs: Array.isArray(data.handoffs) ? data.handoffs : [],
     approvals: Array.isArray(data.approvals) ? data.approvals : [],
     diffs: Array.isArray(data.diffs) ? data.diffs : [],
     events: data.events && typeof data.events === "object" && !Array.isArray(data.events) ? data.events : {},

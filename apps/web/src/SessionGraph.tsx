@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { matchesSessionTags } from "@agent-workbench/protocol";
+import { matchesSessionTags, supportsSessionHandoffs } from "@agent-workbench/protocol";
 import type { NativeCliSession, SessionBoardState, SessionGraphOperation, SessionGraphState } from "@agent-workbench/protocol";
 import { GraphCanvas } from "./GraphCanvas";
 import { GraphDialog } from "./GraphDialog";
@@ -25,6 +25,8 @@ export default function SessionGraph({ backendId, backendName, token, sessions, 
   const error = organization.error ?? localError;
   function setError(value: string | undefined): void { setLocalError(value); if (value === undefined) organization.clearError(); }
   const [fitToken, setFitToken] = useState(0);
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [handoffNotice, setHandoffNotice] = useState<string>();
   const active = graph.stacks.find((stack) => stack.id === selectedId);
   const deletingStack = graph.stacks.find((stack) => stack.id === deletingId);
   const available = new Map(sessions.map((session) => [session.id, session]));
@@ -58,7 +60,7 @@ export default function SessionGraph({ backendId, backendName, token, sessions, 
 
   async function mutate(operation: SessionGraphOperation): Promise<SessionGraphState | undefined> {
     const result = await organization.mutate(operation);
-    if (result && operation.type !== "positions.update") setFitToken((current) => current + 1);
+    if (result && operation.type !== "positions.update" && operation.type !== "handoff.mode") setFitToken((current) => current + 1);
     return result;
   }
 
@@ -69,11 +71,27 @@ export default function SessionGraph({ backendId, backendName, token, sessions, 
       </select></label><TagFilter label="Highlight tags" loaded={loaded} onChange={onTagsChange} onManage={onManageTags} selected={selectedTags} tags={graph.tags} /><button className="secondary compact-button" disabled={!loaded || busy} onClick={() => { setError(undefined); setEditor({}); }} type="button">+ New Stack</button><button className="secondary compact-button" disabled={busy} onClick={() => { setError(undefined); void Promise.all([reload(), organization.refresh()]).catch((failure: unknown) => setError(message(failure))); }} type="button">Refresh</button></div>
     </header>
     {error && !editor && !dependency && !deletingStack ? <p className="graph-error" role="alert">{error}</p> : null}
+    {handoffNotice && !error ? <p className="graph-handoff-notice" role="status">{handoffNotice}</p> : null}
     {active ? <>
       <div className="graph-stack-summary"><div><span className="graph-stack-icon">◇</span><h3>{active.name}</h3><small>{active.sessionIds.length} steps <span>·</span> {graph.dependencies.filter((edge) => active.sessionIds.includes(edge.source) || active.sessionIds.includes(edge.target)).length} dependencies</small></div>
         <div><small className="graph-save-status" aria-live="polite">{busy ? "Saving…" : "Saved"}</small><button className="secondary compact-button" disabled={busy || !active.sessionIds.length || allIds.length < 2} onClick={() => { setError(undefined); setDependency({ source: active.sessionIds[0] ?? "", target: active.sessionIds[1] ?? allIds.find((id) => id !== active.sessionIds[0]) ?? "" }); }} type="button">Add dependency</button><button className="secondary compact-button" disabled={busy} onClick={() => { setError(undefined); setEditor({ stackId: active.id }); }} type="button">Edit Stack</button><button className="danger compact-button" disabled={busy} onClick={() => { setError(undefined); setDeletingId(active.id); }} type="button">Delete Stack</button></div>
       </div>
-      <GraphCanvas board={board} busy={busy} fitToken={fitToken} graph={graph} selectedTags={selectedTags} onEdit={() => setEditor({ stackId: active.id })} onOpen={onOpen} onSessionMenu={onSessionMenu} sessions={sessions} stack={active} onViewStack={setSelectedId}
+      <GraphCanvas board={board} busy={busy || handoffBusy} fitToken={fitToken} graph={graph} selectedTags={selectedTags} onEdit={() => setEditor({ stackId: active.id })} onOpen={onOpen} onSessionMenu={onSessionMenu} sessions={sessions} stack={active} onViewStack={setSelectedId}
+        onHandoff={!supportsSessionHandoffs(backendId) ? undefined : async (edge, mode) => {
+          if (handoffBusy) return; setHandoffBusy(true); setHandoffNotice(undefined); setError(undefined);
+          try {
+            if (!await mutate({ type: "handoff.mode", source: edge.source, target: edge.target, mode })) return;
+            if (mode === "auto") setHandoffNotice("Preparing and sending the handoff…");
+            const response = await fetch(`/api/handoffs?token=${encodeURIComponent(token)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ backendId, source: edge.source, target: edge.target, mode }) });
+            if (!response.ok) { const body = await response.json() as { message?: string }; throw new Error(body.message ?? "Could not prepare handoff."); }
+            const record = await response.json() as { sourceName: string; targetName: string; status: string; warning?: string };
+            if (mode === "auto") {
+              if (["queued", "received", "replied"].includes(record.status)) setHandoffNotice(`Handoff queued: ${record.sourceName} → ${record.targetName}. ${record.warning ?? "Open the target session to follow its response."}`);
+              else { setHandoffNotice(undefined); setError(record.warning ?? "The handoff was not sent. Open Handoffs to inspect the saved content."); }
+            } else window.dispatchEvent(new CustomEvent("workbench:handoff", { detail: record }));
+          } catch (failure) { setError(message(failure)); }
+          finally { setHandoffBusy(false); }
+        }}
         onPositions={async (positions) => { await mutate({ type: "positions.update", positions }); }} onConnect={async (source, target) => { await mutate({ type: "dependency.add", source, target }); }}
         onRemove={async (edge) => { await mutate({ type: "dependency.remove", ...edge }); }} onReset={() => { void mutate({ type: "layout.reset", stackId: active.id }); }} />
       <footer className="graph-legend"><span><i className="graph-legend-line" /> A → B means B depends on A</span><span>{selectedTags.length ? `${active.sessionIds.filter((id) => matchesSessionTags(id, graph.sessionTags, selectedTags)).length}/${active.sessionIds.length} steps highlighted · other steps keep the chain visible` : "Numbered steps follow your Stack order"}</span></footer>

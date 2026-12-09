@@ -13,6 +13,8 @@ import { codexResumeArgs } from "./codexTerminal.js";
 import { CodexHistoryBridge } from "./codexHistoryBridge.js";
 import { trackMouseEncoding } from "./terminalMouseEncoding.js";
 import { ShellInputrc } from "./shellInputrc.js";
+import { SessionHandoffs } from "./sessionHandoffs.js";
+import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
@@ -105,10 +107,15 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
   await orchestrator.init();
   const terminals = new TerminalManager(orchestrator);
+  const handoffs = new SessionHandoffs(store, orchestrator, (id) => terminals.ensureClaudeHandoffTarget(id));
+  await handoffs.init();
 
   const app = Fastify({ logger: options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1" });
   await app.register(websocket);
   app.addHook("onClose", () => terminals.close());
+  const handoffTimer = setInterval(() => { void handoffs.observeReplies().catch(() => undefined); }, 5000);
+  handoffTimer.unref();
+  app.addHook("onClose", async () => { clearInterval(handoffTimer); });
 
   app.setErrorHandler((error, _request, reply) => {
     const normalized = normalizeApiError(error);
@@ -427,7 +434,8 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         backendId: boardBackendSchema,
         revision: { type: "integer", minimum: 0 },
         operation: { type: "object", required: ["type"], additionalProperties: false, properties: {
-          type: { type: "string", enum: ["stack.create", "stack.update", "stack.delete", "dependency.add", "dependency.remove", "positions.update", "layout.reset", "tag.create", "tag.update", "tag.delete", "tags.assign"] },
+          type: { type: "string", enum: ["stack.create", "stack.update", "stack.delete", "dependency.add", "dependency.remove", "handoff.mode", "positions.update", "layout.reset", "tag.create", "tag.update", "tag.delete", "tags.assign"] },
+          mode: { type: "string", enum: ["review", "auto"] },
           name: { type: "string", minLength: 1, maxLength: 100 },
           stackId: { type: "string", minLength: 1, maxLength: 512 },
           tagId: { type: "string", minLength: 1, maxLength: 512 },
@@ -468,6 +476,31 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return orchestrator.getSessionBoard((request.query as { backendId: string }).backendId);
   });
 
+  app.get("/api/handoffs", { schema: { querystring: { type: "object", required: ["backendId"], properties: { backendId: boardBackendSchema, summary: { type: "boolean" } } } } },
+    async (request) => {
+      const query = request.query as { backendId: string; summary?: boolean };
+      const records = await handoffs.list(query.backendId);
+      return query.summary ? records.map(({ fields: _fields, sentText: _text, reply: _reply, targetOffset: _offset, ...item }) => item) : records;
+    });
+  app.get("/api/handoffs/:id", async (request, reply) => {
+    const record = (await store.listHandoffs()).find((item) => item.id === (request.params as { id: string }).id);
+    return record ?? reply.code(404).send({ message: "Handoff not found." });
+  });
+  app.post("/api/handoffs", { schema: { body: { type: "object", additionalProperties: false, required: ["backendId", "source", "target"], properties: {
+    backendId: { enum: ["codex", "claude"], type: "string" }, source: { type: "string", pattern: "^[0-9a-f-]{36}$" }, target: { type: "string", pattern: "^[0-9a-f-]{36}$" }, mode: { type: "string", enum: ["review", "auto"] },
+  } } } }, async (request) => {
+    const { backendId, source, target, mode } = request.body as { backendId: HandoffBackendId; source: string; target: string; mode?: "review" | "auto" };
+    return mode === "auto" ? handoffs.auto(source, target, backendId) : handoffs.create(source, target, "manual", undefined, backendId);
+  });
+  app.patch("/api/handoffs/:id", { schema: { body: { type: "object", additionalProperties: false, required: ["revision", "action"], properties: {
+    revision: { type: "integer", minimum: 0 }, action: { type: "string", enum: ["save", "send", "cancel", "instructions", "regenerate"] },
+    instructions: { type: "string", maxLength: 12000 },
+    fields: { type: "object", maxProperties: 7, additionalProperties: { type: "string", maxLength: 12000 } }, reviewedText: { type: "string", maxLength: 48000 },
+  } } } }, async (request) => {
+    const body = request.body as { revision: number; action: "save" | "send" | "cancel" | "instructions" | "regenerate"; fields?: HandoffFields; reviewedText?: string; instructions?: string };
+    return handoffs.update((request.params as { id: string }).id, body.revision, body.action, body.fields, body.reviewedText, body.instructions);
+  });
+
   app.patch("/api/session-board", {
     schema: { body: {
       type: "object", required: ["backendId", "sessionId", "column"], additionalProperties: false,
@@ -478,7 +511,10 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         beforeSessionId: { type: "string", minLength: 1, maxLength: 512 },
       },
     } },
-  }, async (request) => orchestrator.moveSessionOnBoard(request.body as MoveSessionBoardRequest));
+  }, async (request) => {
+    const input = request.body as MoveSessionBoardRequest;
+    return handoffs.moveBoard(input, () => orchestrator.moveSessionOnBoard(input));
+  });
 
   app.post("/api/native-sessions/open", async (request) => {
     const input = request.body as OpenNativeCliSessionRequest;
@@ -1074,6 +1110,19 @@ class TerminalManager {
   constructor(private readonly orchestrator: WorkbenchOrchestrator) {}
 
   async close(): Promise<void> { await Promise.all([this.codexHistory.close(), this.shellInputrc.close()]); }
+
+  async ensureClaudeHandoffTarget(sessionId: string): Promise<number> {
+    const task = await this.orchestrator.openNativeSession({ backendId: "claude", sessionId });
+    const context = await this.orchestrator.sessionTerminalContext(task.id);
+    const key = terminalKey(task.id, "agent"), existing = this.sessions.get(key);
+    if (existing && !existing.exited) return existing.process.pid;
+    if (existing?.exited) existing.screen.dispose();
+    const executable = process.env.CLAUDE_CODE_COMMAND ?? "claude", args = ["--resume", sessionId];
+    const handle = this.start(key, "agent", task.id, context.task, context.worktreePath, 120, 32, [executable, ...args].map(shellQuote).join(" "), args);
+    handle.recordedStart = true;
+    void this.orchestrator.recordTerminalStarted(task.id, handle.command, handle.cwd).catch(() => undefined);
+    return handle.process.pid;
+  }
 
   async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
