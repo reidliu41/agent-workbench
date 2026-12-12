@@ -1,0 +1,1006 @@
+import type {
+  AgentEvent,
+  BackendStatus,
+  BrainstormParticipantId,
+  DeleteNativeCliSessionResponse,
+  DirectoryBrowserResponse,
+  MoveSessionBoardRequest,
+  NativeCliBackendId,
+  NativeCliSession,
+  NativeCliSessionListResponse,
+  RuntimeConfigResponse,
+  ServerMessage,
+  SessionBoardState,
+  SessionCustomization,
+  SystemDoctorResponse,
+  Task,
+} from "@agent-workbench/protocol";
+import { matchesSessionTags } from "@agent-workbench/protocol";
+import { Alert, Spinner } from "@madronis/react";
+import { useTheme } from "@madronis/themes";
+import React, { useEffect, useRef, useState } from "react";
+import { SessionNotesPanel } from "./components/SessionNotesPanel";
+import { BrainstormInspector } from "./features/brainstorm/BrainstormInspector";
+import { BrainstormPanel } from "./features/brainstorm/BrainstormPanel";
+import { SettingsWorkspace } from "./features/settings/SettingsWorkspace";
+import { HandoffCenter } from "./HandoffCenter";
+import { NewSessionDialog } from "./NewSessionDialog";
+import {
+  SessionActionsMenu,
+  type SessionMenuAnchor,
+  type SessionMenuHandler,
+} from "./SessionActions";
+import { SessionBoard } from "./SessionBoard";
+import { useSessionCardDetails } from "./SessionCardDetails";
+import { Sidebar } from "./shell/Sidebar";
+import { WorkspaceCommandPalette } from "./shell/WorkspaceCommandPalette";
+import { TagEditor } from "./TagEditor";
+import { ThemeToggle } from "./theme/ThemeToggle";
+import { useSessionOrganization } from "./useSessionOrganization";
+import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
+
+const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
+const SessionGraph = React.lazy(() => import("./SessionGraph"));
+
+const token = getToken();
+
+function getToken(): string {
+  const url = new URL(window.location.href);
+  const fromUrl = url.searchParams.get("token");
+  if (fromUrl) {
+    window.localStorage.setItem("agent-workbench-token", fromUrl);
+    return fromUrl;
+  }
+  return window.localStorage.getItem("agent-workbench-token") ?? "dev-token";
+}
+
+function sessionPageUrl(session: NativeCliSession): string {
+  const url = new URL(window.location.pathname, window.location.origin);
+  url.searchParams.set("token", token);
+  url.searchParams.set("backend", session.backendId);
+  url.searchParams.set("session", session.id);
+  return url.href;
+}
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`,
+      {
+        ...init,
+        headers,
+      },
+    );
+  } catch (error) {
+    throw new Error(networkErrorMessage(error));
+  }
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(errorMessageFromResponse(text, response.statusText));
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return response.json() as Promise<T>;
+}
+
+function networkErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return [
+    "Cannot reach the Agent Workbench server.",
+    "",
+    "The web page is loaded, but the API request failed before the server responded. If you are using SSH port forwarding, this usually means the Workbench process stopped or the forwarded port is pointing at the wrong host/port.",
+    "",
+    "Restart with `npm run serve -- --host 0.0.0.0 --port 3031`, then reload this page.",
+    message ? `Browser error: ${message}` : undefined,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function errorMessageFromResponse(text: string, fallback: string): string {
+  if (!text.trim()) {
+    return fallback;
+  }
+
+  try {
+    const payload = JSON.parse(text) as { error?: unknown; hint?: unknown; message?: unknown };
+    if (typeof payload.message === "string" && payload.message.trim()) {
+      return typeof payload.hint === "string" && payload.hint.trim()
+        ? `${payload.message}\n\n${payload.hint}`
+        : payload.message;
+    }
+    if (typeof payload.error === "string" && payload.error.trim()) {
+      return payload.error;
+    }
+  } catch {
+    return text;
+  }
+
+  return text;
+}
+
+const loadSessionBoard = (backendId: string) =>
+  api<SessionBoardState>(`/api/session-board?backendId=${encodeURIComponent(backendId)}`);
+const moveSessionBoard = (move: MoveSessionBoardRequest) =>
+  api<SessionBoardState>("/api/session-board", { method: "PATCH", body: JSON.stringify(move) });
+const browseSessionDirectories = (path?: string, signal?: AbortSignal) =>
+  api<DirectoryBrowserResponse>(
+    `/api/filesystem/directories${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+    {
+      signal,
+    },
+  );
+
+export function App(): React.JSX.Element {
+  const navigation = useWorkspaceNavigation();
+  const { backendId, view, sessionId, tags: selectedTags } = navigation.route;
+  const organization = useSessionOrganization(backendId, token);
+  const sidebarCards = useSessionCardDetails("sidebar", backendId);
+  const boardCards = useSessionCardDetails("board", backendId);
+  const { mode, setMode } = useTheme();
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [tagEditor, setTagEditor] = useState<{ session?: NativeCliSession }>();
+  const [backends, setBackends] = useState<BackendStatus[]>([]);
+  const [sessions, setSessions] = useState<NativeCliSession[]>([]);
+  const [sessionMenu, setSessionMenu] = useState<
+    SessionMenuAnchor & { backendId: string; sessionId: string }
+  >();
+  const [selectedTask, setSelectedTask] = useState<Task>();
+  const { search } = navigation.ui;
+  const setSearch = navigation.setSearch;
+  const [loading, setLoading] = useState(false);
+  const [catalogBackendId, setCatalogBackendId] = useState<string>();
+  const catalogLoaded = catalogBackendId === backendId;
+  const [openingId, setOpeningId] = useState<string>();
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const [creationWarning, setCreationWarning] = useState<{
+    backendId: string;
+    sessionId: string;
+    message: string;
+  }>();
+  const [error, setError] = useState<string>();
+  const [folderDialog, setFolderDialog] = useState(false);
+  const returnView = navigation.route.returnView;
+  const viewBeforeBoard = useRef<"session" | "settings" | "graph">(
+    returnView === "settings" || returnView === "graph" ? returnView : "session",
+  );
+  const viewBeforeGraph = useRef<"session" | "settings" | "board">(
+    returnView === "settings" || returnView === "board" ? returnView : "session",
+  );
+  const [graphSessionToAdd, setGraphSessionToAdd] = useState<string>();
+  const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfigResponse>();
+  const [doctor, setDoctor] = useState<SystemDoctorResponse>();
+  const [doctorRunning, setDoctorRunning] = useState(false);
+  const [brainstormEvents, setBrainstormEvents] = useState<AgentEvent[]>([]);
+  const [brainstormParticipants, setBrainstormParticipants] = useState<BrainstormParticipantId[]>(
+    [],
+  );
+  const [brainstormNotes, setBrainstormNotes] = useState(false);
+  const brainstormListRef = useRef<HTMLDivElement>(null);
+  const selectionVersion = useRef(0);
+  const listVersion = useRef(0);
+  const openingRef = useRef<string | undefined>(undefined);
+  const attemptedRestore = useRef<string | undefined>(undefined);
+  const selectedTaskRef = useRef<Task | undefined>(selectedTask);
+  selectedTaskRef.current = selectedTask;
+
+  function setView(next: WorkspaceView): void {
+    navigation.navigate({
+      view: next,
+      returnView: (next === "board" || next === "graph") && view !== "session" ? view : undefined,
+    });
+  }
+  function setSelectedTags(next: string[] | ((current: string[]) => string[])): void {
+    navigation.navigate(
+      { tags: typeof next === "function" ? next(navigation.getRoute().tags) : next },
+      { replace: true },
+    );
+  }
+
+  useEffect(() => {
+    void api<BackendStatus[]>("/api/backends")
+      .then(setBackends)
+      .catch((failure: unknown) => setError(String(failure)));
+  }, []);
+  useEffect(() => {
+    const pop = (): void => {
+      setSessionMenu(undefined);
+      setTagEditor(undefined);
+      setFolderDialog(false);
+      setGraphSessionToAdd(undefined);
+    };
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
+  }, []);
+  useEffect(() => {
+    setError(undefined);
+  }, [navigation.entryId]);
+  useEffect(() => {
+    if (
+      organization.loaded &&
+      selectedTags.some((id) => !organization.graph.tags.some((tag) => tag.id === id))
+    ) {
+      setSelectedTags((current) =>
+        current.filter((id) => organization.graph.tags.some((tag) => tag.id === id)),
+      );
+    }
+  }, [organization.loaded, organization.graph.tags, selectedTags]);
+
+  useEffect(() => {
+    if (view === "board") {
+      viewBeforeBoard.current =
+        returnView === "settings" || returnView === "graph" ? returnView : "session";
+    }
+    if (view === "graph") {
+      viewBeforeGraph.current =
+        returnView === "settings" || returnView === "board" ? returnView : "session";
+    }
+    if (view === "settings") {
+      void refreshSettings();
+    }
+  }, [view, returnView]);
+
+  useEffect(() => {
+    if (view !== "session") {
+      attemptedRestore.current = undefined;
+      return;
+    }
+    if (!sessionId || !catalogLoaded) {
+      return;
+    }
+    const key = `${backendId}:${sessionId}`;
+    if (openingRef.current === key || attemptedRestore.current === key) {
+      return;
+    }
+    const task = selectedTaskRef.current;
+    if (
+      task?.backendId === backendId &&
+      (task.agentSessionId === sessionId || task.id === sessionId)
+    ) {
+      return;
+    }
+    attemptedRestore.current = key;
+    const session = sessions.find((item) => item.id === sessionId || item.taskId === sessionId);
+    if (!session) {
+      navigation.navigate({ sessionId: undefined }, { replace: true });
+      return;
+    }
+    void openSession(session, true);
+  }, [view, sessionId, sessions, catalogLoaded, backendId]);
+
+  useEffect(() => {
+    selectionVersion.current++;
+    openingRef.current = undefined;
+    attemptedRestore.current = undefined;
+    setSelectedTask(undefined);
+    setOpeningId(undefined);
+    setError(undefined);
+    setSessions([]);
+    setCatalogBackendId(undefined);
+    setSessionMenu(undefined);
+    setGraphSessionToAdd(undefined);
+    setTagEditor(undefined);
+    setFolderDialog(false);
+    window.localStorage.setItem("agent-workbench-native-backend", backendId);
+    void refreshSessions();
+    const timer = window.setInterval(() => void refreshSessions(false, true), 10_000);
+    const onFocus = (): void => {
+      void refreshSessions(false, true);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      listVersion.current += 1;
+    };
+  }, [backendId]);
+
+  useEffect(() => {
+    if (selectedTask?.backendId !== "brainstorm-mix") {
+      return;
+    }
+    let disposed = false;
+    setBrainstormEvents([]);
+    setBrainstormNotes(false);
+    setBrainstormParticipants(
+      selectedTask.brainstorm?.participants
+        .filter((participant) => participant.enabled)
+        .map((p) => p.id) ?? [],
+    );
+    void api<AgentEvent[]>(`/api/tasks/${selectedTask.id}/events`).then((events) => {
+      if (!disposed) {
+        setBrainstormEvents(events);
+      }
+    });
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(
+      `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`,
+    );
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data)) as ServerMessage;
+      if (message.type === "event" && message.event?.taskId === selectedTask.id) {
+        const nextEvent = message.event;
+        setBrainstormEvents((current) => [...current, nextEvent]);
+      }
+      if (message.type === "task.updated" && message.task?.id === selectedTask.id) {
+        updateSelectedTask(message.task);
+      }
+    });
+    return () => {
+      disposed = true;
+      socket.close();
+    };
+  }, [selectedTask?.id]);
+
+  async function refreshSessions(force = false, quiet = false): Promise<void> {
+    const version = ++listVersion.current;
+    if (!quiet) {
+      setLoading(true);
+    }
+    try {
+      const result = await api<NativeCliSessionListResponse>(
+        `/api/native-sessions?backendId=${encodeURIComponent(backendId)}${force ? "&refresh=1" : ""}`,
+      );
+      if (version !== listVersion.current) {
+        return;
+      }
+      setSessions(result.sessions);
+      setCatalogBackendId(backendId);
+    } catch (failure) {
+      if (version === listVersion.current && !quiet) {
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
+    } finally {
+      if (version === listVersion.current) {
+        setLoading(false);
+      }
+    }
+  }
+
+  function changeBackend(value: string): void {
+    navigation.navigate({
+      backendId: value,
+      sessionId: undefined,
+      stackId: undefined,
+      tags: [],
+      view: view === "settings" ? "session" : view,
+      returnView: undefined,
+    });
+  }
+
+  async function openSession(session: NativeCliSession, restoring = false): Promise<void> {
+    if (!restoring) {
+      navigation.navigate({
+        backendId: session.backendId,
+        view: "session",
+        sessionId: session.id,
+        returnView: undefined,
+      });
+    }
+    const task = selectedTaskRef.current;
+    if (
+      task?.backendId === session.backendId &&
+      (task.agentSessionId === session.id || task.id === session.taskId)
+    ) {
+      return;
+    }
+    const key = `${session.backendId}:${session.id}`;
+    if (openingRef.current === key) {
+      return;
+    }
+    openingRef.current = key;
+    attemptedRestore.current = key;
+    const version = ++selectionVersion.current;
+    setSelectedTask(undefined);
+    setOpeningId(session.id);
+    setError(undefined);
+    try {
+      const opened = await api<Task>("/api/native-sessions/open", {
+        method: "POST",
+        body: JSON.stringify(
+          ["codex", "claude"].includes(session.backendId)
+            ? { backendId: session.backendId, sessionId: session.id }
+            : { backendId: session.backendId, taskId: session.taskId },
+        ),
+      });
+      const current = navigation.getRoute();
+      if (
+        version !== selectionVersion.current ||
+        current.view !== "session" ||
+        current.backendId !== session.backendId ||
+        (current.sessionId !== session.id && current.sessionId !== session.taskId)
+      ) {
+        return;
+      }
+      setSelectedTask(opened);
+      navigation.navigate({ sessionId: session.id }, { replace: true });
+    } catch (failure) {
+      const current = navigation.getRoute();
+      if (
+        version === selectionVersion.current &&
+        current.view === "session" &&
+        (current.sessionId === session.id || current.sessionId === session.taskId)
+      ) {
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
+    } finally {
+      if (version === selectionVersion.current) {
+        openingRef.current = undefined;
+        setOpeningId(undefined);
+      }
+    }
+  }
+
+  async function createSession(cwd: string, name?: string): Promise<void> {
+    if (creatingRef.current) {
+      return;
+    }
+    creatingRef.current = true;
+    const version = ++selectionVersion.current;
+    const sourceEntry = navigation.getEntryId();
+    setCreating(true);
+    setError(undefined);
+    try {
+      const task = await api<Task>("/api/native-sessions/open", {
+        method: "POST",
+        body: JSON.stringify({ backendId, cwd }),
+      });
+      let customization: SessionCustomization | undefined;
+      let nameError: string | undefined;
+      if (name) {
+        try {
+          customization = await api<SessionCustomization>("/api/native-sessions/customization", {
+            method: "PATCH",
+            body: JSON.stringify({
+              backendId: task.backendId,
+              sessionId: task.agentSessionId ?? task.id,
+              name,
+            }),
+          });
+          listVersion.current++;
+        } catch (failure) {
+          nameError = `Session created, but its name could not be saved. Use Rename to try again. ${failure instanceof Error ? failure.message : String(failure)}`;
+        }
+      }
+      if (version !== selectionVersion.current || navigation.getEntryId() !== sourceEntry) {
+        return;
+      }
+      setFolderDialog(false);
+      setSelectedTask(task);
+      setCreationWarning(
+        nameError
+          ? {
+              backendId: task.backendId,
+              sessionId: task.agentSessionId ?? task.id,
+              message: nameError,
+            }
+          : undefined,
+      );
+      navigation.navigate({
+        backendId: task.backendId,
+        view: "session",
+        sessionId: task.agentSessionId ?? task.id,
+        returnView: undefined,
+      });
+      setSessions((current) => [
+        {
+          backendId: backendId as NativeCliBackendId,
+          backendName: backends.find((backend) => backend.id === backendId)?.name ?? "Codex CLI",
+          id: task.agentSessionId ?? task.id,
+          taskId: task.id,
+          cwd: task.worktreePath ?? cwd,
+          displayName: customization?.name || task.title,
+          originalDisplayName: task.title,
+          customization,
+          firstUserMessage: "",
+          startTime: task.createdAt,
+          lastUpdated: task.updatedAt,
+          messageCount: 0,
+        },
+        ...current.filter(
+          (session) => session.id !== task.agentSessionId && session.taskId !== task.id,
+        ),
+      ]);
+      void refreshSessions(true, true);
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  }
+
+  function updateSelectedTask(task: Task): void {
+    setSelectedTask((current) => (current?.id === task.id ? task : current));
+  }
+
+  async function saveNotes(notes: string): Promise<Task> {
+    const task = selectedTaskRef.current;
+    if (!task) {
+      throw new Error("Select a session first.");
+    }
+    const updated = await api<Task>(`/api/sessions/${task.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ notes }),
+    });
+    updateSelectedTask(updated);
+    return updated;
+  }
+
+  async function refreshSettings(): Promise<void> {
+    setDoctorRunning(true);
+    try {
+      const [config, checks] = await Promise.all([
+        api<RuntimeConfigResponse>("/api/runtime/config"),
+        api<SystemDoctorResponse>("/api/system/doctor"),
+      ]);
+      setRuntimeConfig(config);
+      setDoctor(checks);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setDoctorRunning(false);
+    }
+  }
+
+  const showSessionMenu: SessionMenuHandler = (session, event, surface) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const context = event.type === "contextmenu";
+    setSessionMenu({
+      backendId: session.backendId,
+      sessionId: session.id,
+      trigger: event.currentTarget,
+      x: context ? event.clientX : rect.right,
+      y: context ? event.clientY : rect.bottom + 5,
+      alignEnd: !context,
+      surface,
+    });
+  };
+
+  async function saveSessionCustomization(
+    session: NativeCliSession,
+    patch: SessionCustomization,
+  ): Promise<void> {
+    const customization = await api<SessionCustomization>("/api/native-sessions/customization", {
+      method: "PATCH",
+      body: JSON.stringify({ backendId: session.backendId, sessionId: session.id, ...patch }),
+    });
+    listVersion.current++;
+    setLoading(false);
+    if (patch.name !== undefined) {
+      setCreationWarning((current) =>
+        current?.backendId === session.backendId && current.sessionId === session.id
+          ? undefined
+          : current,
+      );
+    }
+    setSessions((current) =>
+      current.map((item) =>
+        item.backendId === session.backendId && item.id === session.id
+          ? {
+              ...item,
+              customization,
+              originalDisplayName: item.originalDisplayName ?? item.displayName,
+              displayName: customization.name || item.originalDisplayName || item.displayName,
+            }
+          : item,
+      ),
+    );
+  }
+
+  async function deleteNativeSession(session: NativeCliSession): Promise<void> {
+    const version = selectionVersion.current;
+    const result = await api<DeleteNativeCliSessionResponse>(
+      `/api/native-sessions/${session.backendId}/${encodeURIComponent(session.id)}`,
+      {
+        method: "DELETE",
+        body: JSON.stringify({ confirmedSessionId: session.id }),
+      },
+    );
+    const ids = new Set(result.deletedSessionIds);
+    listVersion.current++;
+    setLoading(false);
+    setSessions((current) =>
+      current.filter((item) => item.backendId !== session.backendId || !ids.has(item.id)),
+    );
+    const selected = selectedTaskRef.current;
+    if (
+      (selected?.backendId === session.backendId &&
+        (ids.has(selected.agentSessionId ?? "") || result.deletedTaskIds.includes(selected.id))) ||
+      (version === selectionVersion.current && openingId && ids.has(openingId))
+    ) {
+      selectionVersion.current++;
+      setSelectedTask(undefined);
+      selectedTaskRef.current = undefined;
+      setOpeningId(undefined);
+    }
+    const current = navigation.getRoute();
+    if (
+      current.backendId === session.backendId &&
+      current.sessionId &&
+      (ids.has(current.sessionId) || result.deletedTaskIds.includes(current.sessionId))
+    ) {
+      navigation.navigate({ sessionId: undefined }, { replace: true });
+    }
+    setError(result.warning);
+    void organization.refresh();
+  }
+
+  const visibleSessions = sessions
+    .filter((session) =>
+      [session.displayName, session.originalDisplayName ?? "", session.cwd, session.id].some(
+        (value) => value.toLowerCase().includes(search.trim().toLowerCase()),
+      ),
+    )
+    .sort(
+      (left, right) =>
+        Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)),
+    );
+  const boardSessions = visibleSessions.filter((session) =>
+    matchesSessionTags(session.id, organization.graph.sessionTags, selectedTags),
+  );
+  const menuSession = sessionMenu
+    ? sessions.find(
+        (session) =>
+          session.backendId === sessionMenu.backendId && session.id === sessionMenu.sessionId,
+      )
+    : undefined;
+  const choices = backends.filter((backend) =>
+    ["codex", "claude", "gemini-acp", "qwen", "copilot", "brainstorm-mix"].includes(backend.id),
+  );
+  const selectedSession = selectedTask
+    ? sessions.find(
+        (session) =>
+          session.id === selectedTask.agentSessionId || session.taskId === selectedTask.id,
+      )
+    : undefined;
+  const taskMatchesRoute = Boolean(
+    sessionId &&
+      selectedTask?.backendId === backendId &&
+      (selectedTask.agentSessionId === sessionId || selectedTask.id === sessionId),
+  );
+  const activeTask = view !== "session" || taskMatchesRoute ? selectedTask : undefined;
+  const restoringSession = Boolean(view === "session" && sessionId && !taskMatchesRoute && !error);
+  const notes = <SessionNotesPanel key={selectedTask?.id} onSave={saveNotes} task={selectedTask} />;
+  const routeSession =
+    catalogLoaded && sessionId
+      ? sessions.find((session) => session.id === sessionId || session.taskId === sessionId)
+      : undefined;
+  const tabTitle =
+    view === "session"
+      ? (routeSession?.displayName ?? (taskMatchesRoute ? selectedTask?.title : undefined))
+      : { settings: "Settings", graph: "Graph", board: "Board" }[view];
+
+  useEffect(() => {
+    document.title = tabTitle?.trim() ? `${tabTitle.trim()} · Agent Workbench` : "Agent Workbench";
+  }, [tabTitle]);
+
+  return (
+    <main className={`app-shell native-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+      {sidebarCollapsed ? (
+        <button
+          aria-label="Show sidebar"
+          className="secondary compact-button sidebar-restore-button"
+          onClick={() => setSidebarCollapsed(false)}
+          title="Show sidebar"
+          type="button"
+        >
+          Sessions
+        </button>
+      ) : (
+        <Sidebar
+          backendId={backendId}
+          choices={choices}
+          creating={creating}
+          loading={loading}
+          onChangeBackend={changeBackend}
+          onNewSession={() => setFolderDialog(true)}
+          onOpenCommandPalette={() => setCommandOpen(true)}
+          onOpenSession={(session) => void openSession(session)}
+          onRefreshSessions={() => {
+            setError(undefined);
+            void refreshSessions(true);
+          }}
+          onSearchChange={setSearch}
+          onSelectBoard={() => {
+            if (view === "board") {
+              setView(viewBeforeBoard.current);
+            } else {
+              viewBeforeBoard.current = view;
+              setView("board");
+            }
+          }}
+          onSelectGraph={() => {
+            if (view === "graph") {
+              setView(viewBeforeGraph.current);
+            } else {
+              viewBeforeGraph.current = view;
+              setView("graph");
+            }
+          }}
+          onSelectSettings={() => setView(view === "settings" ? "session" : "settings")}
+          onSessionMenu={showSessionMenu}
+          openingId={openingId}
+          organizationGraph={organization.graph}
+          search={search}
+          sessionId={sessionId}
+          sidebarCards={sidebarCards}
+          themeSlot={<ThemeToggle />}
+          view={view}
+          visibleSessions={visibleSessions}
+        />
+      )}
+
+      <section className="native-main-panel">
+        {error ? <Alert description={error} tone="danger" /> : null}
+        {view === "session" &&
+        creationWarning?.backendId === backendId &&
+        creationWarning.sessionId === sessionId ? (
+          <Alert description={creationWarning.message} tone="warning" />
+        ) : null}
+        {view === "settings" ? (
+          <SettingsWorkspace
+            backends={backends}
+            config={runtimeConfig}
+            doctor={doctor}
+            doctorRunning={doctorRunning}
+            onRefresh={() => void refreshSettings()}
+          />
+        ) : null}
+        {view === "board" ? (
+          <SessionBoard
+            backendId={backendId}
+            backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId}
+            cardDetails={boardCards}
+            key={backendId}
+            loading={loading || !catalogLoaded}
+            onLoad={loadSessionBoard}
+            onManageTags={() => {
+              organization.clearError();
+              setTagEditor({});
+            }}
+            onMove={moveSessionBoard}
+            onOpen={(session) => void openSession(session)}
+            onSessionMenu={showSessionMenu}
+            onTagsChange={setSelectedTags}
+            onViewStack={(id) =>
+              navigation.navigate({ stackId: id, view: "graph", returnView: "board" })
+            }
+            onViewportChange={(viewport) => navigation.saveBoardViewport(backendId, viewport)}
+            restoreKey={navigation.entryId}
+            selectedTags={selectedTags}
+            sessionTags={organization.graph.sessionTags}
+            sessions={boardSessions}
+            stacks={organization.graph.stacks}
+            tags={organization.graph.tags}
+            tagsLoaded={organization.loaded}
+            viewport={navigation.ui.boards[backendId]}
+          />
+        ) : null}
+        {view === "graph" ? (
+          <React.Suspense
+            fallback={
+              <div className="empty flex items-center gap-2 p-6">
+                <Spinner label="Loading Graph" size="sm" />
+                <span>Loading Graph…</span>
+              </div>
+            }
+          >
+            <SessionGraph
+              addSessionId={graphSessionToAdd}
+              backendId={backendId}
+              backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId}
+              key={backendId}
+              onIntentHandled={() => setGraphSessionToAdd(undefined)}
+              onManageTags={() => {
+                organization.clearError();
+                setTagEditor({});
+              }}
+              onOpen={(session) => void openSession(session)}
+              onSessionMenu={showSessionMenu}
+              onStackChange={(stackId, replace = false) => {
+                if (navigation.getRoute().view === "graph") {
+                  navigation.navigate({ stackId }, { replace });
+                }
+              }}
+              onTagsChange={setSelectedTags}
+              organization={organization}
+              selectedTags={selectedTags}
+              sessions={sessions}
+              stackId={navigation.route.stackId}
+              token={token}
+            />
+          </React.Suspense>
+        ) : null}
+
+        <div className="native-session-view" hidden={view !== "session"}>
+          {activeTask?.backendId === "brainstorm-mix" ? (
+            <div className="native-terminal-workspace">
+              <section className="native-session-output">
+                <header className="native-session-heading">
+                  <h2>{selectedSession?.displayName ?? activeTask.title}</h2>
+                </header>
+                <nav className="session-tabs">
+                  <button
+                    className={!brainstormNotes ? "selected" : ""}
+                    onClick={() => setBrainstormNotes(false)}
+                    type="button"
+                  >
+                    Discussion
+                  </button>
+                  <button
+                    className={brainstormNotes ? "selected" : ""}
+                    onClick={() => setBrainstormNotes(true)}
+                    type="button"
+                  >
+                    Notes
+                  </button>
+                </nav>
+                {brainstormNotes ? (
+                  notes
+                ) : (
+                  <BrainstormPanel
+                    events={brainstormEvents}
+                    onSelectedParticipantsChange={setBrainstormParticipants}
+                    onSend={async (prompt, participants) => {
+                      const updated = await api<Task>(`/api/sessions/${activeTask.id}/messages`, {
+                        method: "POST",
+                        body: JSON.stringify({ prompt, brainstormParticipants: participants }),
+                      });
+                      updateSelectedTask(updated);
+                      return updated;
+                    }}
+                    panelRef={brainstormListRef}
+                    selectedParticipantIds={brainstormParticipants}
+                    task={activeTask}
+                  />
+                )}
+              </section>
+              <aside className="native-session-input">
+                <BrainstormInspector
+                  events={brainstormEvents}
+                  selectedParticipantIds={brainstormParticipants}
+                  task={activeTask}
+                />
+              </aside>
+            </div>
+          ) : activeTask ? (
+            <React.Suspense
+              fallback={
+                <div className="empty flex items-center gap-2 p-6">
+                  <Spinner label="Opening terminal" size="sm" />
+                  <span>Opening terminal…</span>
+                </div>
+              }
+            >
+              <NativeTerminalWorkspace
+                key={activeTask.id}
+                onSaveSummary={saveNotes}
+                onTaskUpdated={updateSelectedTask}
+                task={
+                  selectedSession
+                    ? {
+                        ...activeTask,
+                        title: selectedSession.displayName,
+                        worktreePath: selectedSession.cwd,
+                      }
+                    : activeTask
+                }
+                token={token}
+              />
+            </React.Suspense>
+          ) : (
+            <section className="native-session-empty">
+              <h2>
+                {openingId
+                  ? "Opening session…"
+                  : restoringSession
+                    ? "Restoring session…"
+                    : "Choose a session"}
+              </h2>
+              {openingId || restoringSession ? (
+                <p>Reconnecting to the selected session.</p>
+              ) : (
+                <>
+                  <p>Select a saved session on the left to resume it, or start a new one.</p>
+                  <button disabled={creating} onClick={() => setFolderDialog(true)} type="button">
+                    New session
+                  </button>
+                  <small>Choose a working directory before starting.</small>
+                </>
+              )}
+            </section>
+          )}
+        </div>
+      </section>
+
+      {sessionMenu && menuSession ? (
+        <SessionActionsMenu
+          anchor={sessionMenu}
+          detailsExpanded={
+            sessionMenu.surface
+              ? (sessionMenu.surface === "sidebar" ? sidebarCards : boardCards).isExpanded(
+                  menuSession.id,
+                )
+              : undefined
+          }
+          key={`${sessionMenu.backendId}:${sessionMenu.sessionId}:${sessionMenu.surface ?? "graph"}`}
+          newTabUrl={sessionPageUrl(menuSession)}
+          onAddToStack={(session) => {
+            if (view !== "graph") {
+              viewBeforeGraph.current = view;
+            }
+            setGraphSessionToAdd(session.id);
+            setView("graph");
+            setSessionMenu(undefined);
+          }}
+          onClose={() => setSessionMenu(undefined)}
+          onDelete={deleteNativeSession}
+          onEditTags={(session) => {
+            setSessionMenu(undefined);
+            organization.clearError();
+            setTagEditor({ session });
+          }}
+          onSave={saveSessionCustomization}
+          onToggleDetails={
+            sessionMenu.surface
+              ? () =>
+                  (sessionMenu.surface === "sidebar" ? sidebarCards : boardCards).toggle(
+                    menuSession.id,
+                  )
+              : undefined
+          }
+          session={menuSession}
+        />
+      ) : null}
+
+      {tagEditor ? (
+        <TagEditor
+          key={tagEditor.session?.id ?? "library"}
+          onClose={() => {
+            setTagEditor(undefined);
+            organization.clearError();
+          }}
+          organization={organization}
+          session={tagEditor.session}
+        />
+      ) : null}
+
+      {folderDialog ? (
+        <NewSessionDialog
+          backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId}
+          creating={creating}
+          onBrowse={browseSessionDirectories}
+          onClose={() => setFolderDialog(false)}
+          onCreate={createSession}
+        />
+      ) : null}
+
+      <WorkspaceCommandPalette
+        onNewSession={() => setFolderDialog(true)}
+        onOpenChange={setCommandOpen}
+        onSelectSession={(session) => void openSession(session)}
+        onSelectView={setView}
+        onToggleSidebar={() => setSidebarCollapsed((current) => !current)}
+        onToggleTheme={() =>
+          setMode(mode === "dark" ? "light" : mode === "light" ? "system" : "dark")
+        }
+        open={commandOpen}
+        sessions={sessions}
+      />
+
+      <HandoffCenter backendId={backendId} token={token} />
+    </main>
+  );
+}

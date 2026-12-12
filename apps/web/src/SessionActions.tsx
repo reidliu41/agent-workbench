@@ -135,7 +135,7 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
         } else if (event.key === "Escape") { event.preventDefault(); close(); }
         else if (event.key === "Tab") close(false);
       }}>
-      <a href={newTabUrl} onClick={() => close()} rel="noopener" role="menuitem" target="_blank"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" /></svg>Open in new tab</a>
+      <a href={newTabUrl} onClick={() => close()} rel="noopener noreferrer" role="menuitem" target="_blank"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" /></svg>Open in new tab</a>
       <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem" type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
       <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>
       <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>

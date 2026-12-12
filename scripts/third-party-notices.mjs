@@ -4,11 +4,25 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const skipCssPlugin = {
+  name: "skip-css-for-license-scan",
+  setup(buildApi) {
+    buildApi.onResolve({ filter: /\.css$/ }, (args) => ({
+      path: args.path,
+      namespace: "skip-css",
+    }));
+    buildApi.onLoad({ filter: /.*/, namespace: "skip-css" }, () => ({
+      contents: "",
+      loader: "css",
+    }));
+  },
+};
+
 // Analyze both entry points so notices follow bundled dependencies, including
 // lazy browser imports. No analysis output is written into the release folders.
 const bundles = await Promise.all([
   build({ absWorkingDir: root, entryPoints: ["apps/cli/src/index.ts"], bundle: true, platform: "node", format: "esm", external: ["node-pty"], metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
-  build({ absWorkingDir: root, entryPoints: ["apps/web/src/main.tsx"], bundle: true, platform: "browser", format: "esm", metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
+  build({ absWorkingDir: root, entryPoints: ["apps/web/src/main.tsx"], bundle: true, platform: "browser", format: "esm", plugins: [skipCssPlugin], metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
 ]);
 const packageRoots = new Set();
 for (const bundle of bundles) {
@@ -32,7 +46,11 @@ for (const packageRoot of [...packageRoots].sort()) {
     note = "This component uses the shared xterm.js project license.\n";
   }
   let licenseText;
-  if (!sources.length && manifest.name === "abstract-logging" && manifest.version === "2.0.1" && manifest.license === "MIT") {
+  if (!sources.length && manifest.name.startsWith("@madronis/")) {
+    const mit = await readFile(join(root, "LICENSE"), "utf8");
+    licenseText = mit;
+    note = "First-party Madronis Unified Design System package (MIT).\n";
+  } else if (!sources.length && manifest.name === "abstract-logging" && manifest.version === "2.0.1" && manifest.license === "MIT") {
     // This release links its license from Readme.md instead of shipping LICENSE.
     // The author's upstream license identity is published at:
     // https://github.com/remy/mit-license/blob/master/users/jsumners.json

@@ -15,6 +15,7 @@ coverage/
 .eslintcache
 *.tsbuildinfo
 *.tgz
+!apps/web/vendor/*.tgz
 
 # Local environment and credentials. Only sanitized templates may be committed.
 .env*

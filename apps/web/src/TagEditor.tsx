@@ -7,7 +7,7 @@ export function TagEditor({ organization, session, onClose }: { organization: Se
   const { graph, loaded, error, mutate, holdRefresh } = organization;
   const [selected, setSelected] = useState<string[]>(() => session ? graph.sessionTags[session.id] ?? [] : []);
   const [initialized, setInitialized] = useState(loaded);
-  const [name, setName] = useState(""), [color, setColor] = useState("#9dbd84");
+  const [name, setName] = useState(""), [color, setColor] = useState("#8b5cf6");
   const [editing, setEditing] = useState<{ id: string; name: string; color: string }>();
   const [deleting, setDeleting] = useState<string>();
   const [working, setWorking] = useState(false);

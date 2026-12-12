@@ -1,0 +1,207 @@
+{
+  "manifestVersion": 1,
+  "packages": [
+    {
+      "name": "@madronis/charts",
+      "version": "0.1.0",
+      "filename": "madronis-charts-0.1.0.tgz",
+      "bytes": 21301,
+      "sha512": "c240599a18c7b5d52f1811ac984b01147d0305a6a1343ecca112d7e8d976e56a3f03aa3d9dd8b28003c1b9764b8577e0a56c303820ffb7e1d9bd8dfedc68b919",
+      "sha256": "4b306c4de8b2d29f9cbec01e9d7c10ea86203edbfe27f2adbeab830f42103fc4",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs"
+      ]
+    },
+    {
+      "name": "@madronis/data-display",
+      "version": "0.1.0",
+      "filename": "madronis-data-display-0.1.0.tgz",
+      "bytes": 32729,
+      "sha512": "164914110b24c227039288ee2495cdddfe9c1afae797b40e4c94752d6f9b609912921176b127068b22a7c77e5b96e623f90cde08238e5acad184cff9214c32e9",
+      "sha256": "865604544269721b15ac338230d189650440ebaea80396136cef47c542c9b788",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs"
+      ]
+    },
+    {
+      "name": "@madronis/ext-themes",
+      "version": "0.1.0",
+      "filename": "madronis-ext-themes-0.1.0.tgz",
+      "bytes": 266333,
+      "sha512": "97663627452d637aeab6cc47914efcbde706b2330541a92d961c254b95674ae69aeaa684e19c44bc2f0dcfa41656b1715c59a7c6b545b50a219947bef469a016",
+      "sha256": "23dde6ac360e08179913c519ab56f8ae7ce91e305dc6c60580bb2270c191b732",
+      "exports": [
+        "./dist/argocd/madronis-custom.css",
+        "./dist/index.d.ts",
+        "./dist/index.js",
+        "./dist/mattermost/madronis-dark.json",
+        "./dist/mattermost/madronis-light.json",
+        "./dist/openchamber/madronis-dark.json",
+        "./dist/openchamber/madronis-light.json",
+        "./dist/opencti/madronis-dark.json",
+        "./dist/opencti/madronis-light.json"
+      ]
+    },
+    {
+      "name": "@madronis/forms",
+      "version": "0.1.0",
+      "filename": "madronis-forms-0.1.0.tgz",
+      "bytes": 33900,
+      "sha512": "1e9477fba8f5ba92e2a1eebecac4bc8b1800b17a4a21ad4641bba0d13e93b62a299d1d3573a590f5f69be1c56fad9baa35b3cd0dfbd9f352516313d63bb48df1",
+      "sha256": "9a38a97e357865ea97aba77454833964e51a2c282a345318a665d778ba8def8d",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs"
+      ]
+    },
+    {
+      "name": "@madronis/hooks",
+      "version": "0.1.0",
+      "filename": "madronis-hooks-0.1.0.tgz",
+      "bytes": 8889,
+      "sha512": "50e04ad2410d876f67d394f90294bc27d15721d4fe2879d29f581c8014ab5abcfe4a17f725de475b98ff7cab6e0e086300314823d783384412a0c11c824fe323",
+      "sha256": "9f755fd2d89d43f2d6d34cab21f942382b6811e70428a4029a91801ba2fba92d",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs"
+      ]
+    },
+    {
+      "name": "@madronis/icons",
+      "version": "0.1.0",
+      "filename": "madronis-icons-0.1.0.tgz",
+      "bytes": 43398,
+      "sha512": "0def147db41b738a65ca4114b50a267098d83ce34153a5c78dbf52dd2e0ca2a5ca357ecd7ce5e7981f15ae359adb33717f13e87403801438c6b4305007ec3383",
+      "sha256": "a3d91e3359da05426b71f55d8fad4aca401a00cb892f581f6bd0be48aa44807b",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs"
+      ]
+    },
+    {
+      "name": "@madronis/keycloak-theme",
+      "version": "0.1.4",
+      "filename": "madronis-keycloak-theme-0.1.4.tgz",
+      "bytes": 66578,
+      "sha512": "17b2d4f8aaecf95e2ec009f9a6df389199e4215993763aaf117042d330f16929abfb2298c69f53f7bfce771f43dda18b0827ebbcd1282f4b6cc3a52f36ac8596",
+      "sha256": "779da42007318993acb2ba60076c3d7fb56b04a89608da704367013f687315a0",
+      "exports": []
+    },
+    {
+      "name": "@madronis/layouts",
+      "version": "0.1.0",
+      "filename": "madronis-layouts-0.1.0.tgz",
+      "bytes": 22836,
+      "sha512": "6c554ff6261669d837360fe0a8f77b5df02dc18bf4e4847ee57196026985187414d30f842d3f2ac463941568fb2c30ab455cc950fd08970e53bb4f0ae735853c",
+      "sha256": "7ca8d2bb00a18c8668a84ed00af999149fcbc8edc6d0b5725ea88d0de8606c48",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs"
+      ]
+    },
+    {
+      "name": "@madronis/motion",
+      "version": "0.1.0",
+      "filename": "madronis-motion-0.1.0.tgz",
+      "bytes": 8821,
+      "sha512": "f30cf83ae921f3c7e3f3d9f2b6d7a3644f32152161f3e084ee419372754cb4fd26fc839fd4a1ee98495d9a057424b6869c81a4715d2c4ed2a5b609b6117bfd2d",
+      "sha256": "868c84fa259996a9e519966924a51205b7fa00000297abba873ffdbed4a11e58",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs",
+        "./package.json"
+      ]
+    },
+    {
+      "name": "@madronis/navigation",
+      "version": "0.1.0",
+      "filename": "madronis-navigation-0.1.0.tgz",
+      "bytes": 33574,
+      "sha512": "19fa9e76cd37ac31a4c425f49111c8bd3bddc2491d0dc31c7e187bcfd285a4ab8a37f124651c1b8fc403a7479969f41643dd97fb4bab9277d5598bc94026afcb",
+      "sha256": "edfcd1ef8e78655fa8eb5a712ab33f85a9d64ce6c2eb98417388902f49e3d77d",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs"
+      ]
+    },
+    {
+      "name": "@madronis/primitives",
+      "version": "0.1.0",
+      "filename": "madronis-primitives-0.1.0.tgz",
+      "bytes": 14472,
+      "sha512": "5cddfb394e8af9db31d086c966a5d0c83984c5d818649fe88e322c07aed16022266e110d34f8aad6ca4b75fdea334e4f6f2a3091ff1a1f570f2ea2c043eba88b",
+      "sha256": "2b1c75086be99707212cdf89995a6ca3a7b412a6980ac41377f4655afac70642",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs",
+        "./package.json"
+      ]
+    },
+    {
+      "name": "@madronis/react",
+      "version": "0.1.0",
+      "filename": "madronis-react-0.1.0.tgz",
+      "bytes": 68759,
+      "sha512": "06ef705598148a780a865131f6347bdd1ef87a05c6bbb4bbe439724dddacf3465d794a352cb2fb8b33827409361b6c75f666c96375b3292b9c3120a0450c2946",
+      "sha256": "da13aaf62610ffe4188f2606b2b758db1cf92642f20f89a47eed09e360a696d8",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs"
+      ]
+    },
+    {
+      "name": "@madronis/themes",
+      "version": "0.1.0",
+      "filename": "madronis-themes-0.1.0.tgz",
+      "bytes": 19678,
+      "sha512": "1c4aa700e55a3a8b3ff6bba26686671e60a428e1b6cffff34bb5710e17cdaf767e74ff8e200e40001948067832d44cc03749ea9ed91946ffbbd003f7ad492c34",
+      "sha256": "39cac848d36fab4a356bf273313002b908f13a437359766e6be6846d4e0b9bd0",
+      "exports": [
+        "./dist/index.d.mts",
+        "./dist/index.mjs",
+        "./package.json"
+      ]
+    },
+    {
+      "name": "@madronis/tokens",
+      "version": "0.1.0",
+      "filename": "madronis-tokens-0.1.0.tgz",
+      "bytes": 54863,
+      "sha512": "34a29ce5e4c118fdd1e83456654c9a089fea2d07ad24db98f706d748344048f019300bee6dd4f95a029be5f1db6392a21403bd88ecd97cb7a67ced662ef4e9b3",
+      "sha256": "f7d3567bd325427cb6a698452755515a6315c6abdaa095cdbedd5f6316986893",
+      "exports": [
+        "./dist/css/compat-mad.css",
+        "./dist/css/compat-madoc.css",
+        "./dist/css/tailwind.css",
+        "./dist/css/tokens.css",
+        "./dist/index.d.ts",
+        "./dist/index.mjs",
+        "./package.json",
+        "./src/dtcg/tokens.json"
+      ]
+    },
+    {
+      "name": "@madronis/typescript-config",
+      "version": "0.1.0",
+      "filename": "madronis-typescript-config-0.1.0.tgz",
+      "bytes": 742,
+      "sha512": "dae9318fa245bec0ba6ff1c17fed5738aa0a05a44c23dd2436321d0e97d3c189306503fc13e3804018a3ce8f682b7f459f76f8f702da1e263f02179e0c6ae8bc",
+      "sha256": "226fdf85b8da31c990631ee356835b245879cbad52799862361232305ec56bcd",
+      "exports": []
+    },
+    {
+      "name": "@madronis/utilities",
+      "version": "0.1.0",
+      "filename": "madronis-utilities-0.1.0.tgz",
+      "bytes": 8949,
+      "sha512": "868cbbfba27009610a07c8d7d4ca550c17c4f05a3ba419874d0d4c7a41f752a6fa997059bfef2ce9d668d6608b0dfe039b2a7b92620ac69fd8c9a8e7490435a2",
+      "sha256": "d1dafd6c5eb55118a78a33ba1f6cbadf27d7c42cbafafcbf1656486ced0d39a8",
+      "exports": [
+        "./dist/index.d.ts",
+        "./dist/index.mjs"
+      ]
+    }
+  ]
+}
