@@ -83,6 +83,7 @@ try {
   await change({ type: "dependency.add", source: id(2), target: id(3) });
   await page.reload({ waitUntil: "networkidle0" }); await session(page, id(2));
   await page.click('[aria-label="Board"]'); await page.waitForSelector('.session-board-card');
+  await page.click('[aria-label="Expand all Board cards"]');
   await page.waitForSelector(`.session-board-card[data-session-id="${id(2)}"] select:not(:disabled)`);
   await page.select(`.session-board-card[data-session-id="${id(2)}"] select`, "doing");
   await page.waitForSelector(`.session-board-column[data-column="doing"] .session-board-card[data-session-id="${id(2)}"]`);

@@ -195,11 +195,11 @@ handoff-drafts.json
 handoff-drafts.json.*
 
 # Custom local CLI profiles and copied live-session/inbox metadata.
-/claude-profile/
-/claude-home/
-/codex-profile/
-/codex-home/
-/handoff-inboxes/
+claude-profile/
+claude-home/
+codex-profile/
+codex-home/
+handoff-inboxes/
 claude-agents.json
 claude-agents.json.*
 claude-inboxes.json
@@ -212,10 +212,17 @@ claude-inboxes.json.*
 browser-profile/
 firefox-profile/
 chrome-profile/
+agent-workbench-browser/
 test-results/
 playwright-report/
 blob-report/
 reports/
+# Reports contain private source snapshots, narratives and command output.
+report-exports/
+workbench-report*.json
+workbench-report*.html
+workbench-report*.md
+workbench-report*.patch
 artifacts/
 screenshots/
 recordings/
@@ -226,11 +233,21 @@ cookies*.json
 codex-clipboard-*
 /agent-workbench.png
 /agent-workbench-*.png
+/aw-*.png
+# Manually saved terminal diagnostics may describe private input activity.
+terminal-input-trace*.json
+terminal-input-trace*.txt
+input-trace*.json
+input-trace*.txt
+aw-composition-*.json
 *.har
 *.trace
 *.dump
 *.heapsnapshot
 *.cpuprofile
+
+# Copied local service units contain machine-specific launch paths.
+/agent-workbench.service
 
 # Personal editor settings, OS files, and temporary tool environments.
 .idea/

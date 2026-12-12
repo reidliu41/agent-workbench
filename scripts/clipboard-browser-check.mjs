@@ -73,12 +73,22 @@ try {
   const line = await page.$(".native-session-output .xterm-rows > div:first-child");
   const lineBounds = await line.boundingBox();
   await page.mouse.click(lineBounds.x + 12, lineBounds.y + lineBounds.height / 2, { clickCount: 2 });
+  await waitForCopy("SESSION");
+  await textToPaste("SESSION");
+  await page.focus('.native-session-output .xterm-helper-textarea');
   await page.keyboard.down("Control"); await page.keyboard.down("Shift"); await page.keyboard.press("KeyC");
   await page.keyboard.up("Shift"); await page.keyboard.up("Control");
   await waitForCopy("SESSION");
   await textToPaste("SESSION"); await dismiss();
   assert.equal((await events()).some((event) => event.kind === "tty.input" && event.data.includes("\x03")), false, "copying a selection must not interrupt the CLI");
   await page.click(".native-session-output .xterm-screen");
+  phase = "native host copy must reach the browser clipboard";
+  const nativeText = "New native selection — sample text copied in the browser, not the server desktop.";
+  send(`AW_NATIVE_COPY c;${Buffer.from(nativeText).toString("base64")}\r`);
+  await waitForCopy(nativeText);
+  await textToPaste(nativeText); await dismiss();
+  assert.equal((await events()).filter((event) => event.kind === "native.copy").at(-1).forwarded, true);
+
   phase = "OSC 52 streaming, Unicode and actual paste";
   const first = "\n  Clipboard test 中文 🧪\nSecond line with spaces.  \n";
   await nativeCopy(first);
@@ -146,7 +156,7 @@ try {
   assert.equal((await events()).filter((event) => event.kind === "tty.start").length, startsBefore);
   assert.equal(await readFile(statePath, "utf8"), nativeBefore);
   assert.deepEqual(errors, []);
-  console.log("Terminal clipboard regression passed: streamed OSC 52, BEL/ST, UTF-8, exact real paste, silent success, new copies replace old text, HTTP fallback, blocked-copy retry, background mirrors, no clipboard reads, no replay on reload, Shell support and preserved sessions.");
+  console.log("Terminal clipboard regression passed: native host-copy forwarding, streamed OSC 52, BEL/ST, UTF-8, exact real paste, silent success, new copies replace old text, HTTP fallback, blocked-copy retry, background mirrors, no clipboard reads, no replay on reload, Shell support and preserved sessions.");
 } catch (error) {
   console.error(`Clipboard check failed during: ${phase}`);
   console.error(error);

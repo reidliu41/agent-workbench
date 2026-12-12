@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import websocket from "@fastify/websocket";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
@@ -13,6 +14,10 @@ import { codexResumeArgs } from "./codexTerminal.js";
 import { CodexHistoryBridge } from "./codexHistoryBridge.js";
 import { trackMouseEncoding } from "./terminalMouseEncoding.js";
 import { ShellInputrc } from "./shellInputrc.js";
+import { inspectSelectionShell } from "./shellSelection.js";
+import { ShellPromptReadiness } from "./shellPrompt.js";
+import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
+import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
@@ -386,6 +391,28 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/sessions/:id/questions", async (request) => {
     const { id } = request.params as { id: string };
     return orchestrator.listSessionQuestions(id);
+  });
+
+  app.get("/api/sessions/:id/shell/selection", async (request) => {
+    const { id } = request.params as { id: string };
+    return terminals.selectionTarget(id);
+  });
+
+  app.post("/api/sessions/:id/shell/selection", {
+    bodyLimit: SHELL_SELECTION_LIMIT * 6 + 4096,
+    schema: { body: {
+      type: "object", required: ["requestId", "content", "target"], additionalProperties: false,
+      properties: {
+        requestId: { type: "string", pattern: "^[a-zA-Z0-9-]{1,80}$" },
+        content: { type: "string", minLength: 1, maxLength: SHELL_SELECTION_LIMIT, pattern: PROMPT_CONTROL_PATTERN.replace("[", "^[^") + "*$" },
+        target: { type: "object", required: ["shellId", "revision", "cwd"], properties: {
+          shellId: { type: ["string", "null"] }, revision: { type: "integer", minimum: 0 }, cwd: { type: "string", minLength: 1 },
+        } },
+      },
+    } },
+  }, async (request) => {
+    const { id } = request.params as { id: string };
+    return terminals.runSelection(id, request.body as RunShellSelectionRequest);
   });
 
   app.get("/api/native-sessions", async (request) => {
@@ -1076,6 +1103,9 @@ function simplifyServerError(value: string): string {
 }
 
 interface TerminalHandle {
+  shellId: string;
+  inputRevision: number;
+  shellPrompt?: ShellPromptReadiness;
   buffer: string[];
   screen: HeadlessTerminal;
   serializer: SerializeAddon;
@@ -1106,6 +1136,7 @@ class TerminalManager {
   private readonly sessions = new Map<string, TerminalHandle>();
   private readonly codexHistory = new CodexHistoryBridge();
   private readonly shellInputrc = new ShellInputrc();
+  private readonly selectionRequests = new Map<string, { signature: string; result: Promise<{ sent: true }> }>();
 
   constructor(private readonly orchestrator: WorkbenchOrchestrator) {}
 
@@ -1224,18 +1255,80 @@ class TerminalManager {
   }
 
   async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
+    const handle = await this.projectShell(taskId, size);
+    await this.attachSocket(taskId, handle, socket);
+  }
+
+  private async projectShell(taskId: string, size: { cols?: number; rows?: number } = {}): Promise<TerminalHandle> {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
     const key = terminalKey(taskId, "project-shell");
-    const existing = this.sessions.get(key);
+    let existing = this.sessions.get(key);
     const shell = process.env.SHELL || "/bin/bash";
     const command = process.env.AGENT_WORKBENCH_PROJECT_SHELL_COMMAND?.trim() || `exec ${shellQuote(shell)} -l`;
-    if (existing?.exited) existing.screen.dispose();
     const inputrc = existing && !existing.exited ? undefined : await this.shellInputrc.path();
+    // A simultaneous socket attachment and confirmed run must share one PTY.
+    existing = this.sessions.get(key);
+    if (existing?.exited) existing.screen.dispose();
     const handle = existing && !existing.exited ? existing : this.start(key, "project-shell", taskId, context.task, context.worktreePath, cols, rows, command, undefined, { INPUTRC: inputrc! });
     if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows);
-    await this.attachSocket(taskId, handle, socket);
+    return handle;
+  }
+
+  async selectionTarget(taskId: string): Promise<ShellSelectionTarget> {
+    const context = await this.orchestrator.sessionTerminalContext(taskId);
+    const handle = this.sessions.get(terminalKey(taskId, "project-shell"));
+    if (!handle || handle.exited) return { state: "new", cwd: context.worktreePath, shellId: null, revision: 0 };
+    const target: ShellSelectionTarget = { state: "blocked", cwd: handle.cwd, shellId: handle.shellId, revision: handle.inputRevision };
+    try {
+      const inspected = await inspectSelectionShell(handle.process);
+      target.cwd = inspected.cwd;
+      if (!inspected.idle) target.reason = "Shell is running another program. Wait for it to finish, then click Recheck Shell.";
+      else if (!handle.screen.modes.bracketedPasteMode) target.reason = "Shell is not ready for multiline paste. Return to its prompt, then click Recheck Shell.";
+      else if (handle.screen.buffer.active.type !== "normal") target.reason = "Shell is showing another terminal screen. Return to its prompt, then click Recheck Shell.";
+      else if (!handle.shellPrompt?.ready()) target.reason = "Shell has unfinished input. Clear the input in Shell, then click Recheck Shell.";
+      else target.state = "ready";
+    } catch { target.reason = "Could not verify the Shell directory and empty prompt. Check Shell and try again."; }
+    return target;
+  }
+
+  runSelection(taskId: string, request: RunShellSelectionRequest): Promise<{ sent: true }> {
+    const key = `${taskId}:${request.requestId}`, signature = JSON.stringify([request.content, request.target]);
+    const existing = this.selectionRequests.get(key);
+    if (existing) {
+      if (existing.signature !== signature) return Promise.reject(Object.assign(new Error("This execution request was already used. Review the selection again."), { statusCode: 409 }));
+      return existing.result;
+    }
+    const result = this.sendSelection(taskId, request);
+    this.selectionRequests.set(key, { signature, result });
+    if (this.selectionRequests.size > 128) this.selectionRequests.delete(this.selectionRequests.keys().next().value!);
+    return result;
+  }
+
+  private async sendSelection(taskId: string, { content, target }: RunShellSelectionRequest): Promise<{ sent: true }> {
+    const reject = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
+    if (!content.trim() || content.length > SHELL_SELECTION_LIMIT || new RegExp(PROMPT_CONTROL_PATTERN).test(content)) reject("Select commands without terminal control characters.");
+    let current = await this.selectionTarget(taskId);
+    if (current.shellId !== target.shellId || current.revision !== target.revision || current.cwd !== target.cwd) reject("Shell changed since this preview. Review the updated destination before running.");
+    if (current.state === "blocked") reject(current.reason!);
+    const handle = current.state === "new" ? await this.projectShell(taskId) : this.sessions.get(terminalKey(taskId, "project-shell"));
+    if (!handle) return reject("Shell changed. Review the destination and try again.");
+    if (current.state === "new") {
+      // Wait only for a shell explicitly started by this confirmed request.
+      const deadline = Date.now() + 3000;
+      while (!handle.shellPrompt?.ready() && !handle.exited && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 30));
+      current = await this.selectionTarget(taskId);
+      if (current.cwd !== target.cwd || current.revision !== 0) reject("The new Shell changed. Review its destination before running.");
+    } else current = await this.selectionTarget(taskId);
+    if (current.state !== "ready" || !handle.shellPrompt?.ready() || current.shellId !== handle.shellId || current.revision !== handle.inputRevision || current.cwd !== target.cwd ||
+        target.shellId !== null && current.revision !== target.revision || this.sessions.get(terminalKey(taskId, "project-shell")) !== handle || handle.exited) reject(current.reason ?? "Shell changed. Review the destination and try again.");
+    // One write keeps paste and the final Enter together. No leading/trailing
+    // prompt padding, AI rewriting, shell interpolation or automatic retries.
+    handle.shellPrompt?.input(content);
+    handle.inputRevision++;
+    handle.process.write(`\x1b[200~${content.replace(/\r\n?/g, "\n")}\x1b[201~\r`);
+    return { sent: true };
   }
 
   async restartProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
@@ -1264,6 +1357,7 @@ class TerminalManager {
     if (!handle || handle.exited) {
       return;
     }
+    if (handle.shellPrompt?.input(data)) handle.inputRevision++;
     handle.process.write(data);
   }
 
@@ -1291,10 +1385,11 @@ class TerminalManager {
     const shell = process.env.SHELL || "/bin/bash";
     const nativeWorkspace = task.workspaceKind === "native";
     const guardedCommand = terminalWorktreeCommand(command, cwd, channel === "project-shell" ? "session worktree" : "isolated worktree", nativeWorkspace);
-    const env = { ...process.env, ...extraEnv };
+    let env = { ...process.env, ...extraEnv };
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
     const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude"].includes(task.backendId);
+    if (nativeAgent && task.backendId === "codex") env = codexBrowserEnvironment(env);
     if (nativeAgent && !task.agentSessionId) throw new Error("The agent session has no native session ID.");
     const executable = nativeAgent ? task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
     const args = nativeAgent ? nativeArgs! : ["-lc", guardedCommand];
@@ -1322,6 +1417,8 @@ class TerminalManager {
     const header = nativeWorkspace ? "" : `\r\n[Agent Workbench ${channel === "project-shell" ? "project shell" : "terminal"}]\r\ncommand: ${command}\r\ncwd: ${cwd}\r\n\r\n`;
     if (header) screen.write(header);
     const handle: TerminalHandle = {
+      shellId: randomUUID(), inputRevision: 0,
+      shellPrompt: channel === "project-shell" ? new ShellPromptReadiness(screen) : undefined,
       buffer: header ? [header] : [],
       screen,
       serializer,

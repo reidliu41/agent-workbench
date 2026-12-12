@@ -97,8 +97,9 @@ if (args.includes("--version")) {
   // Legacy stream fixtures exercise normal-buffer history independently of the
   // real fullscreen Codex UI, which is checked against the installed CLI.
   const alternateScreen = "";
-  process.stdout.write(`${alternateScreen}\x1b[2J\x1b[HSESSION ${id}\r\n\x1b[32mNATIVE COLOR\x1b[0m\r\n> \x1b[6n\x1b[8$p\x1b[?1007$p\x1b]10;?\x07\x1b]11;?\x07`);
+  process.stdout.write(`${alternateScreen}\x1b[?2004h\x1b[2J\x1b[HSESSION ${id}\r\n\x1b[32mNATIVE COLOR\x1b[0m\r\n> \x1b[6n\x1b[8$p\x1b[?1007$p\x1b]10;?\x07\x1b]11;?\x07`);
   let commandInput = "";
+  let linkMouseTracking = false;
   let scrollBenchmark = false;
   let scrollOffset = 6000;
   let scrollExpanded = false;
@@ -122,9 +123,10 @@ if (args.includes("--version")) {
     for (let line = 0; line < 12; line++) process.stdout.write(`ANSWER_FOR_${index}_${String(line).padStart(2, "0")}\r\n`);
   }
   process.stdin.on("data", (chunk) => {
-    const data = chunk.toString();
+    let data = chunk.toString();
     log({ kind: "tty.input", id, data });
     if (/\x1b\[\d+;\d+R|\x1b\[\??\d+;\d+\$y|\x1b\](?:10|11);rgb:/.test(data)) return;
+    if (linkMouseTracking) { data = data.replace(/\x1b\[<\d+;\d+;\d+[Mm]/g, ""); if (!data) return; }
     if (data.includes("\x03")) process.exit(0);
     if (data === "AW_SCROLL_BENCH\r") {
       scrollBenchmark = true;
@@ -153,12 +155,32 @@ if (args.includes("--version")) {
     }
     process.stdout.write(data.replaceAll("\r", "\r\n> ").replaceAll("\x1b[13;2u", "\r\n  "));
     commandInput += data;
+    const link = commandInput.match(/^AW_LINK (osc|plain) ([A-Za-z0-9+/=]+)\r$/);
+    if (link) {
+      const value = JSON.parse(Buffer.from(link[2], "base64").toString("utf8"));
+      linkMouseTracking = Boolean(value.mouse);
+      process.stdout.write(linkMouseTracking ? "\x1b[?1003h\x1b[?1006h" : "\x1b[?1003l\x1b[?1006l");
+      const text = link[1] === "osc" ? `\x1b]8;;${value.url}\x1b\\${value.label}\x1b]8;;\x1b\\` : value.url;
+      const output = `\x1b[2J\x1b[HLink preview sample\r\n\r\n${value.prefix || ""}${text}\r\n${value.marker || ""}\r\n> `;
+      process.stdout.write(output.slice(0, 24));
+      setTimeout(() => process.stdout.write(output.slice(24)), 5);
+    }
     const clipboard = commandInput.match(/^AW_CLIPBOARD(_ST)? ([^\r]*)\r$/);
     if (clipboard) {
       const sequence = `\x1b]52;${clipboard[2]}${clipboard[1] ? "\x1b\\" : "\x07"}`;
       // Split inside the payload to exercise the streaming OSC parser.
       process.stdout.write(sequence.slice(0, 10));
       setTimeout(() => process.stdout.write(sequence.slice(10)), 5);
+    }
+    const nativeCopy = commandInput.match(/^AW_NATIVE_COPY ([^\r]*)\r$/);
+    if (nativeCopy) {
+      // Model Codex's successful desktop copy: it forwards to the attached
+      // terminal only when the PTY is identified as remote and not inside tmux.
+      const remote = process.env.SSH_TTY !== undefined || process.env.SSH_CONNECTION !== undefined;
+      const multiplexer = process.env.TMUX !== undefined || process.env.TMUX_PANE !== undefined || process.env.STY !== undefined;
+      log({ kind: "native.copy", forwarded: remote && !multiplexer });
+      process.stdout.write("\r\nCopied sample chars to host clipboard\r\n");
+      if (remote && !multiplexer) process.stdout.write(`\x1b]52;${nativeCopy[1]}\x07`);
     }
     if (commandInput.endsWith("AW_QUESTIONS\r")) {
       for (let index = 0; index < 36; index++) {

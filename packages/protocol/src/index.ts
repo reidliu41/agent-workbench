@@ -8,6 +8,8 @@ export { SESSION_BOARD_COLUMNS, populateSessionBoard, moveSessionOnBoard } from 
 export type { SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";
 export { SESSION_ICONS, mergeSessionCustomization } from "./sessionCustomization.js";
 export type { SessionCustomization, UpdateSessionCustomizationRequest } from "./sessionCustomization.js";
+export { SHELL_SELECTION_LIMIT } from "./shellSelection.js";
+export type { ShellSelectionTarget, RunShellSelectionRequest } from "./shellSelection.js";
 import type { SessionCustomization } from "./sessionCustomization.js";
 
 export type TaskStatus =

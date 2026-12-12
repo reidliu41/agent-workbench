@@ -3,12 +3,14 @@ import { SESSION_BOARD_COLUMNS, moveSessionOnBoard, populateSessionBoard } from 
 import type { MoveSessionBoardRequest, NativeCliSession, SessionBoardColumn, SessionBoardState, SessionTag, SessionStack } from "@agent-workbench/protocol";
 import { PinIcon, SessionIcon, SessionActionButton, type SessionMenuHandler } from "./SessionActions";
 import { SessionTagBadges, TagFilter } from "./SessionTags";
+import { SessionCardDetailsButton, type SessionCardDetails } from "./SessionCardDetails";
+import { SessionTimestamp } from "./SessionTimestamp";
 import type { BoardViewport } from "./useWorkspaceNavigation";
 
 const labels = { todo: "To do", doing: "Doing", done: "Done" };
 const emptyBoard = (): SessionBoardState => ({ todo: [], doing: [], done: [] });
 
-export function SessionBoard({ backendId, backendName, sessions, loading, onOpen, onLoad, onMove, onSessionMenu, tags, sessionTags, selectedTags, tagsLoaded, onTagsChange, onManageTags, stacks, onViewStack, viewport, restoreKey, onViewportChange }: {
+export function SessionBoard({ backendId, backendName, sessions, loading, onOpen, onLoad, onMove, onSessionMenu, tags, sessionTags, selectedTags, tagsLoaded, onTagsChange, onManageTags, stacks, onViewStack, viewport, restoreKey, onViewportChange, cardDetails }: {
   backendId: string;
   backendName: string;
   sessions: NativeCliSession[];
@@ -21,6 +23,7 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
   onTagsChange: (ids: string[]) => void; onManageTags: () => void;
   stacks: SessionStack[]; onViewStack: (id: string) => void;
   viewport?: BoardViewport; restoreKey: string; onViewportChange: (viewport: BoardViewport) => void;
+  cardDetails: SessionCardDetails;
 }): React.JSX.Element {
   const [saved, setSaved] = useState<SessionBoardState>(emptyBoard);
   const [loaded, setLoaded] = useState(false);
@@ -205,7 +208,8 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
     <section aria-label="Session board" className={`session-board ${dragging ? "is-dragging" : ""}`} onScrollCapture={saveViewport} ref={boardRef}>
       <header className="session-board-heading">
         <div><h2>Board</h2><p>{backendName} <span>·</span> {sessions.length} sessions</p></div>
-        <div className="board-heading-controls"><TagFilter loaded={tagsLoaded} onChange={onTagsChange} onManage={onManageTags} selected={selectedTags} tags={tags} /><small aria-live="polite">{saving ? "Saving…" : loading || !loaded ? "Loading…" : "Drag cards to organize your sessions"}</small></div>
+        <div className="board-heading-controls"><SessionCardDetailsButton surface="board" expanded={sessions.length > 0 && sessions.every((session) => cardDetails.isExpanded(session.id))}
+          disabled={loading || !sessions.length} onToggle={() => cardDetails.setAll(!sessions.every((session) => cardDetails.isExpanded(session.id)))} /><TagFilter loaded={tagsLoaded} onChange={onTagsChange} onManage={onManageTags} selected={selectedTags} tags={tags} /><small aria-live="polite">{saving ? "Saving…" : loading || !loaded ? "Loading…" : "Drag cards to organize your sessions"}</small></div>
       </header>
       {error ? <div className="error" role="alert">{error}</div> : null}
       <div className="session-board-columns">
@@ -217,18 +221,18 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
               <header><h3><span className={`board-column-dot ${column}`} />{labels[column]}</h3><span className="board-column-count">{cards.length}</span></header>
               <div className="session-board-cards">
                 {cards.map((session) => (
-                  <article className={`session-board-card ${dragging === session.id ? "dragging" : ""} ${over && target?.beforeSessionId === session.id ? "drop-before" : ""}`}
+                  <article className={`session-board-card ${dragging === session.id ? "dragging" : ""} ${over && target?.beforeSessionId === session.id ? "drop-before" : ""} ${cardDetails.isExpanded(session.id) ? "" : "is-collapsed"}`}
                     data-session-id={session.id} key={session.id} onDragStart={(event) => event.preventDefault()}
-                    onContextMenu={(event) => { cancelDragRef.current?.(); onSessionMenu(session, event); }}
+                    onContextMenu={(event) => { cancelDragRef.current?.(); onSessionMenu(session, event, "board"); }}
                     onPointerDown={(event) => startDrag(event, session.id)}>
-                    <SessionActionButton onMenu={onSessionMenu} session={session} />
+                    <SessionActionButton onMenu={onSessionMenu} session={session} surface="board" />
                     <button aria-label={`Open session: ${session.displayName}`} className="session-board-card-open" onClick={() => { if (!dragRef.current) { saveViewport(); onOpen(session); } }} type="button">
                       <span className="session-board-card-title"><SessionIcon icon={session.customization?.icon} /><strong>{session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
                       <small title={session.cwd}>{session.cwd}</small>
                       <SessionTagBadges ids={sessionTags[session.id]} limit={3} tags={tags} />
                     </button>
                     {stacks.filter((stack) => stack.sessionIds.includes(session.id)).map((stack) => <button className="board-stack-link" data-session-action key={stack.id} onClick={() => { saveViewport(); onViewStack(stack.id); }} title={`Open ${stack.name} in Graph`} type="button">◇ {stack.name} <span>· Step {stack.sessionIds.indexOf(session.id) + 1}</span></button>)}
-                    <footer><code title={session.id}>{session.id.slice(0, 8)}</code>
+                    <footer><span className="session-board-card-meta"><SessionTimestamp value={session.lastUpdated} /><code title={session.id}>{session.id.slice(0, 8)}</code></span>
                       <select aria-label={`Move ${session.displayName} to column`} disabled={!loaded || saving} onChange={(event) => void move(session.id, event.target.value as SessionBoardColumn)} value={column}>
                         {SESSION_BOARD_COLUMNS.map((id) => <option key={id} value={id}>{labels[id]}</option>)}
                       </select>

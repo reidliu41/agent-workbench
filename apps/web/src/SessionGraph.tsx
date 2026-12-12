@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { matchesSessionTags, supportsSessionHandoffs } from "@agent-workbench/protocol";
-import type { NativeCliSession, SessionBoardState, SessionGraphOperation, SessionGraphState } from "@agent-workbench/protocol";
+import type { HandoffSummary, NativeCliSession, SessionBoardState, SessionGraphOperation, SessionGraphState } from "@agent-workbench/protocol";
 import { GraphCanvas } from "./GraphCanvas";
 import { GraphDialog } from "./GraphDialog";
 import { DeleteStackDialog, StackEditor, type StackEditorIntent } from "./StackEditor";
@@ -82,7 +82,15 @@ export default function SessionGraph({ backendId, backendName, token, sessions, 
           try {
             if (!await mutate({ type: "handoff.mode", source: edge.source, target: edge.target, mode })) return;
             if (mode === "auto") setHandoffNotice("Preparing and sending the handoff…");
-            const response = await fetch(`/api/handoffs?token=${encodeURIComponent(token)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ backendId, source: edge.source, target: edge.target, mode }) });
+            let draft: HandoffSummary | undefined;
+            if (mode === "review") {
+              const history = await fetch(`/api/handoffs?backendId=${encodeURIComponent(backendId)}&summary=true&token=${encodeURIComponent(token)}`);
+              if (!history.ok) throw new Error("Could not load saved handoffs. Try again before creating a new draft.");
+              draft = (await history.json() as HandoffSummary[]).find((item) => item.source === edge.source && item.target === edge.target && item.status === "draft" && item.mode === "review");
+            }
+            const response = draft
+              ? await fetch(`/api/handoffs/${encodeURIComponent(draft.id)}?token=${encodeURIComponent(token)}`)
+              : await fetch(`/api/handoffs?token=${encodeURIComponent(token)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ backendId, source: edge.source, target: edge.target, mode }) });
             if (!response.ok) { const body = await response.json() as { message?: string }; throw new Error(body.message ?? "Could not prepare handoff."); }
             const record = await response.json() as { sourceName: string; targetName: string; status: string; warning?: string };
             if (mode === "auto") {

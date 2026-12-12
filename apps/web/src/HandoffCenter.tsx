@@ -104,10 +104,9 @@ export function HandoffCenter({ backendId, token }: { backendId: string; token: 
   if (!supportsSessionHandoffs(backendId)) return null;
   const pending = records.filter((item) => item.status === "draft").length, editable = active?.status === "draft";
   return <>
-    {records.length || error ? <button aria-label="Open handoff history" className="handoff-inbox secondary" onClick={() => { setVisible(true); if (!active && records[0]) void select(records.find((item) => item.status === "draft") ?? records[0]); }} type="button">↗ Handoffs{pending ? <span>{pending}</span> : null}{error && !visible ? " · !" : ""}</button> : null}
     {visible ? <GraphDialog title={editable ? "Review handoff" : "Handoff history"} className="handoff-dialog" busy={busy} onClose={() => void dismiss()}>
       <div className="handoff-layout"><aside className="handoff-history" aria-label="Handoff history"><strong>Recent handoffs</strong><small>{pending} awaiting review</small>
-        {records.map((item) => <button className={active?.id === item.id ? "selected" : ""} disabled={busy} key={item.id} onClick={() => void select(item)} type="button"><strong>{item.sourceName}</strong><span>→ {item.targetName}</span><small>{item.status} · {item.mode === "auto" ? "Auto" : "Review"}</small></button>)}
+        {records.map((item) => <button className={active?.id === item.id ? "selected" : ""} disabled={busy} key={item.id} onClick={() => void select(item)} title={`${item.sourceName} → ${item.targetName}`} type="button"><strong>{item.sourceName}</strong><span>→ {item.targetName}</span><small>{item.status} · {item.mode === "auto" ? "Auto" : "Review"}</small></button>)}
         {!records.length ? <p>No handoffs yet.</p> : null}</aside>
         <div className="handoff-main">{active && fields ? <>
           <div className="handoff-route"><div><small>SOURCE · WORK REPORTED BY</small><strong>{active.sourceName}</strong><code>{active.source.slice(0, 8)}</code></div><span aria-hidden="true">→</span><div><small>TARGET · RECEIVES SUMMARY</small><strong>{active.targetName}</strong><code>{active.target.slice(0, 8)}</code></div><span className={`handoff-state ${active.status}`}>{active.status === "draft" ? "Awaiting review" : active.status}</span></div>

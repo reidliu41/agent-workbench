@@ -3,6 +3,7 @@ import type { NativeCliSession, SessionBoardState, SessionDependency, SessionGra
 import { SessionActionButton, type SessionMenuHandler } from "./SessionActions";
 import { matchesSessionTags } from "@agent-workbench/protocol";
 import { SessionTagBadges } from "./SessionTags";
+import { SessionTimestamp } from "./SessionTimestamp";
 import { dependencyPath, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, layoutSessionGraph } from "./sessionGraphLayout";
 
 type Drag = { type: "pan" | "node"; id?: string; x: number; y: number; start: SessionGraphPosition; moved: boolean; capture?: HTMLElement };
@@ -72,6 +73,11 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
     const bounds = ref.current!.getBoundingClientRect();
     return { x: (clientX - bounds.left - viewport.x) / viewport.scale, y: (clientY - bounds.top - viewport.y) / viewport.scale };
   }
+  function draggedPosition(active: Drag, event: { clientX: number; clientY: number }): SessionGraphPosition {
+    // The origin is a reference point, not a wall. Negative coordinates let the
+    // same canvas extend left/up as well as right/down.
+    return { x: active.start.x + (event.clientX - active.x) / viewport.scale, y: active.start.y + (event.clientY - active.y) / viewport.scale };
+  }
   function zoom(factor: number, clientX?: number, clientY?: number): void {
     const bounds = ref.current!.getBoundingClientRect();
     const x = clientX === undefined ? bounds.width / 2 : clientX - bounds.left;
@@ -98,7 +104,10 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
     }
     const active = drag.current; drag.current = undefined;
     if (active?.type === "node" && active.id && active.moved && positions[active.id]) {
-      void onPositions({ [active.id]: positions[active.id]! }).finally(() => setLocal(undefined));
+      // A pointerup can arrive before the final move's state has rendered.
+      const position = draggedPosition(active, event);
+      setLocal({ [active.id]: position });
+      void onPositions({ [active.id]: position }).finally(() => setLocal(undefined));
     }
     if (active?.capture?.hasPointerCapture(event.pointerId)) active.capture.releasePointerCapture(event.pointerId);
     if (ref.current?.hasPointerCapture(event.pointerId)) ref.current.releasePointerCapture(event.pointerId);
@@ -126,7 +135,7 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
       if (!active.moved && Math.hypot(dx, dy) < 4) return;
       active.moved = true; suppressClick.current = true;
       if (active.type === "pan") setViewport((current) => ({ ...current, x: active.start.x + dx, y: active.start.y + dy }));
-      else if (active.id) setLocal({ [active.id]: { x: Math.max(0, active.start.x + dx / viewport.scale), y: Math.max(0, active.start.y + dy / viewport.scale) } });
+      else if (active.id) setLocal({ [active.id]: draggedPosition(active, event) });
     }} onPointerUp={endPointer} onPointerCancel={() => { drag.current = undefined; connectionDrag.current = undefined; setLocal(undefined); setLinkSource(undefined); setLinkPointer(undefined); }}>
     <div className="graph-controls" onPointerDown={(event) => event.stopPropagation()}>
       <button aria-label="Zoom out graph" className="secondary compact-button" onClick={() => zoom(1 / 1.15)} type="button">−</button>
@@ -158,7 +167,7 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
         const links = outgoing.get(id) ?? [];
         const highlighted = hoveredSource && (outgoing.get(hoveredSource) ?? []).some((edge) => edge.target === id);
         const tagState = selectedTags.length ? matchesSessionTags(id, graph.sessionTags, selectedTags) ? "tag-match" : "tag-dim" : "";
-        return <article className={`graph-node ${column} ${external ? "external" : ""} ${linkSource === id ? "link-source" : ""} ${highlighted ? "handoff-target" : ""} ${tagState}`} data-graph-node={id} key={id}
+        return <article className={`graph-node ${column} ${session ? "has-update-time" : ""} ${external ? "external" : ""} ${linkSource === id ? "link-source" : ""} ${highlighted ? "handoff-target" : ""} ${tagState}`} data-graph-node={id} key={id}
           style={{ left: position.x, top: position.y, width: GRAPH_NODE_WIDTH, height: GRAPH_NODE_HEIGHT }}
           onContextMenu={(event) => { if (session) onSessionMenu(session, event); }}
           onPointerDown={(event) => {
@@ -172,7 +181,8 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
           {session ? <SessionActionButton session={session} onMenu={onSessionMenu} /> : null}
           <button className="graph-node-open" disabled={!session || busy} onClick={() => { if (session && !suppressClick.current && !linkSource) onOpen(session); }} title={title} type="button"><strong>{title}</strong><small title={session?.cwd}>{session?.cwd ?? id}</small></button>
           <div className="graph-node-tags"><SessionTagBadges ids={graph.sessionTags[id]} limit={2} tags={graph.tags} /></div>
-          {external && owner ? <button className="graph-stack-reference" onClick={() => onViewStack(owner.id)} type="button">↗ {owner.name}</button> : <span className="graph-node-footer">Step {owner ? owner.sessionIds.indexOf(id) + 1 : ""}</span>}
+          {external && owner ? <button className="graph-stack-reference" onClick={() => onViewStack(owner.id)} title={`Open ${owner.name} in Graph`} type="button">↗ {owner.name}</button> : <span className="graph-node-footer">Step {owner ? owner.sessionIds.indexOf(id) + 1 : ""}</span>}
+          {session ? <SessionTimestamp className="graph-node-time" value={session.lastUpdated} /> : null}
           <button aria-label={`Start dependency from ${title}`} className="graph-node-handle source" disabled={busy || !session} title="Drag to a dependent step, or click then choose its left connector" type="button"
             onPointerDown={(event) => { event.stopPropagation(); event.preventDefault(); setLinkSource(id); setLinkPointer(point(event.clientX, event.clientY)); connectionDrag.current = { x: event.clientX, y: event.clientY, moved: false }; ref.current?.setPointerCapture(event.pointerId); }}
             onClick={(event) => { event.stopPropagation(); if (event.detail === 0) setLinkSource(id); }} />

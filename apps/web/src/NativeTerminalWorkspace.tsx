@@ -5,7 +5,12 @@ import { PromptLibrary } from "./PromptLibrary";
 import { SessionSummary } from "./SessionSummary";
 import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
+import { TerminalInputTrace } from "./TerminalInputTrace";
 import { useTerminalSession } from "./useTerminalSession";
+import { useTerminalLinkPreview } from "./TerminalLinkPopover";
+import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
+import { TerminalShellAction } from "./TerminalShellAction";
+import { TerminalCommandSelector } from "./TerminalCommandSelector";
 
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
@@ -18,12 +23,7 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
 }): React.JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
-  const [zoom, setZoom] = useState(() => {
-    try {
-      const saved = Number(window.localStorage.getItem(terminalZoomKey));
-      return Number.isFinite(saved) && saved >= 80 && saved <= 200 ? Math.round(saved / 10) * 10 : 120;
-    } catch { return 120; }
-  });
+  const [zoom, setZoom] = useTerminalZoom(terminalZoomKey);
   const [shellOpen, setShellOpen] = useState(false);
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
@@ -32,9 +32,11 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   });
   const [dragging, setDragging] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
+  const [selectingCommands, setSelectingCommands] = useState(false);
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
-  const { containerRef, connectionRef, status, error, isAtBottom, questionEntries, clipboardState } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated });
+  const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
+  const { containerRef, connectionRef, status, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
   const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
 
@@ -49,10 +51,6 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   useEffect(() => {
     window.localStorage.setItem(shellWidthKey, String(shellWidth));
   }, [shellWidth]);
-
-  useEffect(() => {
-    try { window.localStorage.setItem(terminalZoomKey, String(zoom)); } catch { /* Keep the current zoom if browser storage is unavailable. */ }
-  }, [zoom]);
 
   useEffect(() => {
     if (!questionsOpen || !["codex", "claude"].includes(task.backendId)) return;
@@ -111,9 +109,14 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
         <nav className="session-tabs native-session-controls" aria-label="Session tabs">
           <button aria-current="page" className="selected" onClick={() => connectionRef.current?.focus()} type="button">Agent CLI</button>
           <div className="native-agent-controls">
-            <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content) => {
+            <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
+            <button aria-label="Select commands for Shell" aria-pressed={selectingCommands} className="secondary compact-button terminal-command-select-toggle"
+              title="Draw a box around commands to review and run in Shell" onClick={() => {
+                connectionRef.current?.cancelCommandSelection(); setSelectingCommands((value) => !value);
+              }} type="button"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4M7 10h6m-3-3v6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>Select commands</button>
+            <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content, submit) => {
               if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
-              connectionRef.current.insertPrompt(content);
+              connectionRef.current.insertPrompt(content, submit);
             }} />
             <span className={`terminal-status ${status}`}>{status}</span>
             <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Resume" : "Reconnect"}</button>
@@ -123,16 +126,21 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
         </nav>
         {error ? <div className="error" role="alert">{error}</div> : null}
         <div aria-label="Session terminal output" className="native-terminal-output">
+          <div className="native-terminal-cli">
           <div className="native-terminal-surface" ref={containerRef} />
+          <TerminalCommandSelector enabled={selectingCommands} box={selectionBox} error={selectionError}
+            onStart={(x, y) => connectionRef.current?.startCommandSelection(x, y)} onMove={(x, y) => connectionRef.current?.moveCommandSelection(x, y)}
+            onFinish={(x, y) => { const done = connectionRef.current?.finishCommandSelection(x, y) ?? false; if (done) setSelectingCommands(false); return done; }}
+            onCancel={() => { connectionRef.current?.cancelCommandSelection(); setSelectingCommands(false); connectionRef.current?.focus(); }} />
+          {linkPreview}
+          <TerminalShellAction sessionId={task.id} sessionTitle={task.title} token={token} selection={selection}
+            onOpenShell={() => setShellOpen(true)} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
           <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
           <TerminalQuestionNavigator enabled={["codex", "claude"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
-            actions={<div aria-label="Terminal zoom" className="terminal-zoom-controls">
-              <button aria-label="Zoom out" disabled={zoom <= 80} onClick={() => setZoom((current) => Math.max(80, current - 10))} title="Zoom out" type="button">−</button>
-              <output aria-label="Terminal zoom percentage" aria-live="polite">{zoom}%</output>
-              <button aria-label="Zoom in" disabled={zoom >= 200} onClick={() => setZoom((current) => Math.min(200, current + 10))} title="Zoom in" type="button">+</button>
-            </div>} />
+            actions={<TerminalZoomControls zoom={zoom} setZoom={setZoom} />} />
           {!isAtBottom ? <button aria-label="Back to bottom" className="native-terminal-scroll-bottom" onClick={() => connectionRef.current?.scrollToBottom()} type="button">↓ Back to bottom <kbd>Esc</kbd></button> : null}
+          </div>
         </div>
       </section>
       <div aria-label="Resize shell" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}

@@ -20,7 +20,8 @@ try {
   await api('PATCH', '/api/session-board', { backendId, sessionId: ids[0], column: 'doing' });
   assert.ok((await api('GET', `/api/handoffs?backendId=${backendId}`)).some((item) => item.trigger === 'done' && item.status === 'draft'));
   await page.goto(`${base}/?token=${token}&backend=${backendId}&view=graph&stack=${stack}`, { waitUntil: "networkidle0" });
-  await page.waitForSelector('.handoff-inbox');
+  await page.waitForSelector('.session-graph');
+  assert.equal(await page.$('.handoff-inbox, [aria-label="Open handoff history"]'), null, 'Graph must not add a second global handoff entry');
   assert.equal(await page.$('.handoff-dialog'), null, 'old Done-triggered drafts must stay in history on startup');
   await page.waitForResponse((response) => response.request().method() === 'GET' && response.url().includes(`/api/handoffs?backendId=${backendId}&summary=true`));
   await page.waitForNetworkIdle({ idleTime: 250 });
@@ -29,6 +30,22 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await focused;
   await page.waitForNetworkIdle({ idleTime: 250 });
   assert.equal(await page.$('.handoff-dialog'), null, 'focusing the page must not reopen historical reviews');
+  phase = "only connection-level Handoff entries remain";
+  const historyBefore = await api('GET', `/api/handoffs?backendId=${backendId}`);
+  await click('.brand-actions button', 'Graph');
+  await page.waitForFunction(() => document.querySelector('.native-session-view')?.hidden === false);
+  assert.equal(await page.$('.handoff-inbox'), null, 'session view must have no handoff overlay');
+  await click('.brand-actions button', 'Board'); await page.waitForSelector('.session-board');
+  assert.equal(await page.$('.handoff-inbox'), null, 'Board must have no handoff overlay');
+  await page.reload({ waitUntil: 'networkidle0' }); await page.waitForSelector('.session-board');
+  assert.equal(await page.$('.handoff-inbox'), null, 'refreshing outside Graph must not restore a floating launcher');
+  await click('.brand-actions button', 'Settings'); await page.waitForSelector('.settings-workspace');
+  assert.equal(await page.$('.handoff-inbox'), null, 'Settings must have no handoff overlay');
+  await click('.brand-actions button', 'Graph'); await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`);
+  assert.equal(await page.$('.handoff-inbox, [aria-label="Open handoff history"]'), null, 'returning to Graph must not restore the duplicate toolbar entry');
+  assert.deepEqual(await api('GET', `/api/handoffs?backendId=${backendId}`), historyBefore, 'view switches must preserve handoff records without sending');
+  assert.equal(await page.$('.handoff-dialog'), null);
+  await page.screenshot({ path: `/tmp/aw-handoff-single-entry-${backendId}.png` });
   phase = "open graph";
   await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`);
   assert.equal(await page.$$eval('.graph-handoff-button', (items) => items.length), 3, 'each upstream source in a four-session chain has a visible entry');
@@ -89,12 +106,12 @@ try {
   await click('.handoff-footer button', 'Close'); await page.waitForSelector('.handoff-dialog', { hidden: true });
   assert.equal(await page.$('.graph-edge-inspector'), null, 'closing Review must not leave the old mode panel behind');
   assert.equal((await queue()).length, before);
-  await page.reload({ waitUntil: 'networkidle0' }); await page.waitForSelector('.handoff-inbox');
+  await page.reload({ waitUntil: 'networkidle0' }); await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`);
   assert.equal(await page.$('.handoff-dialog'), null, 'refresh must not reopen a closed draft');
   await page.waitForResponse((response) => response.request().method() === 'GET' && response.url().includes(`/api/handoffs?backendId=${backendId}&summary=true`));
   await page.waitForNetworkIdle({ idleTime: 250 });
   assert.equal(await page.$('.handoff-dialog'), null, 'a restored draft must remain closed through polling');
-  await page.click('.handoff-inbox'); await page.waitForSelector('.handoff-dialog');
+  await page.click(`[data-handoff-source="${ids[0]}"]`); await click('.handoff-mode button', 'Review…'); await page.waitForSelector('.handoff-dialog');
   assert.equal(await page.$eval('[aria-label="Source goal"]', (el) => el.value), values["Source goal"]);
   assert.equal(await page.$eval('[aria-label="Message instructions"]', (el) => el.value), values["Message instructions"]);
   assert.equal(await page.$eval('[aria-label="Exact message to target"]', (el) => el.value), reviewed);
@@ -193,11 +210,11 @@ try {
     await page.waitForFunction(() => document.querySelector('select[aria-label="Agent"]')?.value === 'codex' && !document.querySelector('.handoff-inbox'));
     assert.equal(await page.$('.handoff-dialog'), null);
     await page.select('select[aria-label="Agent"]', 'claude');
-    await page.waitForSelector('.handoff-inbox'); await page.waitForNetworkIdle({ idleTime: 250 });
+    await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`); await page.waitForNetworkIdle({ idleTime: 250 });
     assert.equal(await page.$('.handoff-dialog'), null, 'switching back must not reopen old reviews');
     assert.equal((await queue()).length, manualBefore + 1, 'provider switches never send handoffs');
   }
   assert.deepEqual(errors, []);
-  console.log('Handoff browser passed: historical reviews stay closed on startup, refresh, polling and focus; saved drafts reopen explicitly with edits intact; new Done reviews still open; immediate Auto delivery, Send auto-close, failure preservation, prompt editing, regeneration and zero browser errors.');
+  console.log('Handoff browser passed: connection-level entries remain with no duplicate toolbar/floating launcher across views and refresh; historical reviews stay closed on startup, polling and focus; saved drafts reopen through Handoff → Review with edits intact; new Done reviews still open; immediate Auto delivery, Send auto-close, failure preservation, prompt editing, regeneration and zero browser errors.');
 } catch (error) { throw new Error(`${phase}: ${error.message}`, { cause: error }); }
 finally { await browser.close(); }

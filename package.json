@@ -1,6 +1,6 @@
 {
   "name": "@agent-workbench/cli",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -57,7 +57,10 @@
     "smoke:handoffs": "node --import tsx scripts/handoff-smoke.mjs",
     "smoke:handoffs:claude": "node --import tsx scripts/claude-handoff-smoke.mjs",
     "smoke:handoffs:claude:local": "node --import tsx scripts/claude-handoff-local-smoke.mjs",
-    "smoke:cli": "node scripts/cli-smoke.mjs"
+    "smoke:cli": "node scripts/cli-smoke.mjs",
+    "smoke:links": "node --import tsx scripts/links-smoke.mjs",
+    "smoke:directories": "node --import tsx scripts/directory-search-smoke.mjs",
+    "smoke:clipboard": "node --import tsx scripts/terminal-environment-smoke.mjs"
   },
   "engines": {
     "node": ">=20.19.0"

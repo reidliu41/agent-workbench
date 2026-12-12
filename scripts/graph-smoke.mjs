@@ -34,7 +34,12 @@ try {
   assert.ok(layout.ids.includes(ids[3]), "cross-Stack neighbors remain visible");
   assert.equal(layout.ids.includes(ids[4]), false, "unrelated steps from another Stack do not crowd the graph");
   assert.deepEqual(layout.positions[ids[1]], { x: 800, y: 170 });
+  graph = apply(graph, { type: "positions.update", positions: { [ids[0]]: { x: -640, y: -420 }, [ids[2]]: { x: -120, y: -80 } } });
+  const negativeLayout = layoutSessionGraph(graph, backend);
+  assert.deepEqual(negativeLayout.positions[ids[0]], { x: -640, y: -420 }, "layout must preserve nodes to the left and above the origin");
+  assert.deepEqual(negativeLayout.positions[ids[2]], { x: -120, y: -80 });
   assert.throws(() => apply(graph, { type: "positions.update", positions: { unknown: { x: 1, y: 2 } } }), /Invalid node/);
+  for (const invalid of [NaN, Infinity, -100001, 100001]) assert.throws(() => apply(graph, { type: "positions.update", positions: { [ids[0]]: { x: invalid, y: 0 } } }), /Invalid node/);
   graph = apply(graph, { type: "tag.create", name: "gRPC", color: "#8db4db" });
   const grpc = graph.tags.at(-1).id;
   graph = apply(graph, { type: "tag.create", name: "Message queue", color: "#b5cb8e" });
@@ -57,6 +62,7 @@ try {
   await store.moveSessionOnBoard({ backendId: "codex", sessionId: ids[1], column: "doing" }, ids);
   await store.moveSessionOnBoard({ backendId: "codex", sessionId: ids[3], column: "done" }, ids);
   let stored = await store.updateSessionGraph("codex", { type: "stack.create", name: "Saved Stack", sessionIds: ids.slice(0, 3) }, ids, 0);
+  stored = await store.updateSessionGraph("codex", { type: "positions.update", positions: { [ids[0]]: { x: -640, y: -420 } } }, ids, stored.revision);
   const concurrent = await Promise.allSettled(["One", "Two"].map((name) => store.updateSessionGraph("codex", { type: "tag.create", name, color: "#aabbcc" }, ids, stored.revision)));
   assert.equal(concurrent.filter((result) => result.status === "fulfilled").length, 1, "stale concurrent writes must be rejected");
   assert.equal(concurrent.find((result) => result.status === "rejected").reason.statusCode, 409);

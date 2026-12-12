@@ -74,6 +74,7 @@ export function attachTerminalClipboard(terminal: Terminal, onChange: (state?: T
   });
 
   return {
+    copySelection: requestCopy,
     copy: () => { void copy(); },
     dismiss,
     handleKey: (event: KeyboardEvent): boolean => {

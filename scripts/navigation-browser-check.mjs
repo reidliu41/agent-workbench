@@ -42,6 +42,8 @@ async function forward() { await page.goForward(); }
 try {
   await page.goto(`${base}/?token=${token}&view=board&tags=${tag}`, { waitUntil: "networkidle0" });
   await waitBoard(); await page.type('[aria-label="Search sessions"]', "original");
+  // Scroll restoration is exercised with the user-selected expanded density.
+  await page.click('[aria-label="Expand all Board cards"]');
   await page.evaluate(() => { window.__navigationProbe = "same-document"; });
   await page.waitForFunction(() => !document.querySelector('.session-board select')?.disabled);
   await page.$$eval('.session-board-column', (columns) => columns.forEach((column, index) => {

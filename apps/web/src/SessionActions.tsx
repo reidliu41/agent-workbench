@@ -2,13 +2,15 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SESSION_ICONS } from "@agent-workbench/protocol";
 import type { NativeCliSession, SessionCustomization } from "@agent-workbench/protocol";
+import { CardDetailsIcon, type SessionCardSurface } from "./SessionCardDetails";
 
-export type SessionMenuHandler = (session: NativeCliSession, event: React.MouseEvent<HTMLElement>) => void;
+export type SessionMenuHandler = (session: NativeCliSession, event: React.MouseEvent<HTMLElement>, surface?: SessionCardSurface) => void;
 export interface SessionMenuAnchor {
   x: number;
   y: number;
   alignEnd: boolean;
   trigger: HTMLElement;
+  surface?: SessionCardSurface;
 }
 
 export function PinIcon(): React.JSX.Element {
@@ -21,14 +23,14 @@ export function SessionIcon({ icon }: { icon?: string }): React.JSX.Element {
     style={choice?.color ? { color: choice.color } : undefined}>{choice?.emoji || "●"}</span>;
 }
 
-export function SessionActionButton({ session, onMenu }: { session: NativeCliSession; onMenu: SessionMenuHandler }): React.JSX.Element {
+export function SessionActionButton({ session, onMenu, surface }: { session: NativeCliSession; onMenu: SessionMenuHandler; surface?: SessionCardSurface }): React.JSX.Element {
   return <button aria-haspopup="menu" aria-label={`Session actions: ${session.displayName}`} className="session-actions-button" data-session-action
-    onClick={(event) => onMenu(session, event)} onPointerDown={(event) => event.stopPropagation()} title="Session actions" type="button">
+    onClick={(event) => onMenu(session, event, surface)} onPointerDown={(event) => event.stopPropagation()} title="Session actions" type="button">
     <svg aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg>
   </button>;
 }
 
-export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelete, onClose, onAddToStack, onEditTags }: {
+export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
   session: NativeCliSession;
   anchor: SessionMenuAnchor;
   newTabUrl: string;
@@ -37,6 +39,8 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
   onClose: () => void;
   onAddToStack?: (session: NativeCliSession) => void;
   onEditTags?: (session: NativeCliSession) => void;
+  detailsExpanded?: boolean;
+  onToggleDetails?: () => void;
 }): React.JSX.Element {
   const [mode, setMode] = useState<"menu" | "rename" | "icon" | "delete">("menu");
   const [name, setName] = useState(session.displayName);
@@ -137,6 +141,7 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
       <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
       {onAddToStack ? <button disabled={busy} onClick={() => onAddToStack(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>Add to Stack…</button> : null}
       {onEditTags ? <button disabled={busy} onClick={() => onEditTags(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11Z" /><circle cx="7" cy="7" r="1" /></svg>Edit tags…</button> : null}
+      {onToggleDetails ? <button disabled={busy} onClick={() => { onToggleDetails(); close(); }} role="menuitem" type="button"><CardDetailsIcon expanded={Boolean(detailsExpanded)} />{detailsExpanded ? "Collapse card" : "Expand card"}</button> : null}
       {["codex", "claude"].includes(session.backendId) ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
       {error ? <p className="session-action-error" role="alert">{error}</p> : null}
     </div>
