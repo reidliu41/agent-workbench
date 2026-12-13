@@ -1,15 +1,18 @@
 export { TERMINAL_SCROLLBACK, TERMINAL_THEME } from "./terminal.js";
 export { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, stackUsesStepOrder, matchesSessionTags, SessionGraphError } from "./sessionGraph.js";
 export type { SessionStack, SessionDependency, SessionGraphPosition, SessionGraphState, SessionGraphOperation, UpdateSessionGraphRequest, SessionTag } from "./sessionGraph.js";
-export { PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN } from "./prompts.js";
+export { PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, pinnedFirst } from "./prompts.js";
 export type { SavedPrompt, SavePromptRequest } from "./prompts.js";
+export { SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, skillTemplate, skillDocument, skillTitle, withSkillTitle, isFullSkillDocument } from "./skills.js";
+export type { SkillBackendId, SkillScope, SkillLocation, NativeSkill, SkillLibraryResponse, SaveSkillRequest, SkillDeletionPreview, DeleteSkillRequest } from "./skills.js";
 export { cleanQuestionText } from "./questions.js";
+export { SEARCH_QUERY_LIMIT, searchTerms, matchesSearch } from "./search.js";
 export { SESSION_BOARD_COLUMNS, populateSessionBoard, moveSessionOnBoard } from "./sessionBoard.js";
 export type { SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";
 export { SESSION_ICONS, mergeSessionCustomization } from "./sessionCustomization.js";
 export type { SessionCustomization, UpdateSessionCustomizationRequest } from "./sessionCustomization.js";
 export { SHELL_SELECTION_LIMIT } from "./shellSelection.js";
-export type { ShellSelectionTarget, RunShellSelectionRequest } from "./shellSelection.js";
+export type { ShellSelectionTarget, RunShellSelectionRequest, SavedShellCommand, SaveShellCommandRequest } from "./shellSelection.js";
 import type { SessionCustomization } from "./sessionCustomization.js";
 
 export type TaskStatus =
@@ -927,8 +930,14 @@ export interface TerminalStatusMessage {
   status: "starting" | "running" | "exited" | "error";
 }
 
+export interface SessionActivity {
+  backendId: "codex" | "claude";
+  sessionId: string;
+  taskId: string;
+}
+
 export interface ServerMessage {
-  type: "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "error";
+  type: "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "session.activity" | "error";
   error?: string;
   event?: AgentEvent;
   task?: Task;
@@ -936,11 +945,13 @@ export interface ServerMessage {
   taskId?: string;
   terminal?: TerminalStatusMessage;
   data?: string;
+  activity?: SessionActivity[];
 }
 
 export interface ClientMessage {
   type:
     | "subscribe.task"
+    | "subscribe.activity"
     | "approval.respond"
     | "terminal.open"
     | "terminal.restart"
@@ -955,6 +966,7 @@ export interface ClientMessage {
     | "shell.resize"
     | "shell.stop";
   taskId?: string;
+  backendId?: string;
   approvalId?: string;
   decision?: ApprovalDecision;
   command?: string;

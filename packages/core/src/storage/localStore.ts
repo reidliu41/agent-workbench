@@ -17,6 +17,8 @@ import type {
   Task,
   SavedPrompt,
   SavePromptRequest,
+  SavedShellCommand,
+  SaveShellCommandRequest,
   SessionGraphState,
   SessionGraphOperation,
 } from "@agent-workbench/protocol";
@@ -32,6 +34,7 @@ export interface StoreData {
   sessionBoards: Record<string, SessionBoardState>;
   sessionCustomizations: Record<string, Record<string, SessionCustomization>>;
   prompts: SavedPrompt[];
+  shellCommands: SavedShellCommand[];
   sessionGraphs: Record<string, SessionGraphState>;
 }
 
@@ -57,8 +60,12 @@ export interface WorkbenchStore {
   updateSessionGraph(backendId: string, operation: SessionGraphOperation, sessionIds: string[], revision: number): Promise<SessionGraphState>;
   listPrompts(): Promise<SavedPrompt[]>;
   createPrompt(input: SavePromptRequest): Promise<SavedPrompt>;
-  updatePrompt(id: string, input: SavePromptRequest): Promise<SavedPrompt | undefined>;
+  updatePrompt(id: string, input: Partial<SavePromptRequest> & { pinned?: boolean }): Promise<SavedPrompt | undefined>;
   deletePrompt(id: string): Promise<boolean>;
+  listShellCommands(): Promise<SavedShellCommand[]>;
+  createShellCommand(input: SaveShellCommandRequest): Promise<SavedShellCommand>;
+  updateShellCommand(id: string, input: Partial<SaveShellCommandRequest> & { pinned?: boolean }): Promise<SavedShellCommand | undefined>;
+  deleteShellCommand(id: string): Promise<boolean>;
   listProjects(): Promise<Project[]>;
   upsertProject(project: Project): Promise<Project>;
   deleteProject(projectId: string): Promise<void>;
@@ -95,6 +102,7 @@ export function emptyStore(): StoreData {
     sessionBoards: {},
     sessionCustomizations: {},
     prompts: [],
+    shellCommands: [],
     sessionGraphs: {},
   };
 }
@@ -151,6 +159,39 @@ export class LocalStore implements WorkbenchStore {
     return (await this.read()).prompts;
   }
 
+  async listShellCommands(): Promise<SavedShellCommand[]> {
+    await this.writeQueue;
+    return (await this.read()).shellCommands;
+  }
+
+  async createShellCommand(input: SaveShellCommandRequest): Promise<SavedShellCommand> {
+    return this.mutate((data) => {
+      const now = new Date().toISOString();
+      const command = { ...input, id: randomUUID(), createdAt: now, updatedAt: now };
+      data.shellCommands.push(command);
+      return command;
+    });
+  }
+
+  async updateShellCommand(id: string, input: Partial<SaveShellCommandRequest> & { pinned?: boolean }): Promise<SavedShellCommand | undefined> {
+    return this.mutate((data) => {
+      const index = data.shellCommands.findIndex((command) => command.id === id);
+      if (index < 0) return undefined;
+      const command = { ...data.shellCommands[index]!, ...input, updatedAt: new Date().toISOString() };
+      data.shellCommands[index] = command;
+      return command;
+    });
+  }
+
+  async deleteShellCommand(id: string): Promise<boolean> {
+    return this.mutate((data) => {
+      const index = data.shellCommands.findIndex((command) => command.id === id);
+      if (index < 0) return false;
+      data.shellCommands.splice(index, 1);
+      return true;
+    });
+  }
+
   async createPrompt(input: SavePromptRequest): Promise<SavedPrompt> {
     return this.mutate((data) => {
       const now = new Date().toISOString();
@@ -160,7 +201,7 @@ export class LocalStore implements WorkbenchStore {
     });
   }
 
-  async updatePrompt(id: string, input: SavePromptRequest): Promise<SavedPrompt | undefined> {
+  async updatePrompt(id: string, input: Partial<SavePromptRequest> & { pinned?: boolean }): Promise<SavedPrompt | undefined> {
     return this.mutate((data) => {
       const index = data.prompts.findIndex((prompt) => prompt.id === id);
       if (index < 0) return undefined;
@@ -467,6 +508,7 @@ export function normalizeStore(data: Partial<StoreData>): StoreData {
     sessionBoards: data.sessionBoards && typeof data.sessionBoards === "object" && !Array.isArray(data.sessionBoards) ? data.sessionBoards : {},
     sessionCustomizations: data.sessionCustomizations && typeof data.sessionCustomizations === "object" && !Array.isArray(data.sessionCustomizations) ? data.sessionCustomizations : {},
     prompts: Array.isArray(data.prompts) ? data.prompts : [],
+    shellCommands: Array.isArray(data.shellCommands) ? data.shellCommands : [],
     sessionGraphs: data.sessionGraphs && typeof data.sessionGraphs === "object" && !Array.isArray(data.sessionGraphs) ? data.sessionGraphs : {},
   };
 }

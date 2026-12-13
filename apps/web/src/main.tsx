@@ -19,7 +19,9 @@ import type {
   DirectoryBrowserResponse,
 } from "@agent-workbench/protocol";
 import { SessionBoard } from "./SessionBoard";
-import { matchesSessionTags } from "@agent-workbench/protocol";
+import { matchesSessionTags, SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
+import { useSessionSearch } from "./useSessionSearch";
+import { SessionActivityProvider, SessionActivityIcon } from "./SessionActivity";
 import { useSessionOrganization } from "./useSessionOrganization";
 import { TagEditor } from "./TagEditor";
 import { SessionTagBadges } from "./SessionTags";
@@ -28,7 +30,7 @@ import { SessionTimestamp } from "./SessionTimestamp";
 import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
 import { NewSessionDialog } from "./NewSessionDialog";
 import { HandoffCenter } from "./HandoffCenter";
-import { PinIcon, SessionIcon, SessionActionButton, SessionActionsMenu, type SessionMenuAnchor, type SessionMenuHandler } from "./SessionActions";
+import { PinIcon, SessionActionButton, SessionActionsMenu, type SessionMenuAnchor, type SessionMenuHandler } from "./SessionActions";
 import "./styles.css";
 import "./theme.css";
 const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
@@ -139,6 +141,7 @@ function App(): React.JSX.Element {
   const [selectedTask, setSelectedTask] = useState<Task>();
   const { search } = navigation.ui;
   const setSearch = navigation.setSearch;
+  const sessionSearch = useSessionSearch(sessions, search);
   const [loading, setLoading] = useState(false);
   const [catalogBackendId, setCatalogBackendId] = useState<string>();
   const catalogLoaded = catalogBackendId === backendId;
@@ -404,9 +407,7 @@ function App(): React.JSX.Element {
     void organization.refresh();
   }
 
-  const visibleSessions = sessions.filter((session) =>
-    [session.displayName, session.originalDisplayName ?? "", session.cwd, session.id].some((value) => value.toLowerCase().includes(search.trim().toLowerCase())),
-  ).sort((left, right) => Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)));
+  const visibleSessions = [...sessionSearch].sort((left, right) => Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)));
   const boardSessions = visibleSessions.filter((session) => matchesSessionTags(session.id, organization.graph.sessionTags, selectedTags));
   const menuSession = sessionMenu ? sessions.find((session) => session.backendId === sessionMenu.backendId && session.id === sessionMenu.sessionId) : undefined;
   const choices = backends.filter((backend) => ["codex", "claude", "gemini-acp", "qwen", "copilot", "brainstorm-mix"].includes(backend.id));
@@ -425,6 +426,7 @@ function App(): React.JSX.Element {
   }, [tabTitle]);
 
   return (
+    <SessionActivityProvider backendId={backendId} token={token}>
     <main className="app-shell native-shell">
       <aside className="sidebar native-sidebar">
         <div className="brand">
@@ -449,12 +451,14 @@ function App(): React.JSX.Element {
           <select aria-label="Agent" className="agent-select" onChange={(event) => changeBackend(event.target.value)} value={backendId}>
             {choices.length > 0 ? choices.map((backend) => <option key={backend.id} value={backend.id}>{backend.name}</option>) : <option value="codex">Codex CLI</option>}
           </select>
-          <input aria-label="Search sessions" className="session-search" onChange={(event) => setSearch(event.target.value)} placeholder="Search sessions, folders, or IDs" type="search" value={search} />
+          <input aria-label="Search sessions" className="session-search" maxLength={SEARCH_QUERY_LIMIT} onChange={(event) => setSearch(event.target.value)} placeholder="Search sessions…" title="Search names, folders, IDs and available message previews" type="search" value={search} />
           <div className="native-session-list-tools">
             <small>{loading ? "Loading sessions…" : `${visibleSessions.length} sessions`}</small>
             <SessionCardDetailsButton surface="sidebar" expanded={visibleSessions.length > 0 && visibleSessions.every((session) => sidebarCards.isExpanded(session.id))}
               disabled={loading || !visibleSessions.length} onToggle={() => sidebarCards.setAll(!visibleSessions.every((session) => sidebarCards.isExpanded(session.id)))} />
-            <button aria-label="Refresh sessions" className="secondary compact-button" disabled={loading} onClick={() => { setError(undefined); void refreshSessions(true); }} type="button">Refresh</button>
+            <button aria-label="Refresh sessions" className="secondary icon-button session-refresh-button" disabled={loading} onClick={() => { setError(undefined); void refreshSessions(true); }} title="Refresh" type="button">
+              <svg aria-hidden="true" fill="none" viewBox="0 0 20 20"><path d="M16.5 9a6.5 6.5 0 1 0-1.8 5.5M16.5 4.5V9H12" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" /></svg>
+            </button>
             <button aria-label="New session" className="icon-button" disabled={creating || Boolean(openingId)} onClick={() => setFolderDialog(true)} title="Choose a folder for a new session" type="button">+</button>
           </div>
           <div className="native-session-list">
@@ -464,7 +468,7 @@ function App(): React.JSX.Element {
                 <article aria-current={selected ? "page" : undefined} className={`task-button native-session-row ${selected ? "selected" : ""} ${sidebarCards.isExpanded(session.id) ? "" : "is-collapsed"}`} data-session-id={session.id} key={`${session.backendId}:${session.id}`}
                   onClick={() => void openSession(session)} onContextMenu={(event) => showSessionMenu(session, event, "sidebar")}>
                   <button aria-current={selected ? "page" : undefined} className="native-session-row-open" title={`${session.displayName}\n${session.cwd}\n${session.id}`} type="button">
-                    <span className="session-row-title"><SessionIcon icon={session.customization?.icon} /><strong>{openingId === session.id ? "Opening…" : session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
+                    <span className="session-row-title"><SessionActivityIcon session={session} /><strong>{openingId === session.id ? "Opening…" : session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
                     <small>{session.cwd}</small>
                     <SessionTagBadges ids={organization.graph.sessionTags[session.id]} limit={2} tags={organization.graph.tags} />
                     <span className="session-row-meta"><SessionTimestamp value={session.lastUpdated} /><code>{session.id.slice(0, 8)}</code></span>
@@ -535,6 +539,7 @@ function App(): React.JSX.Element {
         onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
       <HandoffCenter backendId={backendId} token={token} />
     </main>
+    </SessionActivityProvider>
   );
 }
 

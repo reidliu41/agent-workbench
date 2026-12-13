@@ -25,6 +25,12 @@ Use **Select commands** in Agent CLI to draw a green rectangle around commands. 
 
 Run becomes available when Shell is at an empty prompt. Clearing a draft with Ctrl+U or Backspace restores readiness without submitting it; running programs and remaining multiline input still block delivery. The preview explains the blocking condition; click **Recheck Shell** after returning Shell to its prompt.
 
+Hover **Select commands** to open a saved-command library beneath the button, with the same style as Prompts and Skills. Clicking the toolbar button still starts rectangle selection. Each saved command has a name/alias and multiline command text; list entries show one name line and one truncated command line. Hover an entry to read the full command beside the library. **New command**, **Edit** and confirmed **Del** manage these private shortcuts independently of AI Prompts and Skills. The list scrolls within the available window height, and keyword search uses already-loaded text without extra requests.
+
+Clicking an entry opens the existing **Run in Shell** confirmation, showing the actual destination and editable command text. Confirming sends it and expands the independent Shell; cancelling does not start a Shell or execute anything. Edits in this one-time review do not change the saved shortcut. Execution retains the existing busy-shell, unfinished-input, changed-destination and duplicate-request checks, and never calls a model or sends text to Agent CLI.
+
+Prompts and saved commands each support **Pin to top**. In Prompts, the small pin sits between the Send with Enter checkbox and the temporary-content triangle. In Commands it sits beside the name. Pinned items appear first, keeping their original order within that group; unpinning restores their original position. Pin state is saved privately in Workbench, survives reloads and stays independent between the two libraries. Pinning does not insert, submit or execute text.
+
 </details>
 
 ![Agent CLI and Shell with fictional test content](docs/assets/home-preview.png)
@@ -132,7 +138,13 @@ The installer checks existing executable names, refuses to overwrite unrelated c
 
 Claude sessions support the Board, Stacks, dependencies, tags, Workbench names/icons/pins, summaries, new tabs, reusable Prompts, and an independent Shell. Native slash commands, tool disclosures and permissions stay inside Claude Code. Question navigation supports its classic and fullscreen transcript viewers; Shift+Enter inserts a newline. Delete requires confirmation and removes the selected native transcript and recorded subagent history while preserving the project directory and other conversations.
 
+Hover over Questions to open the session's question index. It stays open while the pointer is over the list or a full-question preview, and collapses after leaving. Keyboard and touch controls remain available.
+
 Sidebar and Board cards start collapsed to their titles. The compact button beside Refresh in the sidebar and the one before Tags on the Board independently expand or collapse all cards. Use **Expand card / Collapse card** in a card's three-dot or right-click menu for individual exceptions. Preferences stay in the current browser, separately for each view and CLI. Expanded Board cards and Graph nodes show the native session's last update time in the same local format as the sidebar; hover the time for its full date and timezone.
+
+Use **Pin / Unpin** in a session card's three-dot or right-click menu in either Sessions or Board. A pinned session appears at the top of the sidebar and at the top of its current Board column, with a pin marker. The two views share this private Workbench preference and retain it after reload. Pinning does not change the Board column, its saved card order, or the native CLI session; unpinning restores the normal order.
+
+An actively working Codex or Claude session's icon gently pulses in the sidebar and in the currently open Board or Graph; hover it for **AI working**. Board uses the existing card icon; Graph shows it beside the step number. Leaving either view removes its activity indicators and subscriptions; returning immediately shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. It does not monitor separate external terminals. Detection reads only the existing terminal screen, coalesces output bursts and pushes metadata only on state changes. It never scans conversation history, polls processes or calls a model. Custom icons are preserved; reduced-motion preferences show a static marker instead.
 
 </details>
 
@@ -141,14 +153,52 @@ Sidebar and Board cards start collapsed to their titles. The compact button besi
 
 The New session folder picker filters folder names as you type, highlights matching prefixes, and narrows to an exact match. Add a trailing slash, press Enter on a single match, or click a folder to browse its children. Create session uses only a validated folder. Directory listings are cached briefly in the dialog; typing never creates a session or saves your search history.
 
+**Favorite folders**, below the path field, saves the validated folder with **Add current**. Click a saved path or its small checkbox to select it, then create a session as usual. Only the current validated folder is checked; unchecking it clears the selection and disables creation until you select a folder again. **×** removes only the shortcut. The list shows up to four rows and scrolls internally for more; long paths stay on one line with their full text on hover. Favorites are shared by the CLIs on this Workbench address and saved only in this browser, surviving dialog reopening and page reloads. They do not scan folders, start agents or modify directory contents. If a saved path is no longer accessible, the picker reports the error and requires a valid folder before creation.
+
 You can edit **Session name** before creating a session, or use **Rename** afterward. Leaving the default name or clearing the field keeps the original naming behavior. Custom names stay in Workbench's private local store; sessions created from the CLI are still discovered automatically with their native names, and their original records are never renamed.
+
+</details>
+
+<details>
+<summary>Keyword search · sessions, Skills and Prompts</summary>
+
+The sidebar matches keywords against session names, folders, IDs, initial-message previews and summaries already present in the catalog. It does not open other sessions, scan transcript files, build a history index or search unavailable conversation history. Unmatched sessions are excluded. Sidebar results also filter the Board.
+
+Skill search includes the full already-loaded `SKILL.md`; prompt search includes the full saved prompt. Matching is case-insensitive and supports Chinese and English. Space-separated keywords must all occur somewhere in the entry, including across a title and its available text. Clearing a search restores the full list.
+
+All three searches run in the browser using memoized text and deferred filtering. Typing a keyword sends no search request, starts no CLI process and calls no model API. The search does not retain a second copy of session history or create a disk index. Longer native history files do not add search work.
+
+</details>
+
+<details>
+<summary>Native Skills · Codex CLI and Claude Code</summary>
+
+**Skills** sits immediately to the left of **Prompts**. It manages actual `SKILL.md` files separately from the Workbench prompt library. Nothing is preinstalled. New skills start with an empty Markdown scaffold, with no language selector: YAML `name` / `description`, a Markdown title and blank sections. Fill in **Title**, **Skill name** (the directory name), description and instructions in any language, preview the generated file, then save. Descriptions are required and limited to 1–1024 characters; the editor shows the count without truncating pasted text. Longer instructions belong in the Markdown body. Hover or focus an entry to read its full `SKILL.md` in the same large-text preview as Prompts, beside the library with scrolling and text selection. **Edit generated SKILL.md** supports custom YAML frontmatter and Markdown. Editing an existing skill changes only `SKILL.md`, preserving its other files.
+
+The quick editor manages personal skills only, available across projects for the selected CLI. Codex uses `~/.codex/skills/<name>/SKILL.md`, respecting `CODEX_HOME`; Claude Code uses `~/.claude/skills/<name>/SKILL.md`, respecting `CLAUDE_CONFIG_DIR`. Project directories and the shared `~/.agents/skills` directory are neither scanned nor listed, and there is no project-scope selector. Existing files in those directories are left intact. The editor displays the exact personal destination before saving. Linked, malformed or oversized entries remain managed outside this quick editor.
+
+Workbench manages the native files. The CLI discovers each skill and can select it when a task matches its description, unless native configuration disables automatic invocation. The Skills library has no Use button and never inserts text into the CLI. Saving, editing, searching and deleting never call a model API. The separate Prompts library retains its explicit insertion behavior.
+
+Pasting a complete `SKILL.md` into Instructions is detected automatically. A **Title** you enter takes precedence over the imported Markdown heading; leaving Title empty preserves the original file exactly. The native YAML header, description and remaining body are preserved, without a second wrapper. **Edit** also offers the Title field and keeps it synchronized with the Markdown heading. The directory name must still match the file's YAML `name`. Plain instructions keep the regular form and generated header.
+
+These files follow the [Agent Skills format](https://agentskills.io/specification). [Codex](https://developers.openai.com/codex/skills/) detects skill changes, but an existing CLI can retain a stale completion list. Open `/skills`, choose **Enable/Disable Skills**, then close that menu with Esc without changing a toggle; Codex refreshes its native list when that menu closes. If the installed version still misses a new file, restart only that CLI when convenient. [Claude Code](https://code.claude.com/docs/en/skills#edit-a-skill-during-a-session) detects local skill edits and provides `/reload-skills` when needed. Workbench does not restart sessions or change native configuration. Plugin packages and supporting scripts can be maintained through the CLI or filesystem.
+
+Personal files stay outside the checkout. This checkout also ignores `.agents/` and `.claude/` along with other private native state. Saves reject duplicate folders and stale revisions, and never follow linked skill files or directories.
+
+**Del** beside Edit opens a confirmation showing the skill, CLI, scope and exact directory. Confirming deletes that entire skill directory, including supporting and hidden files. Cancel and Escape keep it intact. The gateway verifies the directory and its revision again, rejects linked or unsupported entries and changed contents, and preserves neighboring skills. Project files tracked by Git appear as working-tree deletions. No model or CLI command is used for deletion.
 
 </details>
 
 <details>
 <summary>Prompt library and Send with Enter</summary>
 
-Each saved Prompt has a small checkbox beside its title with the tooltip **Send with Enter**. It is initially unchecked: clicking the prompt inserts its content at the Agent CLI cursor with an extra newline before and after. Check it to send Enter immediately after insertion. Clicking the checkbox, Copy or Edit never submits anything. The prompt library is available in Agent CLI; the option stays with that prompt while the current workspace is open.
+Hover over **Prompts** to open the library without moving focus from Agent CLI. The library stays open over its list, full-text preview and temporary-content editor, and collapses after the mouse leaves. Clicking, keyboard activation and touch remain available. Editing a saved prompt keeps the library open until you save, cancel or close it.
+
+Each saved prompt has a small checkbox beside its title with the tooltip **Send with Enter**. It is initially unchecked: clicking the prompt inserts its content at the Agent CLI cursor with an extra newline before and after. Check it to send Enter immediately after insertion. Clicking the checkbox, Copy or Edit never submits anything. The prompt library is available in Agent CLI; the option stays with that prompt while the current workspace is open.
+
+Hover or focus a prompt to read its full text in a themed preview beside the library. It uses the same larger text as question previews, opens on the left when space is available, and supports scrolling and text selection without inserting the prompt.
+
+**Del** sits beside Copy and Edit. Its themed confirmation names the prompt and focuses Cancel by default. Confirming removes only that saved prompt; sessions and files stay intact. Deletion is separate from editing and never inserts text or presses Enter in Agent CLI or Shell.
 
 The small triangle below the checkbox opens **Temporary content** for a changing PR URL or other context. It starts empty. When filled, Insert and Copy both use the temporary text, a blank line, and the saved prompt; empty or whitespace-only text uses the saved prompt alone. Insert still follows the checkbox; Copy never sends Enter or adds insertion padding. Each prompt keeps its own temporary text in the current session view, without changing the saved prompt or writing the extra text to storage. Clear it to return to the original prompt; refreshing or leaving the session discards it.
 
@@ -228,6 +278,8 @@ npm run smoke:cli
 npm run smoke:links
 npm run smoke:directories
 npm run smoke:clipboard
+npm run smoke:skills
+npm run smoke:activity
 npm run smoke:native
 npm run smoke:questions
 npm run smoke:graph
@@ -242,7 +294,15 @@ The native smoke check uses a temporary mock Codex executable and temporary dire
 
 For folder picker browser checks, set `AGENT_WORKBENCH_BROWSER_CHECK=scripts/directory-browser-check.mjs` when running `npm run smoke:native`, using the browser configuration below. These checks use fictional temporary directories and cover live matching, cached filtering, exact folder selection, relative paths, hidden folders, Home, IME composition, stale responses and error recovery. Creation requests are intercepted without starting extra agents.
 
+With either native or Claude smoke tests, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/favorite-folders-browser-check.mjs` verifies favorite add/remove and deduplication, 12px checkbox selection/clearing and keyboard controls, four-row scrolling, long and Unicode paths, reopening/reload persistence, cross-tab updates, exact creation directories, stale responses, access errors, short windows and unavailable browser storage. It uses temporary directories, preserves their contents and checks that favorites never start an agent or add directory reads when saved or removed.
+
+`npm run smoke:skills` checks standard YAML, exact user-authored text, description limits, native directories, authenticated endpoints, concurrent and stale edits, supporting files, permissions and path/link isolation. `AGENT_WORKBENCH_BROWSER_CHECK=scripts/skills-browser-check.mjs` with either native or Claude smoke tests checks the separate libraries, the English default scaffold without a language selector, source editing, required description validation and draft preservation, exact native files, no Use button or CLI insertion, unchanged Prompts, no Shell input and old-gateway gating. All skill files and profiles live in temporary directories; no model is called.
+
 `AGENT_WORKBENCH_BROWSER_CHECK=scripts/card-details-browser-check.mjs` with either native or Claude smoke tests checks default collapsed cards, independent bulk and individual controls, context menus, saved browser preferences, cross-tab updates, backend isolation, native timestamps, unchanged Graph dimensions, collapsed drag and session opening, expanded status controls, and unavailable browser storage. The checks use fictional profiles and verify that display toggles never write native data or start agents.
+
+`npm run smoke:activity` checks native working/idle detection and transition-only notifications. With the same browser configuration, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/activity-browser-check.mjs` checks sidebar, Board and Graph indicators, view unmounting, one shared connection, stable geometry, reduced motion, approval/completion/exit, and zero DOM mutations or redundant state frames during 50 terminal repaints. Both native and Claude smoke harnesses use temporary fictional profiles and no model calls.
+
+Use `AGENT_WORKBENCH_BROWSER_CHECK=scripts/question-navigator-browser-check.mjs` with either native or Claude smoke tests to check hover opening, stable selection and full-question previews, scrolling, automatic collapse, keyboard/touch controls and preserved native input/history.
 
 Set `AGENT_WORKBENCH_BROWSER_CHECK=scripts/session-name-browser-check.mjs` with either `npm run smoke:native` or `npm run smoke:claude` to verify editable creation names, Rename, reload and Board persistence, default/blank names, duplicate clicks, creation retry, name-save failure recovery, and preservation of existing native session titles and transcripts.
 

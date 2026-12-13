@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DirectoryBrowserResponse } from "@agent-workbench/protocol";
 import { directorySearch, matchingDirectories, sameDirectoryPath } from "./directorySearch";
+import { FavoriteFolders } from "./FavoriteFolders";
 
 export function NewSessionDialog({ backendName, creating, onBrowse, onCreate, onClose }: {
   backendName: string;
@@ -136,6 +137,7 @@ export function NewSessionDialog({ backendName, creating, onBrowse, onCreate, on
             placeholder="Type a folder path…" value={path} /></label>
           <button className="secondary" disabled={creating || !path.trim()} type="submit">Go</button>
         </form>
+        <FavoriteFolders creating={creating} loading={loading} onBrowse={browse} onClear={() => edit("")} selected={selected} />
         <div className="new-session-directory-tools">
           <button className="secondary compact-button" disabled={creating} onClick={() => void browse()} type="button">Home</button>
           <button className="secondary compact-button" disabled={creating || !up} onClick={() => void browse(up)} type="button">↑ Up</button>

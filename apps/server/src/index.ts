@@ -19,6 +19,9 @@ import { ShellPromptReadiness } from "./shellPrompt.js";
 import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
+import { NativeSkillLibrary } from "./skillLibrary.js";
+import { AgentActivity } from "./agentActivity.js";
+import { SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, type DeleteSkillRequest, type SaveSkillRequest } from "@agent-workbench/protocol";
 import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
@@ -28,6 +31,7 @@ import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, Ge
 import type {
   ClientMessage,
   SavePromptRequest,
+  SaveShellCommandRequest,
   UpdateSessionGraphRequest,
   AddProjectChangesRequest,
   ApplySessionRequest,
@@ -59,6 +63,7 @@ import type {
   SessionTreeEntry,
   SendSessionMessageRequest,
   ServerMessage,
+  SessionActivity,
   SetSessionModeRequest,
   SlashCommandInfo,
   SystemDoctorResponse,
@@ -80,6 +85,7 @@ export interface ServerOptions {
   storePath?: string;
   worktreeRoot?: string;
   logger?: boolean;
+  skillHome?: string;
 }
 
 export interface StartedServer {
@@ -111,6 +117,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     worktreeRoot,
   });
   await orchestrator.init();
+  const skills = new NativeSkillLibrary(options.skillHome);
   const terminals = new TerminalManager(orchestrator);
   const handoffs = new SessionHandoffs(store, orchestrator, (id) => terminals.ensureClaudeHandoffTarget(id));
   await handoffs.init();
@@ -143,6 +150,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
+    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1 },
     storagePath: store.path,
   }));
 
@@ -369,6 +377,71 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     },
   };
   app.get("/api/prompts", async () => store.listPrompts());
+  const pinSchema = { body: { type: "object", required: ["pinned"], additionalProperties: false, properties: { pinned: { type: "boolean" } } } };
+  app.patch("/api/prompts/:id/pin", { schema: pinSchema }, async (request, reply) => {
+    return await store.updatePrompt((request.params as { id: string }).id, { pinned: (request.body as { pinned: boolean }).pinned })
+      ?? reply.code(404).send({ message: "Prompt not found." });
+  });
+  app.patch("/api/shell-commands/:id/pin", { schema: pinSchema }, async (request, reply) => {
+    return await store.updateShellCommand((request.params as { id: string }).id, { pinned: (request.body as { pinned: boolean }).pinned })
+      ?? reply.code(404).send({ message: "Shell command not found." });
+  });
+  app.get("/api/shell-commands", async (_request, reply) => {
+    reply.header("cache-control", "no-store");
+    return store.listShellCommands();
+  });
+  app.post("/api/shell-commands", { bodyLimit: SHELL_SELECTION_LIMIT * 6 + 4096, schema: { body: promptBodySchema } }, async (request) => {
+    const input = request.body as SaveShellCommandRequest;
+    return store.createShellCommand({ title: input.title.trim(), content: input.content });
+  });
+  app.put("/api/shell-commands/:id", { bodyLimit: SHELL_SELECTION_LIMIT * 6 + 4096, schema: { body: promptBodySchema } }, async (request, reply) => {
+    const input = request.body as SaveShellCommandRequest;
+    return await store.updateShellCommand((request.params as { id: string }).id, { title: input.title.trim(), content: input.content })
+      ?? reply.code(404).send({ message: "Shell command not found." });
+  });
+  app.delete("/api/shell-commands/:id", async (request, reply) => {
+    return await store.deleteShellCommand((request.params as { id: string }).id) ? { deleted: true } : reply.code(404).send({ message: "Shell command not found." });
+  });
+  const skillBodySchema = { type: "object", additionalProperties: false, required: ["locationId", "name", "content"], properties: {
+    locationId: { type: "string", pattern: "^[a-f0-9]{24}$" }, name: { type: "string", maxLength: 64, pattern: SKILL_NAME_PATTERN },
+    content: { type: "string", minLength: 1, maxLength: SKILL_CONTENT_LIMIT }, revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
+  } };
+  const skillTask = async (id: string) => {
+    const task = await store.getTask(id);
+    if (!task) throw new Error("Session not found.");
+    return task;
+  };
+  app.get("/api/sessions/:id/skills", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    return skills.list(await skillTask((request.params as { id: string }).id));
+  });
+  app.get("/api/sessions/:id/skills/:locationId/:name", async (request, reply) => {
+    const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
+    reply.header("cache-control", "no-store");
+    return skills.get(await skillTask(id), locationId, name);
+  });
+  const skillParamsSchema = { type: "object", required: ["id", "locationId", "name"], properties: {
+    id: { type: "string", minLength: 1 }, locationId: { type: "string", pattern: "^[a-f0-9]{24}$" },
+    name: { type: "string", maxLength: 64, pattern: SKILL_NAME_PATTERN },
+  } };
+  app.get("/api/sessions/:id/skills/:locationId/:name/deletion", { schema: { params: skillParamsSchema } }, async (request, reply) => {
+    const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
+    reply.header("cache-control", "no-store");
+    return skills.previewDeletion(await skillTask(id), locationId, name);
+  });
+  app.delete("/api/sessions/:id/skills/:locationId/:name", { bodyLimit: 16384, schema: {
+    params: skillParamsSchema,
+    body: { type: "object", additionalProperties: false, required: ["confirmedDirectory", "revision"], properties: {
+      confirmedDirectory: { type: "string", minLength: 1, maxLength: 4096 }, revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
+    } },
+  } }, async (request) => {
+    const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
+    return skills.delete(await skillTask(id), locationId, name, request.body as DeleteSkillRequest);
+  });
+  for (const method of ["POST", "PUT"] as const) app.route({ method, url: "/api/sessions/:id/skills", bodyLimit: SKILL_CONTENT_LIMIT * 4 + 4096,
+    schema: { body: { ...skillBodySchema, required: [...skillBodySchema.required, ...(method === "PUT" ? ["revision"] : [])] } },
+    handler: async (request) => skills.save(await skillTask((request.params as { id: string }).id), request.body as SaveSkillRequest, method === "PUT"),
+  });
   app.post("/api/prompts", { schema: { body: promptBodySchema } }, async (request) => {
     const input = request.body as SavePromptRequest;
     return store.createPrompt({ title: input.title.trim(), content: input.content });
@@ -918,7 +991,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
 
   app.get("/ws", { websocket: true }, (connection, request) => {
-    const query = request.query as { token?: string };
+    const query = request.query as { token?: string; activity?: string };
     const provided = extractToken({
       authorization: request.headers.authorization,
       queryToken: query.token,
@@ -929,13 +1002,18 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
       return;
     }
 
-    const unsubscribe = eventBus.onMessage((message: ServerMessage) => {
+    const unsubscribe = query.activity === "1" ? () => undefined : eventBus.onMessage((message: ServerMessage) => {
       connection.send(JSON.stringify(message));
     });
 
     connection.on("message", (raw: { toString(): string }) => {
       try {
         const message = JSON.parse(raw.toString()) as ClientMessage;
+        if (message.type === "subscribe.activity") {
+          terminals.watchActivity(connection, message.backendId);
+          return;
+        }
+        if (query.activity === "1") return;
         if (message.type === "subscribe.task") {
           connection.send(JSON.stringify({ type: "subscribed", taskId: message.taskId }));
         }
@@ -1103,6 +1181,8 @@ function simplifyServerError(value: string): string {
 }
 
 interface TerminalHandle {
+  activity?: AgentActivity;
+  working?: boolean;
   shellId: string;
   inputRevision: number;
   shellPrompt?: ShellPromptReadiness;
@@ -1134,13 +1214,41 @@ interface TerminalHandle {
 
 class TerminalManager {
   private readonly sessions = new Map<string, TerminalHandle>();
+  private readonly activitySubscribers = new Map<TerminalSocket, string>();
   private readonly codexHistory = new CodexHistoryBridge();
   private readonly shellInputrc = new ShellInputrc();
   private readonly selectionRequests = new Map<string, { signature: string; result: Promise<{ sent: true }> }>();
 
   constructor(private readonly orchestrator: WorkbenchOrchestrator) {}
 
-  async close(): Promise<void> { await Promise.all([this.codexHistory.close(), this.shellInputrc.close()]); }
+  async close(): Promise<void> {
+    this.activitySubscribers.clear();
+    for (const handle of this.sessions.values()) handle.activity?.dispose();
+    await Promise.all([this.codexHistory.close(), this.shellInputrc.close()]);
+  }
+
+  watchActivity(socket: TerminalSocket, backendId?: string): void {
+    if (backendId !== "codex" && backendId !== "claude") return;
+    this.activitySubscribers.set(socket, backendId);
+    this.send(socket, this.activitySnapshot(backendId));
+  }
+
+  private activitySnapshot(backendId: string): ServerMessage {
+    const activity: SessionActivity[] = [];
+    for (const handle of this.sessions.values()) {
+      if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || handle.task.backendId !== backendId) continue;
+      if (backendId === "codex" || backendId === "claude") activity.push({ backendId, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
+    }
+    return { type: "session.activity", activity };
+  }
+
+  private publishActivity(backendId: string): void {
+    let payload: string | undefined;
+    for (const [socket, backend] of this.activitySubscribers) if (backend === backendId) {
+      payload ??= JSON.stringify(this.activitySnapshot(backendId));
+      try { socket.send(payload); } catch { this.activitySubscribers.delete(socket); }
+    }
+  }
 
   async ensureClaudeHandoffTarget(sessionId: string): Promise<number> {
     const task = await this.orchestrator.openNativeSession({ backendId: "claude", sessionId });
@@ -1184,6 +1292,7 @@ class TerminalManager {
     const existing = this.sessions.get(key);
     if (existing && !existing.exited) {
       existing.obsolete = true;
+      existing.activity?.dispose();
       existing.subscribers.delete(socket);
       if (existing.diffRefresh) {
         clearTimeout(existing.diffRefresh);
@@ -1235,6 +1344,7 @@ class TerminalManager {
   }
 
   detach(socket: TerminalSocket): void {
+    this.activitySubscribers.delete(socket);
     for (const handle of this.sessions.values()) {
       handle.subscribers.delete(socket);
     }
@@ -1247,7 +1357,7 @@ class TerminalManager {
       this.clearSessionLinkRefresh(handle);
       const timer = setTimeout(() => { exit.dispose(); handle.obsolete = false; reject(new Error("Claude did not stop. The conversation was not deleted. Try again after it exits.")); }, 2000);
       const exit = handle.process.onExit(({ exitCode }) => {
-        clearTimeout(timer); exit.dispose(); handle.exited = { exitCode }; handle.screen.dispose();
+        clearTimeout(timer); exit.dispose(); handle.exited = { exitCode }; handle.activity?.dispose(); handle.screen.dispose();
         this.sessions.delete(terminalKey(handle.task.id, "agent")); resolve();
       });
       handle.process.kill();
@@ -1433,6 +1543,12 @@ class TerminalManager {
       task,
     };
     this.sessions.set(key, handle);
+    if (channel === "agent" && (task.backendId === "codex" || task.backendId === "claude")) {
+      handle.activity = new AgentActivity(screen, (working) => {
+        handle.working = working;
+        this.publishActivity(task.backendId);
+      });
+    }
     screen.onData((data) => {
       if (!handle.exited && !handle.obsolete) processHandle.write(data);
     });
@@ -1457,13 +1573,17 @@ class TerminalManager {
         this.captureNativeSessionFromTerminal(taskId, handle);
         if (!nativeWorkspace) this.scheduleDiffRefresh(taskId, handle);
       }
-      screen.write(data, () => this.broadcast(key, { type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data }));
+      screen.write(data, () => {
+        this.broadcast(key, { type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data });
+        handle.activity?.output();
+      });
     });
     processHandle.onExit(({ exitCode }) => {
       if (handle.obsolete) {
         return;
       }
       handle.exited = { exitCode };
+      handle.activity?.dispose();
       if (handle.diffRefresh) {
         clearTimeout(handle.diffRefresh);
         handle.diffRefresh = undefined;

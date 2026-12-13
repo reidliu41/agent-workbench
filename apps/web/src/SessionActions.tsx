@@ -17,9 +17,10 @@ export function PinIcon(): React.JSX.Element {
   return <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m16 3 5 5-4 1-3 5v4l-3-3-4 1-2-2 5-3 1-4Z" /><path d="m8 16-5 5" /></svg>;
 }
 
-export function SessionIcon({ icon }: { icon?: string }): React.JSX.Element {
+export function SessionIcon({ icon, working = false }: { icon?: string; working?: boolean }): React.JSX.Element {
   const choice = SESSION_ICONS.find((item) => item.id === icon);
-  return <span aria-hidden="true" className={`session-icon ${choice?.emoji ? "emoji" : "dot"}`} data-icon={icon || "default"}
+  return <span aria-hidden={working ? undefined : true} aria-label={working ? "AI working" : undefined} role={working ? "img" : undefined} title={working ? "AI working" : undefined}
+    className={`session-icon ${choice?.emoji ? "emoji" : "dot"}${working ? " is-working" : ""}`} data-icon={icon || "default"}
     style={choice?.color ? { color: choice.color } : undefined}>{choice?.emoji || "●"}</span>;
 }
 
@@ -136,7 +137,8 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
         else if (event.key === "Tab") close(false);
       }}>
       <a href={newTabUrl} onClick={() => close()} rel="noopener" role="menuitem" target="_blank"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" /></svg>Open in new tab</a>
-      <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem" type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
+      <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem"
+        title={session.customization?.pinned ? "Unpin this session" : "Pin to the top of Sessions and its Board column"} type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
       <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>
       <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
       {onAddToStack ? <button disabled={busy} onClick={() => onAddToStack(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>Add to Stack…</button> : null}

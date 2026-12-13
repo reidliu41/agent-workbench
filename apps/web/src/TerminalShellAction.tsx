@@ -13,8 +13,9 @@ export function TerminalShellAction({ sessionId, sessionTitle, token, selection,
     onSent={() => { onDismissSelection(); onOpenShell(); }} />;
 }
 
-function ShellSelectionDialog({ sessionId, sessionTitle, token, initialContent, onClose, onSent }: {
+export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialContent, onClose, onSent, commandTitle }: {
   sessionId: string; sessionTitle: string; token: string; initialContent: string; onClose: () => void; onSent: () => void;
+  commandTitle?: string;
 }): React.JSX.Element {
   const titleId = useId(), hintId = useId();
   const panel = useRef<HTMLDivElement>(null), editor = useRef<HTMLTextAreaElement>(null);
@@ -89,13 +90,13 @@ function ShellSelectionDialog({ sessionId, sessionTitle, token, initialContent, 
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }}>
-      <header><span className="shell-selection-mark" aria-hidden="true">›_</span><div><h2 id={titleId}>Run in Shell</h2><p id={hintId}>Review the selected text. Run sends it to Shell and presses Enter.</p></div></header>
+      <header><span className="shell-selection-mark" aria-hidden="true">›_</span><div><h2 id={titleId}>Run in Shell</h2><p id={hintId}>{commandTitle ? `Review “${commandTitle}”.` : "Review the selected text."} Run sends it to Shell and presses Enter.</p></div></header>
       <div className="shell-selection-destination"><span>DESTINATION</span><strong title={sessionTitle}>{sessionTitle}</strong>
         <code title={target?.cwd}>{loading ? "Checking Shell…" : target?.cwd ?? "Destination unavailable"}</code>
         <small id={`${hintId}-destination`}>{target?.state === "new" ? "A new Shell will open in this directory." : target?.state === "ready" ? "Existing Shell · empty prompt" : target?.reason}</small>
       </div>
-      <label className="shell-selection-editor"><span>Selected commands <small>{lines} {lines === 1 ? "line" : "lines"} · editable</small></span>
-        <textarea aria-label="Selected commands" autoCapitalize="off" autoCorrect="off" spellCheck={false} wrap="soft" rows={Math.min(14, Math.max(6, lines))} value={content} ref={editor} disabled={running}
+      <label className="shell-selection-editor"><span>{commandTitle ? "Command" : "Selected commands"} <small>{lines} {lines === 1 ? "line" : "lines"} · editable</small></span>
+        <textarea aria-label={commandTitle ? "Shell command to run" : "Selected commands"} autoCapitalize="off" autoCorrect="off" spellCheck={false} wrap="soft" rows={Math.min(14, Math.max(6, lines))} value={content} ref={editor} disabled={running}
           onChange={(event) => setContent(event.target.value)} />
       </label>
       {content.length > SHELL_SELECTION_LIMIT ? <p role="alert" className="error">Selection exceeds 65,536 characters. Select a smaller block.</p> : null}

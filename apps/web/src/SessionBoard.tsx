@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SESSION_BOARD_COLUMNS, moveSessionOnBoard, populateSessionBoard } from "@agent-workbench/protocol";
 import type { MoveSessionBoardRequest, NativeCliSession, SessionBoardColumn, SessionBoardState, SessionTag, SessionStack } from "@agent-workbench/protocol";
-import { PinIcon, SessionIcon, SessionActionButton, type SessionMenuHandler } from "./SessionActions";
+import { PinIcon, SessionActionButton, type SessionMenuHandler } from "./SessionActions";
+import { SessionActivityIcon } from "./SessionActivity";
 import { SessionTagBadges, TagFilter } from "./SessionTags";
 import { SessionCardDetailsButton, type SessionCardDetails } from "./SessionCardDetails";
 import { SessionTimestamp } from "./SessionTimestamp";
@@ -227,7 +228,7 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
                     onPointerDown={(event) => startDrag(event, session.id)}>
                     <SessionActionButton onMenu={onSessionMenu} session={session} surface="board" />
                     <button aria-label={`Open session: ${session.displayName}`} className="session-board-card-open" onClick={() => { if (!dragRef.current) { saveViewport(); onOpen(session); } }} type="button">
-                      <span className="session-board-card-title"><SessionIcon icon={session.customization?.icon} /><strong>{session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
+                      <span className="session-board-card-title"><SessionActivityIcon session={session} /><strong>{session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
                       <small title={session.cwd}>{session.cwd}</small>
                       <SessionTagBadges ids={sessionTags[session.id]} limit={3} tags={tags} />
                     </button>

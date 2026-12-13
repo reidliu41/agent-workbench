@@ -7,7 +7,9 @@ const backend = statePath ? "codex" : "claude", sessionId = statePath ? "0000000
 const api = async (path, body) => { const r = await fetch(`${base}${path}?token=${token}`, { method: body ? "POST" : "GET", headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined }); assert.equal(r.status, 200, await r.clone().text()); return r.json(); };
 const content = "\nFirst line 中文\nSecond line.\n", first = await api("/api/prompts", { title: "Sample prompt", content });
 await api("/api/prompts", { title: "Other prompt", content: "Another independent prompt." });
-const browser = await puppeteer.launch({ executablePath: process.env.AGENT_WORKBENCH_CHROME_PATH, headless: true, defaultViewport: { width: 1600, height: 1000 }, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+const previewContent = Array.from({ length: 50 }, (_, index) => `Sample line ${index}: 中文说明 <text> & exact content.\n`).join('');
+await api('/api/prompts', { title: 'Preview sample', content: previewContent });
+const browser = await puppeteer.launch({ executablePath: process.env.AGENT_WORKBENCH_CHROME_PATH, headless: true, defaultViewport: { width: 1600, height: 1000, hasTouch: true }, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const page = await browser.newPage(); page.setDefaultTimeout(12000); const errors = [];
 const promptWrites = [];
 page.on("request", (request) => { if (request.url().includes('/api/prompts') && request.method() !== 'GET') promptWrites.push(request.method()); });
@@ -25,9 +27,85 @@ const temporary = 'button[aria-label="Temporary content for Sample prompt"]', te
 const extra = 'https://example.test/pulls/42\nContext: 中文 sample.\n';
 const composed = extra + '\n\n' + content;
 const pasted = (value) => `\x1b[200~\r${value.replaceAll('\n', '\r')}\r\x1b[201~`;
+const layout = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+const resize = async (width, height) => { await page.setViewport({ width, height, hasTouch: true }); await layout(); };
 try {
   await page.goto(`${base}/?token=${token}&backend=${backend}&session=${sessionId}`, { waitUntil: "domcontentloaded" }); await page.waitForFunction((id) => document.querySelector('.native-terminal-cli .xterm-rows')?.textContent.replace(/\s/g, '').includes(`SESSION${id}`), {}, sessionId);
+  phase = 'hover opening preserves terminal focus and stays open over the library';
+  const trigger = '.native-agent-controls [aria-label="Prompt library"]';
+  assert.equal(await page.$eval(trigger, (e) => e.textContent), 'Prompts');
+  const outside = async () => page.hover('.native-session-heading h2');
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 250));
+  await page.focus('.native-terminal-surface .xterm-helper-textarea');
+  const terminal = await page.$('.native-terminal-surface .xterm-helper-textarea');
+  await page.hover(trigger); await outside(); await settle();
+  assert.equal(await page.$(panel), null, 'a quick pass over the trigger must not leave the library open');
+  await page.hover(trigger); await page.waitForSelector(checkbox);
+  assert.equal(await page.$eval(`${panel} h3`, (e) => e.textContent), 'Prompt library');
+  assert.ok(await page.$$eval(`${panel} > header button`, (buttons) => buttons.some((e) => e.textContent === '+ New prompt')));
+  assert.equal(await terminal.evaluate((e) => e === document.activeElement), true, 'hovering must not steal Agent CLI input focus');
+  await page.click(trigger); assert.ok(await page.$(panel), 'the first click after hover keeps the library open');
+  await page.waitForFunction(() => document.activeElement?.matches('[aria-label="Search prompts"]'));
+  const button = await (await page.$(trigger)).boundingBox();
+  await page.mouse.move(button.x + button.width / 2, button.y + button.height + 4);
+  await new Promise((resolve) => setTimeout(resolve, 40)); await page.hover(`${panel} > header`); await settle();
+  assert.ok(await page.$(panel));
+  await outside(); await page.waitForSelector(panel, { hidden: true });
+  await page.hover(trigger); await page.waitForSelector(panel); await page.hover(`${panel} > header`);
+  await outside(); await new Promise((resolve) => setTimeout(resolve, 40)); await page.hover(`${panel} > header`); await settle();
+  assert.ok(await page.$(panel), 're-entering cancels automatic collapse');
+  await outside(); await page.waitForSelector(panel, { hidden: true });
+  await page.focus(trigger); await page.keyboard.press('Enter'); await page.waitForSelector(panel);
+  await page.keyboard.press('Escape'); await page.waitForSelector(panel, { hidden: true });
+  await page.touchscreen.tap(button.x + button.width / 2, button.y + button.height / 2); await page.waitForSelector(panel); await settle();
+  assert.ok(await page.$(panel));
+  await page.touchscreen.tap(button.x + button.width / 2, button.y + button.height / 2); await page.waitForSelector(panel, { hidden: true });
+  assert.deepEqual(await inputs(), []);
   await open(); assert.equal(await page.$eval(checkbox, (e) => e.checked), false);
+  phase = 'large themed full prompt preview on the left, without covering the library';
+  const preview = '.prompt-library-preview', previewRow = '[aria-label="Insert Preview sample"]';
+  await page.hover(previewRow); await page.waitForSelector(preview, { visible: true });
+  assert.equal(await page.$eval(`${preview} > strong`, (e) => e.textContent), 'Full prompt');
+  assert.equal(await page.$eval(`${preview} > div`, (e) => e.textContent), previewContent);
+  assert.equal(await page.$eval(previewRow, (e) => e.getAttribute('title')), null);
+  const bounds = await page.$eval(preview, (e) => {
+    const a = e.getBoundingClientRect(), b = document.querySelector('.prompt-library-panel').getBoundingClientRect(), style = getComputedStyle(e);
+    return { right: a.right, left: a.left, top: a.top, bottom: a.bottom, panelLeft: b.left, font: style.fontSize, background: style.backgroundImage };
+  });
+  assert.ok(bounds.right <= bounds.panelLeft - 10 && bounds.left >= 12 && bounds.top >= 12 && bounds.bottom <= 1000 - 12);
+  assert.equal(bounds.font, '15px'); assert.ok(bounds.background.includes('gradient'));
+  assert.equal(await page.$eval(previewRow, (e) => Boolean(document.getElementById(e.getAttribute('aria-describedby')))), true);
+  await page.focus(previewRow); await page.hover(`${preview} > div`); await new Promise((resolve) => setTimeout(resolve, 250));
+  await page.mouse.down(); await page.mouse.move(bounds.left + 20, bounds.top + 60, { steps: 5 }); await page.mouse.up();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.ok(await page.$(preview), 'moving focus into the preview must not dismiss it while hovered');
+  assert.ok(await page.evaluate(() => (window.getSelection()?.toString().length ?? 0) > 0), 'preview text remains selectable');
+  assert.ok(await page.$(panel), 'selecting text in the preview keeps the library open');
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await page.hover(`${preview} > div`); await page.mouse.wheel({ deltaY: 350 });
+  await page.waitForFunction(() => document.querySelector('.prompt-library-preview > div')?.scrollTop > 0);
+  await page.screenshot({ path: `/tmp/aw-prompt-preview-${backend}.png` });
+  assert.deepEqual(await inputs(), [], 'previewing and scrolling never inserts or submits');
+  await page.hover('[aria-label="Insert Other prompt"]');
+  await page.waitForFunction(() => document.querySelector('.prompt-library-preview > div')?.textContent === 'Another independent prompt.');
+  await resize(900, 600);
+  // A resize can move the hover region away from the pointer and close it.
+  await page.hover(trigger); await page.waitForSelector(checkbox); await layout(); await page.hover('[aria-label="Insert Other prompt"]');
+  await page.waitForFunction(() => {
+    const a = document.querySelector('.prompt-library-preview')?.getBoundingClientRect(), b = document.querySelector('.prompt-library-panel')?.getBoundingClientRect();
+    return a && b && a.left >= 12 && a.top >= 12 && a.right <= innerWidth - 12 && a.bottom <= innerHeight - 12
+      && (a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+  });
+  await resize(1600, 1000);
+  await page.hover(trigger); await page.waitForSelector(checkbox); await layout();
+  await page.hover('[aria-label="Search prompts"]');
+  assert.equal(await page.$eval('[aria-label="Search prompts"]', (e) => e.matches(':hover')), true, 'the pointer reaches the resized search field');
+  await page.waitForSelector(preview, { hidden: true });
+  await page.focus('[aria-label="Insert Sample prompt"]'); await page.waitForSelector(preview, { visible: true });
+  assert.equal(await page.$eval(`${preview} > div`, (e) => e.textContent), content);
+  await page.keyboard.press('Escape'); await page.waitForSelector(panel, { hidden: true });
+  assert.equal(await page.$(preview), null); await open();
+  phase = 'initial insert without Enter';
   const geometry = await page.$eval(checkbox, (e) => { const a = e.getBoundingClientRect(), b = e.closest('.prompt-library-row').querySelector('strong').getBoundingClientRect(); return { width: a.width, gap: b.left - a.right, title: e.parentElement.title }; });
   assert.ok(geometry.width <= 14); assert.ok(geometry.gap >= 0 && geometry.gap <= 12); assert.equal(geometry.title, "Send with Enter");
   await page.click('[aria-label="Insert Sample prompt"]'); await page.waitForSelector(panel, { hidden: true });
@@ -36,6 +114,13 @@ try {
   await open(); await page.click(checkbox); assert.equal(await page.$eval(checkbox, (e) => e.checked), true); assert.equal(await page.$eval('[aria-label="Send with Enter for Other prompt"]', (e) => e.checked), false); assert.deepEqual(await inputs(), [paste]);
   await page.click('[aria-label="Copy Sample prompt"]'); await page.waitForFunction((text) => window.__promptCopied === text, {}, content); assert.deepEqual(await inputs(), [paste]);
   await page.click('[aria-label="Edit Sample prompt"]'); await page.waitForSelector('[name="prompt-content"]'); assert.equal(await page.$eval('[name="prompt-content"]', (e) => e.value), content);
+  assert.equal(await page.$$eval('.prompt-library-editor button', (buttons) => buttons.some((button) => /Delete|Del/.test(button.textContent))), false, 'delete is on the surface, outside Edit');
+  assert.equal(await page.$eval(`${panel} h3`, (e) => e.textContent), 'Edit prompt');
+  assert.equal(await page.$eval('[name="prompt-content"]', (e) => e.parentElement.firstChild.textContent), 'Prompt');
+  await page.type('[name="prompt-content"]', ' Unsaved sample edit.');
+  const edited = await page.$eval('[name="prompt-content"]', (e) => e.value);
+  await outside(); await settle();
+  assert.equal(await page.$eval('[name="prompt-content"]', (e) => e.value), edited, 'leaving must not discard saved-prompt edits');
   await page.$$eval('.prompt-library-editor button', (buttons) => buttons.find((b) => b.textContent === 'Cancel').click()); await page.waitForSelector(checkbox); assert.equal(await page.$eval(checkbox, (e) => e.checked), true); assert.deepEqual(await inputs(), [paste]);
   await page.screenshot({ path: `/tmp/aw-prompt-enter-${backend}.png` });
   phase = "checked insert sends exactly one Enter after bracketed paste";
@@ -53,6 +138,12 @@ try {
   assert.equal(await page.$eval(temporary, (e) => e.getAttribute('aria-expanded')), 'true');
   await page.type(`${temporaryPanel} textarea`, extra);
   assert.equal(await page.$eval(`${temporaryPanel} textarea`, (e) => e.value), extra);
+  await page.hover(`${temporaryPanel} textarea`); await settle();
+  assert.ok(await page.$(panel), 'hovering the temporary editor keeps the library open');
+  await outside(); await page.waitForSelector(panel, { hidden: true });
+  assert.equal(await page.$(temporaryPanel), null);
+  await open(); await page.click(temporary); await page.waitForSelector(temporaryPanel);
+  assert.equal(await page.$eval(`${temporaryPanel} textarea`, (e) => e.value), extra, 'automatic collapse preserves temporary content');
   assert.deepEqual(await inputs(), expected, 'typing temporary text including Enter must not send anything');
   assert.deepEqual(promptWrites, [], 'temporary text is never written to the prompt API');
   assert.ok(await page.$eval(temporaryPanel, (e) => getComputedStyle(e).backgroundImage.includes('gradient')));
@@ -89,10 +180,12 @@ try {
   await page.waitForFunction(() => document.querySelector('.native-agent-controls .terminal-status')?.textContent === 'running');
   await open(); await page.click('button[aria-label="Temporary content for Other prompt"]'); await page.waitForSelector(temporaryPanel);
   assert.equal(await page.$eval(`${temporaryPanel} textarea`, (e) => e.value), '');
-  await page.setViewport({ width: 900, height: 600 });
+  await resize(900, 600);
+  await page.hover(trigger); await page.waitForSelector(checkbox); await layout();
+  if (!await page.$(temporaryPanel)) await page.click('button[aria-label="Temporary content for Other prompt"]');
   await page.waitForFunction(() => { const r = document.querySelector('.prompt-temporary-popover')?.getBoundingClientRect(); return r && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; });
   await page.click('[aria-label="Close temporary content"]'); await page.waitForSelector(temporaryPanel, { hidden: true });
-  await page.click('[aria-label="Close prompt library"]'); await page.waitForSelector(panel, { hidden: true }); await page.setViewport({ width: 1600, height: 1000 });
+  await page.click('[aria-label="Close prompt library"]'); await page.waitForSelector(panel, { hidden: true }); await resize(1600, 1000);
   assert.deepEqual((await api('/api/prompts')).find((p) => p.id === first.id), first);
   phase = "Prompts remain exclusive to Agent CLI when Shell is open";
   await page.click('[aria-label="Toggle shell"]'); await page.waitForFunction(() => document.querySelector('.native-shell-controls .terminal-status')?.textContent === 'running' && /[$>#]/.test(document.querySelector('.native-project-shell .xterm-rows')?.textContent ?? ''));
@@ -101,6 +194,38 @@ try {
   await open(); await page.click('[aria-label="Insert Sample prompt"]'); await page.waitForSelector(panel, { hidden: true });
   expected.push(paste); assert.deepEqual(await inputs(), expected);
   assert.deepEqual(await inputs("shell"), []); assert.deepEqual(errors, []);
-  console.log(`Prompt browser passed (${backend}): checkbox and Enter behavior; triangle below checkbox; themed focused temporary editor; exact prefix/blank-line composition for Copy and Insert; no accidental submissions; independent rows; empty/clear behavior; unchanged saved data and no persistence; reload reset; viewport bounds; Agent CLI-only prompts and no Shell input.`);
-} catch (error) { await page.screenshot({ path: `/tmp/aw-prompt-enter-failure-${backend}.png` }).catch(() => undefined); throw new Error(`Prompt Enter phase: ${backend} ${phase}`, { cause: error }); }
+
+  phase = 'surface Del uses a themed confirmation; Cancel and Escape preserve the prompt';
+  const deletePrompt = await api('/api/prompts', { title: 'Delete sample', content: 'Temporary deletion fixture.' });
+  const dialog = 'dialog.library-delete-dialog[open]', del = '[aria-label="Delete prompt Delete sample"]';
+  await open(); await page.waitForSelector(del); await page.click(del); await page.waitForSelector(dialog, { visible: true });
+  assert.equal(await page.$eval(`${dialog} h2`, (element) => element.textContent), 'Delete prompt?');
+  assert.equal(await page.$eval(`${dialog} header p`, (element) => element.textContent), 'Delete sample');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancel');
+  await settle(); assert.ok(await page.$(panel)); assert.equal(promptWrites.filter((method) => method === 'DELETE').length, 0);
+  await page.click(`${dialog} button.secondary`); await page.waitForSelector(dialog, { hidden: true });
+  assert.ok((await api('/api/prompts')).some((prompt) => prompt.id === deletePrompt.id));
+  await page.click(del); await page.waitForSelector(dialog, { visible: true }); await page.keyboard.press('Escape'); await page.waitForSelector(dialog, { hidden: true });
+  assert.equal(promptWrites.filter((method) => method === 'DELETE').length, 0);
+
+  phase = 'failed prompt deletion stays reviewable; successful deletion removes only the chosen prompt';
+  let failDelete = true; await page.setRequestInterception(true);
+  page.on('request', (request) => {
+    if (request.method() === 'DELETE' && new URL(request.url()).pathname === `/api/prompts/${deletePrompt.id}` && failDelete) {
+      failDelete = false; void request.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Temporary test error.' }) });
+    } else void request.continue();
+  });
+  await page.click(del); await page.waitForSelector(dialog, { visible: true }); await page.click(`${dialog} button.danger`);
+  await page.waitForSelector(`${dialog} [role="alert"]`); assert.ok((await api('/api/prompts')).some((prompt) => prompt.id === deletePrompt.id));
+  await page.screenshot({ path: `/tmp/aw-prompt-delete-confirm-${backend}.png` });
+  await page.click(`${dialog} button.danger`); await page.waitForSelector(dialog, { hidden: true }); await page.waitForSelector(del, { hidden: true });
+  assert.equal((await api('/api/prompts')).some((prompt) => prompt.id === deletePrompt.id), false);
+  assert.deepEqual((await api('/api/prompts')).find((prompt) => prompt.id === first.id), first);
+  assert.deepEqual(await inputs(), expected); assert.deepEqual(await inputs('shell'), []); assert.deepEqual(errors, []);
+  console.log(`Prompt browser passed (${backend}): hover opening without stealing CLI focus, stable list/preview/editor transitions, automatic collapse and re-entry, saved-draft protection, keyboard/touch, large full-text previews, viewport bounds, checkbox/Enter, Copy/Edit, temporary composition, no accidental submissions or persistence, reload reset and Agent CLI-only prompts.`);
+} catch (error) {
+  const debug = await page.evaluate(() => ({ active: document.activeElement?.getAttribute('aria-label'), hovered: [...document.querySelectorAll('.prompt-library-panel :hover, .prompt-library-preview:hover, .prompt-library-toggle:hover')].map((e) => ({ tag: e.tagName, class: e.className, label: e.getAttribute('aria-label') })) })).catch(() => undefined);
+  await page.screenshot({ path: `/tmp/aw-prompt-enter-failure-${backend}.png` }).catch(() => undefined);
+  throw new Error(`Prompt Enter phase: ${backend} ${phase}; ${JSON.stringify(debug)}`, { cause: error });
+}
 finally { await browser.close(); }

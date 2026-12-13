@@ -10,7 +10,7 @@ import { listClaudeSessions, listClaudeSessionQuestions, findClaudeSession } fro
 const root = await mkdtemp(join(tmpdir(), "aw-claude-smoke-"));
 const home = join(root, "claude-home"), project = join(root, "original project"), second = join(root, "second.project");
 const logPath = join(root, "claude-events.jsonl");
-const original = Object.fromEntries(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_COMMAND", "AGENT_WORKBENCH_TEST_CLAUDE_LOG"].map((key) => [key, process.env[key]]));
+const original = Object.fromEntries(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_COMMAND", "AGENT_WORKBENCH_TEST_CLAUDE_LOG", "AGENT_WORKBENCH_TEST_SKILLS_HOME"].map((key) => [key, process.env[key]]));
 const id = (n) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const pathFor = (cwd, n) => join(home, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${id(n)}.jsonl`);
 let server, socket;
@@ -19,6 +19,8 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 async function wait(check, label) { for (let i = 0; i < 100; i++) { if (await check()) return; await delay(40); } throw new Error(`Timed out: ${label}`); }
 try {
   await mkdir(project); await mkdir(second);
+  process.env.AGENT_WORKBENCH_TEST_SKILLS_HOME = join(root, "skills-home");
+  await mkdir(process.env.AGENT_WORKBENCH_TEST_SKILLS_HOME);
   const command = join(root, "fake claude");
   await writeFile(command, await readFile(new URL("./fixtures/claude-cli.mjs", import.meta.url)), { mode: 0o755 });
   process.env.CLAUDE_CONFIG_DIR = home; process.env.CLAUDE_CODE_COMMAND = command; process.env.AGENT_WORKBENCH_TEST_CLAUDE_LOG = logPath;

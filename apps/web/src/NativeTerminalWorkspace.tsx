@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
 import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
+import { SkillLibrary } from "./SkillLibrary";
 import { SessionSummary } from "./SessionSummary";
 import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
@@ -11,6 +12,7 @@ import { useTerminalLinkPreview } from "./TerminalLinkPopover";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
 import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalCommandSelector } from "./TerminalCommandSelector";
+import { ShellCommandLibrary } from "./ShellCommandLibrary";
 
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
@@ -110,10 +112,10 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
           <button aria-current="page" className="selected" onClick={() => connectionRef.current?.focus()} type="button">Agent CLI</button>
           <div className="native-agent-controls">
             <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
-            <button aria-label="Select commands for Shell" aria-pressed={selectingCommands} className="secondary compact-button terminal-command-select-toggle"
-              title="Draw a box around commands to review and run in Shell" onClick={() => {
+            <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={() => setShellOpen(true)} onSelect={() => {
                 connectionRef.current?.cancelCommandSelection(); setSelectingCommands((value) => !value);
-              }} type="button"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4M7 10h6m-3-3v6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>Select commands</button>
+              }} />
+            {["codex", "claude"].includes(task.backendId) ? <SkillLibrary task={task} token={token} /> : null}
             <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content, submit) => {
               if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
               connectionRef.current.insertPrompt(content, submit);

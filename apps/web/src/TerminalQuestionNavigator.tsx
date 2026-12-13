@@ -15,6 +15,8 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
   const containerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<number | undefined>(undefined);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const openedOnHover = useRef(false);
   const tooltipId = useId();
   const panelId = useId();
   const [selected, setSelected] = useState<string>();
@@ -22,6 +24,19 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
   const [jumping, setJumping] = useState<string>();
   const jumpVersion = useRef(0);
   const [tooltip, setTooltip] = useState<{ question: TerminalQuestionEntry; top: number; right: number; width: number }>();
+
+  function keepOpen(): void {
+    if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+  }
+  function leaveNavigator(event: React.PointerEvent): void {
+    if (!open || event.pointerType !== "mouse") return;
+    const next = event.relatedTarget;
+    if (next instanceof Node && (containerRef.current?.contains(next) || tooltipRef.current?.contains(next))) return;
+    keepOpen();
+    // Allow crossing the small gaps between the button, list and full question.
+    closeTimer.current = window.setTimeout(() => onToggle(false), 160);
+  }
 
   function keepTooltip(): void {
     if (hideTimer.current !== undefined) window.clearTimeout(hideTimer.current);
@@ -39,25 +54,38 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
   }
 
   useEffect(() => {
-    if (!open) { setTooltip(undefined); return; }
+    if (!open) { keepOpen(); openedOnHover.current = false; setTooltip(undefined); return; }
     const outside = (event: PointerEvent) => {
       if (!containerRef.current?.contains(event.target as Node) && !tooltipRef.current?.contains(event.target as Node)) onToggle(false);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [open, onToggle]);
-  useEffect(() => () => { if (hideTimer.current !== undefined) window.clearTimeout(hideTimer.current); }, []);
+  useEffect(() => () => {
+    if (hideTimer.current !== undefined) window.clearTimeout(hideTimer.current);
+    if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
+  }, []);
 
   return (
-    <div className="terminal-question-navigator" ref={containerRef} onKeyDown={(event) => {
+    <div className="terminal-question-navigator" ref={containerRef} onPointerLeave={leaveNavigator} onKeyDown={(event) => {
       if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); onToggle(false); }
     }}>
       <div className="terminal-question-actions">
         {actions}
         {enabled ? <button aria-label="Question navigator" aria-controls={panelId} aria-expanded={open} className="terminal-question-toggle"
-          onClick={() => onToggle(!open)} title="Questions" type="button">☷</button> : null}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== "mouse") return;
+            keepOpen();
+            if (!open) { openedOnHover.current = true; onToggle(true); }
+          }} onClick={(event) => {
+            keepOpen();
+            // The first mouse click after hover must not immediately close it.
+            const openingClick = openedOnHover.current && event.detail > 0;
+            openedOnHover.current = false;
+            onToggle(openingClick || !open);
+          }} title="Questions" type="button">☷</button> : null}
       </div>
-      {open ? <section aria-label="Questions" className="terminal-question-panel" id={panelId}>
+      {open ? <section aria-label="Questions" className="terminal-question-panel" id={panelId} onPointerEnter={keepOpen}>
         <header><strong>Questions</strong><small>{questions.length}</small><button aria-label="Close question navigator" onClick={() => onToggle(false)} type="button">×</button></header>
         {notice ? <p className="terminal-question-notice" role="status">{notice}</p> : null}
         {jumping ? <p className="terminal-question-notice" role="status">Locating question…</p> : null}
@@ -85,6 +113,7 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
         </div>
       </section> : null}
       {open && tooltip ? createPortal(<div className="terminal-question-tooltip" id={tooltipId} onMouseEnter={keepTooltip} onMouseLeave={hideTooltip}
+        onPointerEnter={keepOpen} onPointerLeave={leaveNavigator}
         ref={tooltipRef} role="tooltip" style={{ top: tooltip.top, right: tooltip.right, width: tooltip.width }}>
         <strong>Full question</strong><div>{tooltip.question.text}</div>
         {!tooltip.question.available ? <small>Not currently located in the terminal history.</small> : null}

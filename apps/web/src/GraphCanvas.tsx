@@ -4,6 +4,7 @@ import { SessionActionButton, type SessionMenuHandler } from "./SessionActions";
 import { matchesSessionTags } from "@agent-workbench/protocol";
 import { SessionTagBadges } from "./SessionTags";
 import { SessionTimestamp } from "./SessionTimestamp";
+import { SessionActivityIcon } from "./SessionActivity";
 import { dependencyPath, GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, layoutSessionGraph } from "./sessionGraphLayout";
 
 type Drag = { type: "pan" | "node"; id?: string; x: number; y: number; start: SessionGraphPosition; moved: boolean; capture?: HTMLElement };
@@ -177,7 +178,7 @@ export function GraphCanvas({ graph, stack, sessions, board, busy, fitToken, sel
             capture.setPointerCapture(event.pointerId);
           }}>
           <button aria-label={`Connect dependency to ${title}`} className="graph-node-handle target" data-graph-target={id} disabled={busy || !session || !linkSource || linkSource === id} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (linkSource) void connect(linkSource, id); }} title="Dependent step" type="button" />
-          <div className="graph-node-top"><span className="graph-step-badge">{owner ? String(owner.sessionIds.indexOf(id) + 1).padStart(2, "0") : "—"}</span><span className={`graph-node-status ${column}`}>{session ? column === "todo" ? "To do" : column === "doing" ? "Doing" : "Done" : "Unavailable"}</span></div>
+          <div className="graph-node-top"><span className="graph-step-badge">{owner ? String(owner.sessionIds.indexOf(id) + 1).padStart(2, "0") : "—"}</span>{session ? <SessionActivityIcon session={session} /> : null}<span className={`graph-node-status ${column}`}>{session ? column === "todo" ? "To do" : column === "doing" ? "Doing" : "Done" : "Unavailable"}</span></div>
           {session ? <SessionActionButton session={session} onMenu={onSessionMenu} /> : null}
           <button className="graph-node-open" disabled={!session || busy} onClick={() => { if (session && !suppressClick.current && !linkSource) onOpen(session); }} title={title} type="button"><strong>{title}</strong><small title={session?.cwd}>{session?.cwd ?? id}</small></button>
           <div className="graph-node-tags"><SessionTagBadges ids={graph.sessionTags[id]} limit={2} tags={graph.tags} /></div>
