@@ -1,16 +1,55 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { SESSION_BOARD_COLUMNS, moveSessionOnBoard, populateSessionBoard } from "@agent-workbench/protocol";
-import type { MoveSessionBoardRequest, NativeCliSession, SessionBoardColumn, SessionBoardState, SessionTag, SessionStack } from "@agent-workbench/protocol";
-import { PinIcon, SessionIcon, SessionActionButton, type SessionMenuHandler } from "./SessionActions";
+import type {
+  MoveSessionBoardRequest,
+  NativeCliSession,
+  SessionBoardColumn,
+  SessionBoardState,
+  SessionStack,
+  SessionTag,
+} from "@agent-workbench/protocol";
+import {
+  moveSessionOnBoard,
+  populateSessionBoard,
+  SESSION_BOARD_COLUMNS,
+} from "@agent-workbench/protocol";
+import { Alert, Badge, Button } from "@madronis/react";
+import type React from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  PinIcon,
+  SessionActionButton,
+  SessionIcon,
+  type SessionMenuHandler,
+} from "./SessionActions";
+import { type SessionCardDetails, SessionCardDetailsButton } from "./SessionCardDetails";
 import { SessionTagBadges, TagFilter } from "./SessionTags";
-import { SessionCardDetailsButton, type SessionCardDetails } from "./SessionCardDetails";
 import { SessionTimestamp } from "./SessionTimestamp";
 import type { BoardViewport } from "./useWorkspaceNavigation";
 
 const labels = { todo: "To do", doing: "Doing", done: "Done" };
 const emptyBoard = (): SessionBoardState => ({ todo: [], doing: [], done: [] });
 
-export function SessionBoard({ backendId, backendName, sessions, loading, onOpen, onLoad, onMove, onSessionMenu, tags, sessionTags, selectedTags, tagsLoaded, onTagsChange, onManageTags, stacks, onViewStack, viewport, restoreKey, onViewportChange, cardDetails }: {
+export function SessionBoard({
+  backendId,
+  backendName,
+  sessions,
+  loading,
+  onOpen,
+  onLoad,
+  onMove,
+  onSessionMenu,
+  tags,
+  sessionTags,
+  selectedTags,
+  tagsLoaded,
+  onTagsChange,
+  onManageTags,
+  stacks,
+  onViewStack,
+  viewport,
+  restoreKey,
+  onViewportChange,
+  cardDetails,
+}: {
   backendId: string;
   backendName: string;
   sessions: NativeCliSession[];
@@ -19,10 +58,17 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
   onLoad: (backendId: string) => Promise<SessionBoardState>;
   onMove: (move: MoveSessionBoardRequest) => Promise<SessionBoardState>;
   onSessionMenu: SessionMenuHandler;
-  tags: SessionTag[]; sessionTags: Record<string, string[]>; selectedTags: string[]; tagsLoaded: boolean;
-  onTagsChange: (ids: string[]) => void; onManageTags: () => void;
-  stacks: SessionStack[]; onViewStack: (id: string) => void;
-  viewport?: BoardViewport; restoreKey: string; onViewportChange: (viewport: BoardViewport) => void;
+  tags: SessionTag[];
+  sessionTags: Record<string, string[]>;
+  selectedTags: string[];
+  tagsLoaded: boolean;
+  onTagsChange: (ids: string[]) => void;
+  onManageTags: () => void;
+  stacks: SessionStack[];
+  onViewStack: (id: string) => void;
+  viewport?: BoardViewport;
+  restoreKey: string;
+  onViewportChange: (viewport: BoardViewport) => void;
   cardDetails: SessionCardDetails;
 }): React.JSX.Element {
   const [saved, setSaved] = useState<SessionBoardState>(emptyBoard);
@@ -39,39 +85,64 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
   const revision = useRef(0);
   const sessionIds = sessions.map((session) => session.id);
   const signature = JSON.stringify(sessionIds);
+  const lastSignatureRef = useRef<string | undefined>(undefined);
+  const lastLayoutStateRef = useRef<string | undefined>(undefined);
   const restored = useRef<string | undefined>(undefined);
 
   useEffect(() => () => cancelDragRef.current?.(), []);
 
   useEffect(() => {
+    lastSignatureRef.current = signature;
     let disposed = false;
     async function refresh(): Promise<void> {
       if (savingRef.current) return;
       const version = ++revision.current;
       try {
         const board = await onLoad(backendId);
-        if (!disposed && version === revision.current) { setSaved(board); setLoaded(true); setError(undefined); }
+        if (!disposed && version === revision.current) {
+          setSaved(board);
+          setLoaded(true);
+          setError(undefined);
+        }
       } catch (failure) {
         if (!disposed && version === revision.current) setError(String(failure));
       }
     }
     void refresh();
     window.addEventListener("focus", refresh);
-    return () => { disposed = true; window.removeEventListener("focus", refresh); };
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", refresh);
+    };
   }, [backendId, signature, onLoad]);
 
   const board = populateSessionBoard(saved, sessionIds);
   const byId = new Map(sessions.map((session) => [session.id, session]));
-  for (const column of SESSION_BOARD_COLUMNS) board[column].sort((left, right) => Number(Boolean(byId.get(right)?.customization?.pinned)) - Number(Boolean(byId.get(left)?.customization?.pinned)));
+  for (const column of SESSION_BOARD_COLUMNS) {
+    board[column].sort(
+      (left, right) =>
+        Number(Boolean(byId.get(right)?.customization?.pinned)) -
+        Number(Boolean(byId.get(left)?.customization?.pinned)),
+    );
+  }
 
   function saveViewport(): void {
     const root = boardRef.current;
     if (!root || restored.current !== restoreKey) return;
     const columns: BoardViewport["columns"] = {};
-    for (const column of SESSION_BOARD_COLUMNS) columns[column] = root.querySelector(`[data-column="${column}"] .session-board-cards`)?.scrollTop ?? 0;
-    onViewportChange({ left: root.querySelector(".session-board-columns")?.scrollLeft ?? 0, columns });
+    for (const column of SESSION_BOARD_COLUMNS) {
+      columns[column] =
+        root.querySelector(`[data-column="${column}"] .session-board-cards`)?.scrollTop ?? 0;
+    }
+    onViewportChange({
+      left: root.querySelector(".session-board-columns")?.scrollLeft ?? 0,
+      columns,
+    });
   }
+
+  const layoutStateKey = `${signature}:${saved.todo.length}:${saved.doing.length}:${saved.done.length}`;
   useLayoutEffect(() => {
+    lastLayoutStateRef.current = layoutStateKey;
     if (!loaded || loading || restored.current === restoreKey || !boardRef.current) return;
     const root = boardRef.current;
     const horizontal = root.querySelector(".session-board-columns");
@@ -81,9 +152,13 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
       if (list) list.scrollTop = viewport?.columns[column] ?? 0;
     }
     restored.current = restoreKey;
-  }, [loaded, loading, signature, saved, restoreKey, viewport]);
+  }, [loaded, loading, layoutStateKey, restoreKey, viewport]);
 
-  async function move(sessionId: string, column: SessionBoardColumn, beforeSessionId?: string): Promise<void> {
+  async function move(
+    sessionId: string,
+    column: SessionBoardColumn,
+    beforeSessionId?: string,
+  ): Promise<void> {
     if (savingRef.current || !loaded) return;
     const previous = saved;
     const version = ++revision.current;
@@ -96,19 +171,35 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
       const result = await onMove(input);
       if (version === revision.current) setSaved(result);
     } catch (failure) {
-      if (version === revision.current) { setSaved(previous); setError(`Could not save this move. ${String(failure)}`); }
-    } finally { savingRef.current = false; setSaving(false); }
+      if (version === revision.current) {
+        setSaved(previous);
+        setError(`Could not save this move. ${String(failure)}`);
+      }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   }
 
   function endDrag(): void {
     setDragging(undefined);
     setTarget(undefined);
     // A drag must never also open the card on pointer release.
-    window.setTimeout(() => { dragRef.current = undefined; }, 0);
+    window.setTimeout(() => {
+      dragRef.current = undefined;
+    }, 0);
   }
 
   function startDrag(event: React.PointerEvent<HTMLElement>, sessionId: string): void {
-    if (!loaded || savingRef.current || !event.isPrimary || event.button !== 0 || (event.target as HTMLElement).closest("select, [data-session-action]")) return;
+    if (
+      !loaded ||
+      savingRef.current ||
+      !event.isPrimary ||
+      event.button !== 0 ||
+      (event.target as HTMLElement).closest("select, [data-session-action]")
+    ) {
+      return;
+    }
     cancelDragRef.current?.();
     const source = event.currentTarget;
     const pointerId = event.pointerId;
@@ -119,7 +210,9 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
     let destination: typeof target;
 
     function locate(): { element: HTMLElement; column: SessionBoardColumn } | undefined {
-      const element = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>("[data-column]");
+      const element = document
+        .elementFromPoint(point.x, point.y)
+        ?.closest<HTMLElement>("[data-column]");
       if (!element || !boardRef.current?.contains(element)) return;
       return { element, column: element.dataset.column as SessionBoardColumn };
     }
@@ -128,7 +221,9 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
       const hit = locate();
       let next: typeof target;
       if (hit) {
-        const card = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>("[data-session-id]");
+        const card = document
+          .elementFromPoint(point.x, point.y)
+          ?.closest<HTMLElement>("[data-session-id]");
         const id = card?.dataset.sessionId;
         const ids = board[hit.column].filter((item) => byId.has(item) && item !== sessionId);
         let beforeSessionId: string | undefined;
@@ -136,12 +231,17 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
           const aboveMiddle = point.y < card.getBoundingClientRect().top + card.offsetHeight / 2;
           beforeSessionId = aboveMiddle ? id : ids[ids.indexOf(id) + 1];
         } else if (id === sessionId) {
-          const preceding = board[hit.column].slice(0, board[hit.column].indexOf(sessionId)).filter((item) => byId.has(item));
+          const preceding = board[hit.column]
+            .slice(0, board[hit.column].indexOf(sessionId))
+            .filter((item) => byId.has(item));
           beforeSessionId = ids[preceding.length];
         }
         next = { column: hit.column, beforeSessionId };
       }
-      if (next?.column !== destination?.column || next?.beforeSessionId !== destination?.beforeSessionId) {
+      if (
+        next?.column !== destination?.column ||
+        next?.beforeSessionId !== destination?.beforeSessionId
+      ) {
         destination = next;
         setTarget(next);
       }
@@ -153,7 +253,10 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
       if (list) {
         const bounds = list.getBoundingClientRect();
         const step = point.y < bounds.top + 45 ? -8 : point.y > bounds.bottom - 45 ? 8 : 0;
-        if (step) { list.scrollTop += step; updateTarget(); }
+        if (step) {
+          list.scrollTop += step;
+          updateTarget();
+        }
       }
       frame = window.requestAnimationFrame(autoScroll);
     }
@@ -194,8 +297,15 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
       }
       cleanup();
     }
-    function cancel(): void { cleanup(); }
-    function keyDown(keyEvent: KeyboardEvent): void { if (keyEvent.key === "Escape") { keyEvent.preventDefault(); cleanup(); } }
+    function cancel(): void {
+      cleanup();
+    }
+    function keyDown(keyEvent: KeyboardEvent): void {
+      if (keyEvent.key === "Escape") {
+        keyEvent.preventDefault();
+        cleanup();
+      }
+    }
     cancelDragRef.current = cancel;
     window.addEventListener("pointermove", pointerMove, { passive: false });
     window.addEventListener("pointerup", pointerUp);
@@ -205,50 +315,184 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
   }
 
   return (
-    <section aria-label="Session board" className={`session-board ${dragging ? "is-dragging" : ""}`} onScrollCapture={saveViewport} ref={boardRef}>
+    <section
+      aria-label="Session board"
+      className={`session-board ${dragging ? "is-dragging" : ""}`}
+      onScrollCapture={saveViewport}
+      ref={boardRef}
+    >
       <header className="session-board-heading">
-        <div><h2>Board</h2><p>{backendName} <span>·</span> {sessions.length} sessions</p></div>
-        <div className="board-heading-controls"><SessionCardDetailsButton surface="board" expanded={sessions.length > 0 && sessions.every((session) => cardDetails.isExpanded(session.id))}
-          disabled={loading || !sessions.length} onToggle={() => cardDetails.setAll(!sessions.every((session) => cardDetails.isExpanded(session.id)))} /><TagFilter loaded={tagsLoaded} onChange={onTagsChange} onManage={onManageTags} selected={selectedTags} tags={tags} /><small aria-live="polite">{saving ? "Saving…" : loading || !loaded ? "Loading…" : "Drag cards to organize your sessions"}</small></div>
+        <div>
+          <h2>Board</h2>
+          <p>
+            {backendName} <span>·</span> {sessions.length} sessions
+          </p>
+        </div>
+        <div className="board-heading-controls">
+          <SessionCardDetailsButton
+            disabled={loading || !sessions.length}
+            expanded={
+              sessions.length > 0 && sessions.every((session) => cardDetails.isExpanded(session.id))
+            }
+            onToggle={() =>
+              cardDetails.setAll(!sessions.every((session) => cardDetails.isExpanded(session.id)))
+            }
+            surface="board"
+          />
+          <TagFilter
+            loaded={tagsLoaded}
+            onChange={onTagsChange}
+            onManage={onManageTags}
+            selected={selectedTags}
+            tags={tags}
+          />
+          <small aria-live="polite">
+            {saving
+              ? "Saving…"
+              : loading || !loaded
+                ? "Loading…"
+                : "Drag cards to organize your sessions"}
+          </small>
+        </div>
       </header>
-      {error ? <div className="error" role="alert">{error}</div> : null}
+      {error ? (
+        <Alert className="error px-3 py-2 text-xs" description={error} tone="danger" />
+      ) : null}
       <div className="session-board-columns">
         {SESSION_BOARD_COLUMNS.map((column) => {
-          const cards = board[column].flatMap((id) => byId.has(id) ? [byId.get(id)!] : []);
+          const cards = board[column].flatMap((id) => {
+            const session = byId.get(id);
+            return session ? [session] : [];
+          });
           const over = target?.column === column;
           return (
-            <section aria-label={labels[column]} className={`session-board-column ${over ? "drop-active" : ""}`} data-column={column} key={column}>
-              <header><h3><span className={`board-column-dot ${column}`} />{labels[column]}</h3><span className="board-column-count">{cards.length}</span></header>
+            <section
+              aria-label={labels[column]}
+              className={`session-board-column ${over ? "drop-active" : ""}`}
+              data-column={column}
+              key={column}
+            >
+              <header>
+                <h3>
+                  <span className={`board-column-dot ${column}`} />
+                  {labels[column]}
+                </h3>
+                <Badge
+                  className="board-column-count min-w-[26px] justify-center px-[7px] py-[2px] text-[11px]"
+                  tone="neutral"
+                >
+                  {cards.length}
+                </Badge>
+              </header>
               <div className="session-board-cards">
-                {cards.map((session) => (
-                  <article className={`session-board-card ${dragging === session.id ? "dragging" : ""} ${over && target?.beforeSessionId === session.id ? "drop-before" : ""} ${cardDetails.isExpanded(session.id) ? "" : "is-collapsed"}`}
-                    data-session-id={session.id} key={session.id} onDragStart={(event) => event.preventDefault()}
-                    onContextMenu={(event) => { cancelDragRef.current?.(); onSessionMenu(session, event, "board"); }}
-                    onPointerDown={(event) => startDrag(event, session.id)}>
-                    <SessionActionButton onMenu={onSessionMenu} session={session} surface="board" />
-                    <button aria-label={`Open session: ${session.displayName}`} className="session-board-card-open" onClick={() => { if (!dragRef.current) { saveViewport(); onOpen(session); } }} type="button">
-                      <span className="session-board-card-title"><SessionIcon icon={session.customization?.icon} /><strong>{session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
-                      <small title={session.cwd}>{session.cwd}</small>
-                      <SessionTagBadges ids={sessionTags[session.id]} limit={3} tags={tags} />
-                    </button>
-                    {stacks.filter((stack) => stack.sessionIds.includes(session.id)).map((stack) => <button className="board-stack-link" data-session-action key={stack.id} onClick={() => { saveViewport(); onViewStack(stack.id); }} title={`Open ${stack.name} in Graph`} type="button">◇ {stack.name} <span>· Step {stack.sessionIds.indexOf(session.id) + 1}</span></button>)}
-                    <footer><span className="session-board-card-meta"><SessionTimestamp value={session.lastUpdated} /><code title={session.id}>{session.id.slice(0, 8)}</code></span>
-                      <select aria-label={`Move ${session.displayName} to column`} disabled={!loaded || saving} onChange={(event) => void move(session.id, event.target.value as SessionBoardColumn)} value={column}>
-                        {SESSION_BOARD_COLUMNS.map((id) => <option key={id} value={id}>{labels[id]}</option>)}
-                      </select>
-                    </footer>
-                  </article>
-                ))}
-                {cards.length === 0 ? <p className="board-empty">{loaded && !loading ? selectedTags.length ? "No matching sessions" : "Drop sessions here" : "Loading sessions…"}</p> : null}
+                {cards.map((session) => {
+                  const expanded = cardDetails.isExpanded(session.id);
+                  return (
+                    <article
+                      className={`session-board-card ${dragging === session.id ? "dragging" : ""} ${over && target?.beforeSessionId === session.id ? "drop-before" : ""} ${expanded ? "" : "is-collapsed"}`}
+                      data-session-id={session.id}
+                      key={session.id}
+                      onContextMenu={(event) => {
+                        cancelDragRef.current?.();
+                        onSessionMenu(session, event, "board");
+                      }}
+                      onDragStart={(event) => event.preventDefault()}
+                      onPointerDown={(event) => startDrag(event, session.id)}
+                    >
+                      <SessionActionButton
+                        onMenu={onSessionMenu}
+                        session={session}
+                        surface="board"
+                      />
+                      <Button
+                        aria-label={`Open session: ${session.displayName}`}
+                        className="session-board-card-open flex h-auto min-h-0 w-full cursor-[inherit] flex-col items-stretch justify-start gap-2 border-0 bg-transparent pt-3 pr-[38px] pb-2.5 pl-3 text-left font-normal whitespace-normal hover:bg-transparent"
+                        onClick={() => {
+                          if (!dragRef.current) {
+                            saveViewport();
+                            onOpen(session);
+                          }
+                        }}
+                        variant="ghost"
+                      >
+                        <span className="session-board-card-title">
+                          <SessionIcon icon={session.customization?.icon} />
+                          <strong>{session.displayName}</strong>
+                          {session.customization?.pinned ? (
+                            <span aria-label="Pinned" className="session-pinned" role="img">
+                              <PinIcon />
+                            </span>
+                          ) : null}
+                        </span>
+                        <small title={session.cwd}>{session.cwd}</small>
+                        <SessionTagBadges ids={sessionTags[session.id]} limit={3} tags={tags} />
+                      </Button>
+                      {stacks
+                        .filter((stack) => stack.sessionIds.includes(session.id))
+                        .map((stack) => (
+                          <Button
+                            className={`board-stack-link ${expanded ? "block" : "hidden"} h-auto min-h-[26px] max-w-[calc(100%-24px)] justify-start truncate px-2 py-[3px] text-[11px]`}
+                            data-session-action
+                            key={stack.id}
+                            onClick={() => {
+                              saveViewport();
+                              onViewStack(stack.id);
+                            }}
+                            size="sm"
+                            title={`Open ${stack.name} in Graph`}
+                            variant="secondary"
+                          >
+                            ◇ {stack.name}{" "}
+                            <span>· Step {stack.sessionIds.indexOf(session.id) + 1}</span>
+                          </Button>
+                        ))}
+                      <footer>
+                        <span className="session-board-card-meta">
+                          <SessionTimestamp value={session.lastUpdated} />
+                          <code title={session.id}>{session.id.slice(0, 8)}</code>
+                        </span>
+                        <select
+                          aria-label={`Move ${session.displayName} to column`}
+                          disabled={!loaded || saving}
+                          onChange={(event) =>
+                            void move(session.id, event.target.value as SessionBoardColumn)
+                          }
+                          value={column}
+                        >
+                          {SESSION_BOARD_COLUMNS.map((id) => (
+                            <option key={id} value={id}>
+                              {labels[id]}
+                            </option>
+                          ))}
+                        </select>
+                      </footer>
+                    </article>
+                  );
+                })}
+                {cards.length === 0 ? (
+                  <p className="board-empty">
+                    {loaded && !loading
+                      ? selectedTags.length
+                        ? "No matching sessions"
+                        : "Drop sessions here"
+                      : "Loading sessions…"}
+                  </p>
+                ) : null}
                 {over && !target?.beforeSessionId ? <div className="board-drop-end" /> : null}
               </div>
             </section>
           );
         })}
       </div>
-      {dragging ? <div aria-hidden="true" className="board-drag-preview" style={{ left: pointer.x + 14, top: pointer.y + 14 }}>
-        {byId.get(dragging)?.displayName}
-      </div> : null}
+      {dragging ? (
+        <div
+          aria-hidden="true"
+          className="board-drag-preview"
+          style={{ left: pointer.x + 14, top: pointer.y + 14 }}
+        >
+          {byId.get(dragging)?.displayName}
+        </div>
+      ) : null}
     </section>
   );
 }

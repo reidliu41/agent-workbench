@@ -1,21 +1,35 @@
-import React, { useEffect, useRef, useState } from "react";
-import type { SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
+import type { SessionQuestion, SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
+import { Alert, Badge, Button } from "@madronis/react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
 import { SessionSummary } from "./SessionSummary";
-import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
-import { TerminalInputTrace } from "./TerminalInputTrace";
-import { useTerminalSession } from "./useTerminalSession";
-import { useTerminalLinkPreview } from "./TerminalLinkPopover";
-import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
-import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalCommandSelector } from "./TerminalCommandSelector";
+import { TerminalInputTrace } from "./TerminalInputTrace";
+import { useTerminalLinkPreview } from "./TerminalLinkPopover";
+import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
+import { TerminalShellAction } from "./TerminalShellAction";
+import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
+import { useTerminalSession } from "./useTerminalSession";
 
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
 
-export default function NativeTerminalWorkspace({ task, token, onSaveSummary, onTaskUpdated }: {
+function terminalStatusTone(status: string): "ok" | "warning" | "danger" | "neutral" {
+  if (status === "running" || status === "connected") return "ok";
+  if (status === "connecting" || status === "reconnecting") return "warning";
+  if (status === "error" || status === "exited" || status === "detached") return "danger";
+  return "neutral";
+}
+
+export default function NativeTerminalWorkspace({
+  task,
+  token,
+  onSaveSummary,
+  onTaskUpdated,
+}: {
   task: Task;
   token: string;
   onSaveSummary: (summary: string) => Promise<Task>;
@@ -36,7 +50,32 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
-  const { containerRef, connectionRef, status, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const {
+    containerRef,
+    connectionRef,
+    status,
+    error,
+    isAtBottom,
+    questionEntries,
+    clipboardState,
+    selection,
+    selectionBox,
+    selectionError,
+  } = useTerminalSession({
+    task,
+    token,
+    channel: "terminal",
+    fontSize: (13 * zoom) / 100,
+    onTaskUpdated,
+    linkHandler,
+    selectionActions: true,
+  });
+  const updateQuestionsRef = useRef<(questions: SessionQuestion[]) => void>((questions) => {
+    connectionRef.current?.updateQuestions(questions);
+  });
+  updateQuestionsRef.current = (questions) => {
+    connectionRef.current?.updateQuestions(questions);
+  };
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
   const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
 
@@ -59,15 +98,20 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
     async function refresh(): Promise<void> {
       setQuestionsLoading(true);
       try {
-        const response = await fetch(`/api/sessions/${task.id}/questions?token=${encodeURIComponent(token)}`, { signal: controller.signal });
+        const response = await fetch(
+          `/api/sessions/${task.id}/questions?token=${encodeURIComponent(token)}`,
+          { signal: controller.signal },
+        );
         if (!response.ok) throw new Error("Could not load questions. Please try again.");
-        const result = await response.json() as SessionQuestionListResponse;
+        const result = (await response.json()) as SessionQuestionListResponse;
         if (!controller.signal.aborted) {
-          connectionRef.current?.updateQuestions(result.questions);
+          updateQuestionsRef.current(result.questions);
           setQuestionsError(undefined);
         }
       } catch (failure) {
-        if (!controller.signal.aborted) setQuestionsError(failure instanceof Error ? failure.message : String(failure));
+        if (!controller.signal.aborted) {
+          setQuestionsError(failure instanceof Error ? failure.message : String(failure));
+        }
       } finally {
         if (!controller.signal.aborted) {
           setQuestionsLoading(false);
@@ -76,7 +120,10 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
       }
     }
     void refresh();
-    return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
+    return () => {
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [questionsOpen, task.id, task.backendId, token]);
 
   function resizeShell(clientX: number): void {
@@ -91,12 +138,19 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
     if (!draggingRef.current) return;
     draggingRef.current = false;
     setDragging(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   }
 
   return (
-    <div className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
-      ref={workspaceRef} style={{ gridTemplateColumns: `minmax(0, 1fr) 12px ${shellOpen ? visibleShellWidth : 0}px` }}>
+    <div
+      className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
+      ref={workspaceRef}
+      style={{
+        gridTemplateColumns: `minmax(0, 1fr) 12px ${shellOpen ? visibleShellWidth : 0}px`,
+      }}
+    >
       <section className="native-session-output">
         <header className="native-session-heading">
           <div>
@@ -106,56 +160,177 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
           </div>
         </header>
         <SessionSummary onSave={onSaveSummary} task={task} />
-        <nav className="session-tabs native-session-controls" aria-label="Session tabs">
-          <button aria-current="page" className="selected" onClick={() => connectionRef.current?.focus()} type="button">Agent CLI</button>
+        <nav aria-label="Session tabs" className="session-tabs native-session-controls">
+          <Button
+            aria-current="page"
+            className="selected h-auto min-h-[30px] px-2.5 py-1 text-xs"
+            onClick={() => connectionRef.current?.focus()}
+            size="sm"
+            variant="secondary"
+          >
+            Agent CLI
+          </Button>
           <div className="native-agent-controls">
             <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
-            <button aria-label="Select commands for Shell" aria-pressed={selectingCommands} className="secondary compact-button terminal-command-select-toggle"
-              title="Draw a box around commands to review and run in Shell" onClick={() => {
-                connectionRef.current?.cancelCommandSelection(); setSelectingCommands((value) => !value);
-              }} type="button"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4M7 10h6m-3-3v6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>Select commands</button>
-            <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content, submit) => {
-              if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
-              connectionRef.current.insertPrompt(content, submit);
-            }} />
-            <span className={`terminal-status ${status}`}>{status}</span>
-            <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Resume" : "Reconnect"}</button>
-            <button className="danger compact-button" disabled={status !== "running"} onClick={() => connectionRef.current?.stop()} type="button">Stop</button>
-            <button aria-label="Toggle shell" aria-expanded={shellOpen} className="secondary compact-button" onClick={() => setShellOpen((open) => !open)} type="button">Shell</button>
+            <Button
+              aria-label="Select commands for Shell"
+              aria-pressed={selectingCommands}
+              className="secondary compact-button terminal-command-select-toggle h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              onClick={() => {
+                connectionRef.current?.cancelCommandSelection();
+                setSelectingCommands((value) => !value);
+              }}
+              size="sm"
+              title="Draw a box around commands to review and run in Shell"
+              variant="secondary"
+            >
+              <svg aria-hidden="true" fill="none" viewBox="0 0 20 20">
+                <path
+                  d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4M7 10h6m-3-3v6"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeWidth="1.5"
+                />
+              </svg>
+              Select commands
+            </Button>
+            <PromptLibrary
+              canInsert={status === "running"}
+              onInsert={(content, submit) => {
+                if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
+                connectionRef.current.insertPrompt(content, submit);
+              }}
+              token={token}
+            />
+            <Badge
+              className={`terminal-status ${status} px-2 py-[3px] text-[11px] font-semibold`}
+              tone={terminalStatusTone(status)}
+            >
+              {status}
+            </Badge>
+            <Button
+              className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              onClick={() => connectionRef.current?.reconnect()}
+              size="sm"
+              variant="secondary"
+            >
+              {status === "exited" ? "Resume" : "Reconnect"}
+            </Button>
+            <Button
+              className="danger compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              disabled={status !== "running"}
+              onClick={() => connectionRef.current?.stop()}
+              size="sm"
+              variant="danger"
+            >
+              Stop
+            </Button>
+            <Button
+              aria-expanded={shellOpen}
+              aria-label="Toggle shell"
+              className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              onClick={() => setShellOpen((open) => !open)}
+              size="sm"
+              variant="secondary"
+            >
+              Shell
+            </Button>
           </div>
         </nav>
-        {error ? <div className="error" role="alert">{error}</div> : null}
-        <div aria-label="Session terminal output" className="native-terminal-output">
+        {error ? (
+          <Alert className="mx-3 my-2 py-2.5 text-[13px]" description={error} tone="danger" />
+        ) : null}
+        <section aria-label="Session terminal output" className="native-terminal-output">
           <div className="native-terminal-cli">
-          <div className="native-terminal-surface" ref={containerRef} />
-          <TerminalCommandSelector enabled={selectingCommands} box={selectionBox} error={selectionError}
-            onStart={(x, y) => connectionRef.current?.startCommandSelection(x, y)} onMove={(x, y) => connectionRef.current?.moveCommandSelection(x, y)}
-            onFinish={(x, y) => { const done = connectionRef.current?.finishCommandSelection(x, y) ?? false; if (done) setSelectingCommands(false); return done; }}
-            onCancel={() => { connectionRef.current?.cancelCommandSelection(); setSelectingCommands(false); connectionRef.current?.focus(); }} />
-          {linkPreview}
-          <TerminalShellAction sessionId={task.id} sessionTitle={task.title} token={token} selection={selection}
-            onOpenShell={() => setShellOpen(true)} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
-          <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
-          <TerminalQuestionNavigator enabled={["codex", "claude"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
-            onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
-            actions={<TerminalZoomControls zoom={zoom} setZoom={setZoom} />} />
-          {!isAtBottom ? <button aria-label="Back to bottom" className="native-terminal-scroll-bottom" onClick={() => connectionRef.current?.scrollToBottom()} type="button">↓ Back to bottom <kbd>Esc</kbd></button> : null}
+            <div className="native-terminal-surface" ref={containerRef} />
+            <TerminalCommandSelector
+              box={selectionBox}
+              enabled={selectingCommands}
+              error={selectionError}
+              onCancel={() => {
+                connectionRef.current?.cancelCommandSelection();
+                setSelectingCommands(false);
+                connectionRef.current?.focus();
+              }}
+              onFinish={(x, y) => {
+                const done = connectionRef.current?.finishCommandSelection(x, y) ?? false;
+                if (done) setSelectingCommands(false);
+                return done;
+              }}
+              onMove={(x, y) => connectionRef.current?.moveCommandSelection(x, y)}
+              onStart={(x, y) => connectionRef.current?.startCommandSelection(x, y)}
+            />
+            {linkPreview}
+            <TerminalShellAction
+              onDismissSelection={() => connectionRef.current?.cancelCommandSelection()}
+              onFocusTerminal={() => connectionRef.current?.focus()}
+              onOpenShell={() => setShellOpen(true)}
+              selection={selection}
+              sessionId={task.id}
+              sessionTitle={task.title}
+              token={token}
+            />
+            <TerminalClipboardNotice
+              onCopy={() => connectionRef.current?.copyClipboard()}
+              onDismiss={() => connectionRef.current?.dismissClipboard()}
+              state={clipboardState}
+            />
+            <TerminalQuestionNavigator
+              actions={<TerminalZoomControls setZoom={setZoom} zoom={zoom} />}
+              enabled={["codex", "claude"].includes(task.backendId)}
+              error={questionsError}
+              loading={questionsLoading}
+              onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false}
+              onToggle={setQuestionsOpen}
+              open={questionsOpen}
+              questions={questionEntries}
+            />
+            {!isAtBottom ? (
+              <Button
+                aria-label="Back to bottom"
+                className="native-terminal-scroll-bottom h-auto px-2.5 py-[5px] text-xs"
+                onClick={() => connectionRef.current?.scrollToBottom()}
+                size="sm"
+                variant="secondary"
+              >
+                ↓ Back to bottom <kbd>Esc</kbd>
+              </Button>
+            ) : null}
           </div>
-        </div>
+        </section>
       </section>
-      <div aria-label="Resize shell" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
-        aria-valuenow={shellOpen ? Math.round(visibleShellWidth) : 0} className="native-terminal-divider" role="separator" tabIndex={0}
-        onDoubleClick={(event) => { if (event.target === event.currentTarget) setShellOpen((open) => !open); }}
+      {/* biome-ignore lint/a11y/useSemanticElements: WAI-ARIA focusable window splitter separator wraps the collapse button; <hr> is a void element */}
+      <div
+        aria-label="Resize shell"
+        aria-orientation="vertical"
+        aria-valuemax={Math.round(maxShellWidth)}
+        aria-valuemin={0}
+        aria-valuenow={shellOpen ? Math.round(visibleShellWidth) : 0}
+        className="native-terminal-divider"
+        onDoubleClick={(event) => {
+          if (event.target === event.currentTarget) setShellOpen((open) => !open);
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            const next = (shellOpen ? visibleShellWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
-            setShellOpen(next >= 160 || !shellOpen && event.key === "ArrowLeft");
+            const next =
+              (shellOpen ? visibleShellWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
+            setShellOpen(next >= 160 || (!shellOpen && event.key === "ArrowLeft"));
             setShellWidth(Math.min(maxShellWidth, Math.max(160, next)));
-          } else if (event.key === "Home") { event.preventDefault(); setShellOpen(false); }
-          else if (event.key === "Enter") { event.preventDefault(); setShellOpen((open) => !open); }
+          } else if (event.key === "Home") {
+            event.preventDefault();
+            setShellOpen(false);
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            setShellOpen((open) => !open);
+          }
         }}
+        onLostPointerCapture={() => {
+          draggingRef.current = false;
+          setDragging(false);
+        }}
+        onPointerCancel={finishResize}
         onPointerDown={(event) => {
           if (event.button !== 0 || event.target !== event.currentTarget) return;
           event.preventDefault();
@@ -163,13 +338,30 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
           setDragging(true);
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
-        onPointerMove={(event) => { if (draggingRef.current) resizeShell(event.clientX); }}
-        onPointerUp={finishResize} onPointerCancel={finishResize}
-        onLostPointerCapture={() => { draggingRef.current = false; setDragging(false); }}>
-        <button aria-label={shellOpen ? "Collapse shell" : "Expand shell"} aria-expanded={shellOpen}
-          onClick={() => setShellOpen((open) => !open)} title={shellOpen ? "Collapse shell" : "Expand shell"} type="button">{shellOpen ? "›" : "‹"}</button>
+        onPointerMove={(event) => {
+          if (draggingRef.current) resizeShell(event.clientX);
+        }}
+        onPointerUp={finishResize}
+        role="separator"
+        tabIndex={0}
+      >
+        <Button
+          aria-expanded={shellOpen}
+          aria-label={shellOpen ? "Collapse shell" : "Expand shell"}
+          className="h-12 min-h-12 w-3 rounded-[var(--radius-sm)] border-0 bg-[var(--aw-elevated)] p-0 text-lg text-[color:var(--aw-accent)]"
+          onClick={() => setShellOpen((open) => !open)}
+          size="sm"
+          title={shellOpen ? "Collapse shell" : "Expand shell"}
+          variant="ghost"
+        >
+          {shellOpen ? "›" : "‹"}
+        </Button>
       </div>
-      {shellOpen ? <aside aria-label="Shell" className="native-project-terminal"><ProjectShellPanel task={task} token={token} /></aside> : null}
+      {shellOpen ? (
+        <aside aria-label="Shell" className="native-project-terminal">
+          <ProjectShellPanel task={task} token={token} />
+        </aside>
+      ) : null}
     </div>
   );
 }

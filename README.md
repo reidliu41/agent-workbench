@@ -1,8 +1,83 @@
 <h1 align="center">
-  <img src="docs/assets/agent-workbench-logo.svg" alt="Agent Workbench" width="240" height="76" />
+  <img src="docs/assets/agent-workbench-logo.svg" alt="Madronis Fleet View — Agent Workbench" width="240" height="76" />
 </h1>
 
-Agent Workbench is a local web workspace for managing native coding-agent sessions and tracking tasks in development and test environments.
+<p align="center">
+  <a href="apps/web/package.json"><img src="https://img.shields.io/badge/React-19.3%20%2B%20Compiler-149ECA?logo=react&logoColor=white" alt="React 19" /></a>
+  <a href="apps/web/vite.config.ts"><img src="https://img.shields.io/badge/Vite-8.3-646CFF?logo=vite&logoColor=white" alt="Vite 8" /></a>
+  <a href="apps/web/src/styles/app.css"><img src="https://img.shields.io/badge/Tailwind%20CSS-v4-06B6D4?logo=tailwindcss&logoColor=white" alt="Tailwind CSS v4" /></a>
+  <a href="apps/web/vendor/MANIFEST.json"><img src="https://img.shields.io/badge/Design%20System-mad--core--ux%20(13%20pkgs)-6D28D9" alt="mad-core-ux" /></a>
+  <a href="apps/web/biome.json"><img src="https://img.shields.io/badge/Biome-0%20errors%20%2F%200%20warnings-22C55E" alt="Biome clean" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-334155" alt="MIT License" /></a>
+</p>
+
+**Madronis Fleet View** (`@agent-workbench/cli` / `mad-fleet-view`) is a local web workspace built on **React 19 + React Compiler, Vite 8, Tailwind CSS v4, and `mad-core-ux`** for managing native coding-agent sessions (Codex CLI, Claude Code, Gemini, Qwen, Copilot, Brainstorm Mix) and tracking tasks across **Session**, **Board**, **Graph**, and **Settings** views (plus on-demand **Handoffs** review/history dialogs).
+
+## Architecture
+
+```mermaid
+%%{init: {
+  "theme": "base",
+  "themeVariables": {
+    "background": "#0B0E1A",
+    "primaryColor": "#1C1833",
+    "primaryTextColor": "#F8FAFC",
+    "primaryBorderColor": "#6D28D9",
+    "secondaryColor": "#151224",
+    "secondaryTextColor": "#EDE9FE",
+    "secondaryBorderColor": "#5B21B6",
+    "tertiaryColor": "#0F172A",
+    "tertiaryTextColor": "#E2E8F0",
+    "tertiaryBorderColor": "#7C3AED",
+    "lineColor": "#A78BFA",
+    "clusterBkg": "#0F172A",
+    "clusterBorder": "#5B21B6",
+    "fontFamily": "Inter, ui-sans-serif, system-ui, sans-serif"
+  }
+}}%%
+flowchart TB
+    classDef navy fill:#0F172A,stroke:#5B21B6,stroke-width:1.5px,color:#F8FAFC
+    classDef midNavy fill:#151224,stroke:#7C3AED,stroke-width:1.5px,color:#F8FAFC
+    classDef deepPurple fill:#4C1D95,stroke:#A78BFA,stroke-width:1.75px,color:#F8FAFC
+    classDef royalPurple fill:#5B21B6,stroke:#C4B5FD,stroke-width:1.75px,color:#FFFFFF
+    classDef storeNavy fill:#1C1833,stroke:#6D28D9,stroke-width:1.5px,color:#EDE9FE
+
+    subgraph WEB["apps/web — React 19 · Vite 8 · Tailwind v4 · mad-core-ux"]
+        direction LR
+        SHELL["App Shell · Sidebar · Cmd+K Palette · Theme"]:::royalPurple
+        VIEWS["Session / xterm.js · Board · Graph · Handoffs · Brainstorm · Settings"]:::deepPurple
+        UX["13 Vendored @madronis/* Packages (MANIFEST SHA-256 Verified)"]:::midNavy
+    end
+
+    subgraph GW["apps/server & apps/cli — Fastify HTTP / WebSocket Gateway"]
+        direction LR
+        CLI["aw / agent-workbench CLI (serve · start · stop · doctor)"]:::midNavy
+        API["Fastify REST + WS Gateway (Token Auth · Lazy node-pty)"]:::deepPurple
+        PTY["Terminal Multiplexer · Headless xterm · Shell Readiness"]:::navy
+    end
+
+    subgraph CORE["packages/* — Shared Domain & Adapters"]
+        direction LR
+        PROTO["@agent-workbench/protocol — Typed Graph, Prompts, Handoffs, Terminal"]:::navy
+        STORE["@agent-workbench/core — LocalStore (~/.agent-workbench/store.json) & EventBus"]:::storeNavy
+        ADAPT["@agent-workbench/adapters — Codex · Claude Code · Gemini · Qwen · Copilot"]:::storeNavy
+    end
+
+    SHELL --> VIEWS
+    UX --> SHELL
+    UX --> VIEWS
+    VIEWS -->|"HTTP / WS + Token"| API
+    CLI --> API
+    API --> PTY
+    API --> STORE
+    API --> ADAPT
+    VIEWS -.-> PROTO
+    API -.-> PROTO
+
+    style WEB fill:#16122B,stroke:#7C3AED,stroke-width:1.5px,color:#EDE9FE
+    style GW fill:#111329,stroke:#6D28D9,stroke-width:1.5px,color:#DDD6FE
+    style CORE fill:#0F172A,stroke:#5B21B6,stroke-width:1.5px,color:#DDD6FE
+```
 
 ## Why Agent Workbench
 

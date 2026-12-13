@@ -1,11 +1,20 @@
 export async function copyText(content: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(content); return; }
-    catch { /* HTTP IP access and denied permissions can require the legacy path. */ }
+    try {
+      await navigator.clipboard.writeText(content);
+      return;
+    } catch {
+      /* HTTP IP access and denied permissions can require the legacy path. */
+    }
   }
-  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  const focused =
+    document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   const selection = window.getSelection();
-  const ranges = selection ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange()) : [];
+  const ranges = selection
+    ? Array.from({ length: selection.rangeCount }, (_, index) =>
+        selection.getRangeAt(index).cloneRange(),
+      )
+    : [];
   const textarea = document.createElement("textarea");
   textarea.value = content;
   textarea.readOnly = true;

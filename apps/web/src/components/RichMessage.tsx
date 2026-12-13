@@ -1,10 +1,10 @@
 import type React from "react";
 
 type RichMessageBlock =
-  | { kind: "code"; language?: string; text: string }
-  | { kind: "heading"; level: number; text: string }
-  | { kind: "list"; items: string[] }
-  | { kind: "paragraph"; text: string };
+  | { id: string; kind: "code"; language?: string; text: string }
+  | { id: string; kind: "heading"; level: number; text: string }
+  | { id: string; kind: "list"; items: Array<{ id: string; text: string }> }
+  | { id: string; kind: "paragraph"; text: string };
 
 export interface RichMessageProps {
   className?: string;
@@ -15,23 +15,19 @@ export function RichMessage({ className, text }: RichMessageProps): React.JSX.El
   const blocks = parseRichMessage(text);
   return (
     <div className={["rich-message", className].filter(Boolean).join(" ")}>
-      {blocks.map((block, index) => {
+      {blocks.map((block) => {
         if (block.kind === "code") {
           return (
-            <pre
-              className="rich-code"
-              data-language={block.language || undefined}
-              key={`code-${index}`}
-            >
+            <pre className="rich-code" data-language={block.language || undefined} key={block.id}>
               <code>{block.text}</code>
             </pre>
           );
         }
         if (block.kind === "list") {
           return (
-            <ul className="rich-list" key={`list-${index}`}>
-              {block.items.map((item, itemIndex) => (
-                <li key={`${index}-${itemIndex}`}>{renderInlineText(item)}</li>
+            <ul className="rich-list" key={block.id}>
+              {block.items.map((item) => (
+                <li key={item.id}>{renderInlineText(item.text)}</li>
               ))}
             </ul>
           );
@@ -39,12 +35,12 @@ export function RichMessage({ className, text }: RichMessageProps): React.JSX.El
         if (block.kind === "heading") {
           const HeadingTag = block.level <= 2 ? "h3" : "h4";
           return (
-            <HeadingTag className="rich-heading" key={`heading-${index}`}>
+            <HeadingTag className="rich-heading" key={block.id}>
               {renderInlineText(block.text)}
             </HeadingTag>
           );
         }
-        return <p key={`paragraph-${index}`}>{renderInlineText(block.text)}</p>;
+        return <p key={block.id}>{renderInlineText(block.text)}</p>;
       })}
     </div>
   );
@@ -54,24 +50,38 @@ export function parseRichMessage(text: string): RichMessageBlock[] {
   const normalized = normalizeRichMessageText(text);
   const blocks: RichMessageBlock[] = [];
   const paragraph: string[] = [];
-  let listItems: string[] = [];
+  let listItems: Array<{ id: string; text: string }> = [];
   let code: string[] = [];
   let codeLanguage: string | undefined;
+  let blockSeq = 0;
+  const nextId = (prefix: string): string => {
+    blockSeq += 1;
+    return `${prefix}-${blockSeq}`;
+  };
 
   const flushParagraph = (): void => {
     if (paragraph.length > 0) {
-      blocks.push({ kind: "paragraph", text: paragraph.join(" ").replace(/\s+/g, " ").trim() });
+      blocks.push({
+        id: nextId("paragraph"),
+        kind: "paragraph",
+        text: paragraph.join(" ").replace(/\s+/g, " ").trim(),
+      });
       paragraph.length = 0;
     }
   };
   const flushList = (): void => {
     if (listItems.length > 0) {
-      blocks.push({ kind: "list", items: listItems });
+      blocks.push({ id: nextId("list"), kind: "list", items: listItems });
       listItems = [];
     }
   };
   const flushCode = (): void => {
-    blocks.push({ kind: "code", language: codeLanguage, text: code.join("\n") });
+    blocks.push({
+      id: nextId("code"),
+      kind: "code",
+      language: codeLanguage,
+      text: code.join("\n"),
+    });
     code = [];
     codeLanguage = undefined;
   };
@@ -105,6 +115,7 @@ export function parseRichMessage(text: string): RichMessageBlock[] {
       flushParagraph();
       flushList();
       blocks.push({
+        id: nextId("heading"),
         kind: "heading",
         level: headingMatch[1]?.length ?? 3,
         text: headingMatch[2]?.trim() ?? "",
@@ -115,12 +126,15 @@ export function parseRichMessage(text: string): RichMessageBlock[] {
     const listMatch = line.match(/^\s*(?:[-*]|\d+\.)\s+(.+)$/);
     if (listMatch) {
       flushParagraph();
-      listItems.push((listMatch[1] ?? "").trim());
+      listItems.push({ id: nextId("item"), text: (listMatch[1] ?? "").trim() });
       continue;
     }
 
     if (listItems.length > 0 && /^\s{2,}\S/.test(line)) {
-      listItems[listItems.length - 1] = `${listItems[listItems.length - 1]} ${line.trim()}`;
+      const lastItem = listItems[listItems.length - 1];
+      if (lastItem) {
+        lastItem.text = `${lastItem.text} ${line.trim()}`;
+      }
       continue;
     }
 
@@ -134,7 +148,7 @@ export function parseRichMessage(text: string): RichMessageBlock[] {
   flushParagraph();
   flushList();
 
-  return blocks.length > 0 ? blocks : [{ kind: "paragraph", text }];
+  return blocks.length > 0 ? blocks : [{ id: nextId("paragraph"), kind: "paragraph", text }];
 }
 
 function normalizeRichMessageText(text: string): string {

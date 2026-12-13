@@ -4,10 +4,21 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, readFile, readdir } from "node:fs/promises";
+import { createRequire as createModuleRequire } from "node:module";
 import { homedir, networkInterfaces } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as pty from "node-pty";
+import type { IPty } from "node-pty";
+
+type NodePtyModule = typeof import("node-pty");
+let cachedNodePty: NodePtyModule | undefined;
+
+function loadNodePty(): NodePtyModule {
+  if (cachedNodePty) return cachedNodePty;
+  const req = createModuleRequire(import.meta.url);
+  cachedNodePty = req("node-pty") as NodePtyModule;
+  return cachedNodePty;
+}
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { codexResumeArgs } from "./codexTerminal.js";
@@ -1126,7 +1137,7 @@ interface TerminalHandle {
   reportedGeminiSessionId?: string;
   reportedQwenSessionId?: string;
   sessionLinkRefresh?: NodeJS.Timeout;
-  process: pty.IPty;
+  process: IPty;
   rows: number;
   subscribers: Set<TerminalSocket>;
   task: Task;
@@ -1393,7 +1404,7 @@ class TerminalManager {
     if (nativeAgent && !task.agentSessionId) throw new Error("The agent session has no native session ID.");
     const executable = nativeAgent ? task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
     const args = nativeAgent ? nativeArgs! : ["-lc", guardedCommand];
-    const processHandle = pty.spawn(executable, args, {
+    const processHandle = loadNodePty().spawn(executable, args, {
       cols,
       cwd,
       env: {

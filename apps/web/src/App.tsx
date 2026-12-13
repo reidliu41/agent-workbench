@@ -223,20 +223,26 @@ export function App(): React.JSX.Element {
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
   }, []);
+  const navEntryId = navigation.entryId;
   useEffect(() => {
+    void navEntryId;
     setError(undefined);
-  }, [navigation.entryId]);
+  }, [navEntryId]);
+  const setSelectedTagsRef = useRef(setSelectedTags);
+  setSelectedTagsRef.current = setSelectedTags;
   useEffect(() => {
     if (
       organization.loaded &&
       selectedTags.some((id) => !organization.graph.tags.some((tag) => tag.id === id))
     ) {
-      setSelectedTags((current) =>
+      setSelectedTagsRef.current((current) =>
         current.filter((id) => organization.graph.tags.some((tag) => tag.id === id)),
       );
     }
   }, [organization.loaded, organization.graph.tags, selectedTags]);
 
+  const refreshSettingsRef = useRef(refreshSettings);
+  refreshSettingsRef.current = refreshSettings;
   useEffect(() => {
     if (view === "board") {
       viewBeforeBoard.current =
@@ -247,10 +253,14 @@ export function App(): React.JSX.Element {
         returnView === "settings" || returnView === "board" ? returnView : "session";
     }
     if (view === "settings") {
-      void refreshSettings();
+      void refreshSettingsRef.current();
     }
   }, [view, returnView]);
 
+  const navigateRef = useRef(navigation.navigate);
+  navigateRef.current = navigation.navigate;
+  const openSessionRef = useRef(openSession);
+  openSessionRef.current = openSession;
   useEffect(() => {
     if (view !== "session") {
       attemptedRestore.current = undefined;
@@ -273,12 +283,14 @@ export function App(): React.JSX.Element {
     attemptedRestore.current = key;
     const session = sessions.find((item) => item.id === sessionId || item.taskId === sessionId);
     if (!session) {
-      navigation.navigate({ sessionId: undefined }, { replace: true });
+      navigateRef.current({ sessionId: undefined }, { replace: true });
       return;
     }
-    void openSession(session, true);
+    void openSessionRef.current(session, true);
   }, [view, sessionId, sessions, catalogLoaded, backendId]);
 
+  const refreshSessionsRef = useRef(refreshSessions);
+  refreshSessionsRef.current = refreshSessions;
   useEffect(() => {
     selectionVersion.current++;
     openingRef.current = undefined;
@@ -293,10 +305,10 @@ export function App(): React.JSX.Element {
     setTagEditor(undefined);
     setFolderDialog(false);
     window.localStorage.setItem("agent-workbench-native-backend", backendId);
-    void refreshSessions();
-    const timer = window.setInterval(() => void refreshSessions(false, true), 10_000);
+    void refreshSessionsRef.current();
+    const timer = window.setInterval(() => void refreshSessionsRef.current(false, true), 10_000);
     const onFocus = (): void => {
-      void refreshSessions(false, true);
+      void refreshSessionsRef.current(false, true);
     };
     window.addEventListener("focus", onFocus);
     return () => {
@@ -306,19 +318,23 @@ export function App(): React.JSX.Element {
     };
   }, [backendId]);
 
+  const updateSelectedTaskRef = useRef(updateSelectedTask);
+  updateSelectedTaskRef.current = updateSelectedTask;
+  const selectedBrainstormId =
+    selectedTask?.backendId === "brainstorm-mix" ? selectedTask.id : undefined;
   useEffect(() => {
-    if (selectedTask?.backendId !== "brainstorm-mix") {
+    const task = selectedTaskRef.current;
+    if (!selectedBrainstormId || !task || task.id !== selectedBrainstormId) {
       return;
     }
     let disposed = false;
     setBrainstormEvents([]);
     setBrainstormNotes(false);
     setBrainstormParticipants(
-      selectedTask.brainstorm?.participants
-        .filter((participant) => participant.enabled)
-        .map((p) => p.id) ?? [],
+      task.brainstorm?.participants.filter((participant) => participant.enabled).map((p) => p.id) ??
+        [],
     );
-    void api<AgentEvent[]>(`/api/tasks/${selectedTask.id}/events`).then((events) => {
+    void api<AgentEvent[]>(`/api/tasks/${selectedBrainstormId}/events`).then((events) => {
       if (!disposed) {
         setBrainstormEvents(events);
       }
@@ -329,19 +345,19 @@ export function App(): React.JSX.Element {
     );
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data)) as ServerMessage;
-      if (message.type === "event" && message.event?.taskId === selectedTask.id) {
+      if (message.type === "event" && message.event?.taskId === selectedBrainstormId) {
         const nextEvent = message.event;
         setBrainstormEvents((current) => [...current, nextEvent]);
       }
-      if (message.type === "task.updated" && message.task?.id === selectedTask.id) {
-        updateSelectedTask(message.task);
+      if (message.type === "task.updated" && message.task?.id === selectedBrainstormId) {
+        updateSelectedTaskRef.current(message.task);
       }
     });
     return () => {
       disposed = true;
       socket.close();
     };
-  }, [selectedTask?.id]);
+  }, [selectedBrainstormId]);
 
   async function refreshSessions(force = false, quiet = false): Promise<void> {
     const version = ++listVersion.current;

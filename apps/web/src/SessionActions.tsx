@@ -1,10 +1,18 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { SESSION_ICONS } from "@agent-workbench/protocol";
 import type { NativeCliSession, SessionCustomization } from "@agent-workbench/protocol";
+import { SESSION_ICONS } from "@agent-workbench/protocol";
+import { Ellipsis, ExternalLink, Pencil, Tag, Trash2, X } from "@madronis/icons";
+import { Alert, Button, IconButton, Input } from "@madronis/react";
+import { Layers, Pin, Smile } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CardDetailsIcon, type SessionCardSurface } from "./SessionCardDetails";
 
-export type SessionMenuHandler = (session: NativeCliSession, event: React.MouseEvent<HTMLElement>, surface?: SessionCardSurface) => void;
+export type SessionMenuHandler = (
+  session: NativeCliSession,
+  event: React.MouseEvent<HTMLElement>,
+  surface?: SessionCardSurface,
+) => void;
 export interface SessionMenuAnchor {
   x: number;
   y: number;
@@ -14,23 +22,61 @@ export interface SessionMenuAnchor {
 }
 
 export function PinIcon(): React.JSX.Element {
-  return <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m16 3 5 5-4 1-3 5v4l-3-3-4 1-2-2 5-3 1-4Z" /><path d="m8 16-5 5" /></svg>;
+  return <Pin aria-hidden="true" size={14} />;
 }
 
 export function SessionIcon({ icon }: { icon?: string }): React.JSX.Element {
   const choice = SESSION_ICONS.find((item) => item.id === icon);
-  return <span aria-hidden="true" className={`session-icon ${choice?.emoji ? "emoji" : "dot"}`} data-icon={icon || "default"}
-    style={choice?.color ? { color: choice.color } : undefined}>{choice?.emoji || "●"}</span>;
+  return (
+    <span
+      aria-hidden="true"
+      className={`session-icon ${choice?.emoji ? "emoji" : "dot"}`}
+      data-icon={icon || "default"}
+      style={choice?.color ? { color: choice.color } : undefined}
+    >
+      {choice?.emoji || "●"}
+    </span>
+  );
 }
 
-export function SessionActionButton({ session, onMenu, surface }: { session: NativeCliSession; onMenu: SessionMenuHandler; surface?: SessionCardSurface }): React.JSX.Element {
-  return <button aria-haspopup="menu" aria-label={`Session actions: ${session.displayName}`} className="session-actions-button" data-session-action
-    onClick={(event) => onMenu(session, event, surface)} onPointerDown={(event) => event.stopPropagation()} title="Session actions" type="button">
-    <svg aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg>
-  </button>;
+export function SessionActionButton({
+  session,
+  onMenu,
+  surface,
+}: {
+  session: NativeCliSession;
+  onMenu: SessionMenuHandler;
+  surface?: SessionCardSurface;
+}): React.JSX.Element {
+  return (
+    <IconButton
+      aria-haspopup="menu"
+      aria-label={`Session actions: ${session.displayName}`}
+      className="session-actions-button absolute top-1.5 right-[5px] size-7 min-h-7 border-transparent bg-transparent p-0 text-[var(--aw-secondary)]"
+      data-session-action
+      onClick={(event) => onMenu(session, event, surface)}
+      onPointerDown={(event) => event.stopPropagation()}
+      size="sm"
+      title="Session actions"
+      variant="ghost"
+    >
+      <Ellipsis aria-hidden="true" size={17} />
+    </IconButton>
+  );
 }
 
-export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
+export function SessionActionsMenu({
+  session,
+  anchor,
+  newTabUrl,
+  onSave,
+  onDelete,
+  onClose,
+  onAddToStack,
+  onEditTags,
+  detailsExpanded,
+  onToggleDetails,
+}: {
   session: NativeCliSession;
   anchor: SessionMenuAnchor;
   newTabUrl: string;
@@ -42,6 +88,7 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
   detailsExpanded?: boolean;
   onToggleDetails?: () => void;
 }): React.JSX.Element {
+  const renameInputId = useId();
   const [mode, setMode] = useState<"menu" | "rename" | "icon" | "delete">("menu");
   const [name, setName] = useState(session.displayName);
   const [icon, setIcon] = useState(session.customization?.icon ?? "");
@@ -49,32 +96,57 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
   const [error, setError] = useState<string>();
   const menuRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const busyRef = useRef(false);
   const [position, setPosition] = useState({ left: anchor.x, top: anchor.y });
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
-  function close(restoreFocus = true): void {
-    if (busyRef.current) return;
-    closeRef.current();
-    if (restoreFocus && anchor.trigger.isConnected) {
-      (anchor.trigger.matches("button") ? anchor.trigger : anchor.trigger.querySelector<HTMLElement>("button"))?.focus();
-    }
-  }
+  const close = useCallback(
+    (restoreFocus = true): void => {
+      if (busyRef.current) return;
+      closeRef.current();
+      if (restoreFocus && anchor.trigger.isConnected) {
+        (anchor.trigger.matches("button")
+          ? anchor.trigger
+          : anchor.trigger.querySelector<HTMLElement>("button")
+        )?.focus();
+      }
+    },
+    [anchor.trigger],
+  );
 
   useLayoutEffect(() => {
     if (mode !== "menu" || !menuRef.current) return;
     const { width, height } = menuRef.current.getBoundingClientRect();
     setPosition({
-      left: Math.max(8, Math.min(anchor.x - (anchor.alignEnd ? width : 0), window.innerWidth - width - 8)),
+      left: Math.max(
+        8,
+        Math.min(anchor.x - (anchor.alignEnd ? width : 0), window.innerWidth - width - 8),
+      ),
       top: Math.max(8, Math.min(anchor.y, window.innerHeight - height - 8)),
     });
     menuRef.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [mode, anchor]);
 
   useEffect(() => {
+    if (mode === "rename") {
+      renameInputRef.current?.focus();
+    } else if (mode === "icon") {
+      dialogRef.current
+        ?.querySelector<HTMLButtonElement>('.session-icon-choices button[aria-pressed="true"]')
+        ?.focus();
+    } else if (mode === "delete") {
+      cancelButtonRef.current?.focus();
+    }
+  }, [mode]);
+
+  useEffect(() => {
     if (mode !== "menu") return;
-    const outside = (event: Event) => { if (!menuRef.current?.contains(event.target as Node)) close(false); };
+    const outside = (event: Event) => {
+      if (!menuRef.current?.contains(event.target as Node)) close(false);
+    };
     const resize = () => close(false);
     document.addEventListener("pointerdown", outside);
     window.addEventListener("scroll", outside, true);
@@ -84,7 +156,7 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
       window.removeEventListener("scroll", outside, true);
       window.removeEventListener("resize", resize);
     };
-  }, [mode, anchor]);
+  }, [mode, close]);
 
   async function save(patch: SessionCustomization): Promise<void> {
     if (busyRef.current) return;
@@ -97,7 +169,10 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
       close();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
-    } finally { busyRef.current = false; setBusy(false); }
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
 
   async function deleteSession(): Promise<void> {
@@ -111,67 +186,327 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
       close(false);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
-    } finally { busyRef.current = false; setBusy(false); }
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
 
   function dialogKeys(event: React.KeyboardEvent): void {
-    if (event.key === "Escape") { event.preventDefault(); close(); }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
     if (event.key !== "Tab") return;
-    const controls = [...dialogRef.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')];
-    const first = controls[0], last = controls.at(-1);
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const controls = [
+      ...dialog.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), [tabindex="0"]',
+      ),
+    ];
+    const first = controls[0];
+    const last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
   }
 
-  return createPortal(mode === "menu" ? (
-    <div aria-label="Session actions" className="session-actions-menu" onContextMenu={(event) => event.preventDefault()} ref={menuRef} role="menu" style={position}
-      onKeyDown={(event) => {
-        const items = [...menuRef.current!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-        const index = items.indexOf(document.activeElement as HTMLElement);
-        if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
-          event.preventDefault();
-          const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-          items[next]?.focus();
-        } else if (event.key === "Escape") { event.preventDefault(); close(); }
-        else if (event.key === "Tab") close(false);
-      }}>
-      <a href={newTabUrl} onClick={() => close()} rel="noopener noreferrer" role="menuitem" target="_blank"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" /></svg>Open in new tab</a>
-      <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem" type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
-      <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>
-      <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
-      {onAddToStack ? <button disabled={busy} onClick={() => onAddToStack(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>Add to Stack…</button> : null}
-      {onEditTags ? <button disabled={busy} onClick={() => onEditTags(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11Z" /><circle cx="7" cy="7" r="1" /></svg>Edit tags…</button> : null}
-      {onToggleDetails ? <button disabled={busy} onClick={() => { onToggleDetails(); close(); }} role="menuitem" type="button"><CardDetailsIcon expanded={Boolean(detailsExpanded)} />{detailsExpanded ? "Collapse card" : "Expand card"}</button> : null}
-      {["codex", "claude"].includes(session.backendId) ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
-      {error ? <p className="session-action-error" role="alert">{error}</p> : null}
-    </div>
-  ) : (
-    <div className="modal-backdrop session-action-backdrop" onMouseDown={() => close()}>
-      <div aria-labelledby="session-action-title" aria-modal="true" className="modal session-action-dialog" onKeyDown={dialogKeys} onMouseDown={(event) => event.stopPropagation()} ref={dialogRef} role="dialog">
-        <header><h2 id="session-action-title">{mode === "delete" ? `Delete ${session.backendId === "claude" ? "Claude" : "Codex"} session?` : mode === "rename" ? "Rename session" : "Edit session icon"}</h2><button aria-label="Close" className="secondary compact-button" disabled={busy} onClick={() => close()} type="button">×</button></header>
-        <form onSubmit={(event) => { event.preventDefault(); if (mode === "delete") void deleteSession(); else void save(mode === "rename" ? { name } : { icon }); }}>
-          <div className="modal-body">
-            {mode === "delete" ? <div className="session-delete-details">
-              <strong>{session.displayName}</strong><code>{session.id}</code>
-              {session.originalDisplayName && session.originalDisplayName !== session.displayName ? <small>Original: {session.originalDisplayName}</small> : null}
-              <p>This permanently deletes the original {session.backendId === "claude" ? "Claude" : "Codex"} conversation and its recorded subagent history. This cannot be undone.</p>
-            </div> : mode === "rename" ? <>
-              <label className="field"><span>Name in Workbench</span><input autoFocus disabled={busy} maxLength={200} onChange={(event) => setName(event.target.value)} onFocus={(event) => event.target.select()} value={name} /></label>
-              <p className="session-original-name">Original: {session.originalDisplayName ?? session.displayName}</p>
-              <small>Leave blank to use the original name.</small>
-            </> : <div aria-label="Session icon" className="session-icon-choices" role="group">
-              {[{ id: "", label: "Default", color: "", emoji: "" }, ...SESSION_ICONS].map((choice) => <button aria-label={choice.label} aria-pressed={icon === choice.id} autoFocus={choice.id === icon} className="secondary" disabled={busy}
-                key={choice.id} onClick={() => setIcon(choice.id)} title={choice.label} type="button"><SessionIcon icon={choice.id} /></button>)}
-            </div>}
-            {error ? <p className="session-action-error" role="alert">{error}</p> : null}
-          </div>
-          <footer>
-            {mode !== "delete" ? <button className="secondary session-reset-button" disabled={busy} onClick={() => void save(mode === "rename" ? { name: "" } : { icon: "" })} type="button">{mode === "rename" ? "Use original name" : "Default icon"}</button> : null}
-            <button autoFocus={mode === "delete"} className="secondary" disabled={busy} onClick={() => close()} type="button">Cancel</button>
-            <button className={mode === "delete" ? "danger" : undefined} disabled={busy} type="submit">{mode === "delete" ? busy ? "Deleting…" : "Delete permanently" : busy ? "Saving…" : "Save"}</button>
-          </footer>
-        </form>
+  const menuItemClass =
+    "h-auto min-h-9 w-full justify-start gap-2.5 rounded-[var(--radius-sm)] border-0 bg-transparent px-2.5 py-2 text-left text-[13px] font-medium hover:bg-[var(--aw-list-hover)]";
+
+  return createPortal(
+    mode === "menu" ? (
+      <div
+        aria-label="Session actions"
+        className="session-actions-menu"
+        onContextMenu={(event) => event.preventDefault()}
+        onKeyDown={(event) => {
+          const menu = menuRef.current;
+          if (!menu) return;
+          const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+          const index = items.indexOf(document.activeElement as HTMLElement);
+          if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+            event.preventDefault();
+            const next =
+              event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? items.length - 1
+                  : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+            items[next]?.focus();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            close();
+          } else if (event.key === "Tab") {
+            close(false);
+          }
+        }}
+        ref={menuRef}
+        role="menu"
+        style={position}
+      >
+        <a
+          href={newTabUrl}
+          onClick={() => close()}
+          rel="noopener noreferrer"
+          role="menuitem"
+          target="_blank"
+        >
+          <ExternalLink aria-hidden="true" size={16} />
+          Open in new tab
+        </a>
+        <Button
+          className={menuItemClass}
+          disabled={busy}
+          onClick={() => void save({ pinned: !session.customization?.pinned })}
+          role="menuitem"
+          size="sm"
+          variant="ghost"
+        >
+          <PinIcon />
+          {session.customization?.pinned ? "Unpin" : "Pin"}
+        </Button>
+        <Button
+          className={menuItemClass}
+          disabled={busy}
+          onClick={() => setMode("rename")}
+          role="menuitem"
+          size="sm"
+          variant="ghost"
+        >
+          <Pencil aria-hidden="true" size={16} />
+          Rename
+        </Button>
+        <Button
+          className={menuItemClass}
+          disabled={busy}
+          onClick={() => setMode("icon")}
+          role="menuitem"
+          size="sm"
+          variant="ghost"
+        >
+          <Smile aria-hidden="true" size={16} />
+          Edit Icon
+        </Button>
+        {onAddToStack ? (
+          <Button
+            className={menuItemClass}
+            disabled={busy}
+            onClick={() => onAddToStack(session)}
+            role="menuitem"
+            size="sm"
+            variant="ghost"
+          >
+            <Layers aria-hidden="true" size={16} />
+            Add to Stack…
+          </Button>
+        ) : null}
+        {onEditTags ? (
+          <Button
+            className={menuItemClass}
+            disabled={busy}
+            onClick={() => onEditTags(session)}
+            role="menuitem"
+            size="sm"
+            variant="ghost"
+          >
+            <Tag aria-hidden="true" size={16} />
+            Edit tags…
+          </Button>
+        ) : null}
+        {onToggleDetails ? (
+          <Button
+            className={menuItemClass}
+            disabled={busy}
+            onClick={() => {
+              onToggleDetails();
+              close();
+            }}
+            role="menuitem"
+            size="sm"
+            variant="ghost"
+          >
+            <CardDetailsIcon expanded={Boolean(detailsExpanded)} />
+            {detailsExpanded ? "Collapse card" : "Expand card"}
+          </Button>
+        ) : null}
+        {["codex", "claude"].includes(session.backendId) ? (
+          <Button
+            className={`session-delete-action ${menuItemClass} mt-1 rounded-t-none border-t border-[var(--aw-divider)] text-[var(--aw-danger)]`}
+            disabled={busy}
+            onClick={() => {
+              setError(undefined);
+              setMode("delete");
+            }}
+            role="menuitem"
+            size="sm"
+            variant="ghost"
+          >
+            <Trash2 aria-hidden="true" size={16} />
+            Delete
+          </Button>
+        ) : null}
+        {error ? (
+          <Alert
+            className="session-action-error px-3 py-2 text-xs"
+            description={error}
+            tone="danger"
+          />
+        ) : null}
       </div>
-    </div>
-  ), document.body);
+    ) : (
+      // biome-ignore lint/a11y/noStaticElementInteractions: Modal backdrop dismisses on outside mouse click; keyboard users dismiss via Escape or the Close button.
+      <div className="modal-backdrop session-action-backdrop" onMouseDown={() => close()}>
+        <div
+          aria-labelledby="session-action-title"
+          aria-modal="true"
+          className="modal session-action-dialog"
+          onKeyDown={dialogKeys}
+          onMouseDown={(event) => event.stopPropagation()}
+          ref={dialogRef}
+          role="dialog"
+        >
+          <header>
+            <h2 id="session-action-title">
+              {mode === "delete"
+                ? `Delete ${session.backendId === "claude" ? "Claude" : "Codex"} session?`
+                : mode === "rename"
+                  ? "Rename session"
+                  : "Edit session icon"}
+            </h2>
+            <IconButton
+              aria-label="Close"
+              className="secondary compact-button size-[30px] min-h-[30px] p-0"
+              disabled={busy}
+              onClick={() => close()}
+              size="sm"
+              variant="secondary"
+            >
+              <X aria-hidden="true" size={14} />
+            </IconButton>
+          </header>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (mode === "delete") void deleteSession();
+              else void save(mode === "rename" ? { name } : { icon });
+            }}
+          >
+            <div className="modal-body">
+              {mode === "delete" ? (
+                <div className="session-delete-details">
+                  <strong>{session.displayName}</strong>
+                  <code>{session.id}</code>
+                  {session.originalDisplayName &&
+                  session.originalDisplayName !== session.displayName ? (
+                    <small>Original: {session.originalDisplayName}</small>
+                  ) : null}
+                  <p>
+                    This permanently deletes the original{" "}
+                    {session.backendId === "claude" ? "Claude" : "Codex"} conversation and its
+                    recorded subagent history. This cannot be undone.
+                  </p>
+                </div>
+              ) : mode === "rename" ? (
+                <>
+                  <label className="field" htmlFor={renameInputId}>
+                    <span>Name in Workbench</span>
+                    <Input
+                      className="min-h-0 border-0 p-0"
+                      disabled={busy}
+                      id={renameInputId}
+                      maxLength={200}
+                      onChange={(event) => setName(event.target.value)}
+                      onFocus={(event) => event.target.select()}
+                      ref={renameInputRef}
+                      size="sm"
+                      value={name}
+                    />
+                  </label>
+                  <p className="session-original-name">
+                    Original: {session.originalDisplayName ?? session.displayName}
+                  </p>
+                  <small>Leave blank to use the original name.</small>
+                </>
+              ) : (
+                <fieldset
+                  aria-label="Session icon"
+                  className="session-icon-choices m-0 border-0 p-0"
+                >
+                  {[{ id: "", label: "Default", color: "", emoji: "" }, ...SESSION_ICONS].map(
+                    (choice) => (
+                      <Button
+                        aria-label={choice.label}
+                        aria-pressed={icon === choice.id}
+                        className="secondary h-[42px] p-0"
+                        disabled={busy}
+                        key={choice.id}
+                        onClick={() => setIcon(choice.id)}
+                        size="sm"
+                        title={choice.label}
+                        variant="secondary"
+                      >
+                        <SessionIcon icon={choice.id} />
+                      </Button>
+                    ),
+                  )}
+                </fieldset>
+              )}
+              {error ? (
+                <Alert
+                  className="session-action-error px-3 py-2 text-xs"
+                  description={error}
+                  tone="danger"
+                />
+              ) : null}
+            </div>
+            <footer>
+              {mode !== "delete" ? (
+                <Button
+                  className="secondary session-reset-button"
+                  disabled={busy}
+                  onClick={() => void save(mode === "rename" ? { name: "" } : { icon: "" })}
+                  size="sm"
+                  variant="secondary"
+                >
+                  {mode === "rename" ? "Use original name" : "Default icon"}
+                </Button>
+              ) : null}
+              <Button
+                className="secondary"
+                disabled={busy}
+                onClick={() => close()}
+                ref={cancelButtonRef}
+                size="sm"
+                variant="secondary"
+              >
+                Cancel
+              </Button>
+              <Button
+                className={mode === "delete" ? "danger" : undefined}
+                disabled={busy}
+                size="sm"
+                type="submit"
+                variant={mode === "delete" ? "danger" : "primary"}
+              >
+                {mode === "delete"
+                  ? busy
+                    ? "Deleting…"
+                    : "Delete permanently"
+                  : busy
+                    ? "Saving…"
+                    : "Save"}
+              </Button>
+            </footer>
+          </form>
+        </div>
+      </div>
+    ),
+    document.body,
+  );
 }

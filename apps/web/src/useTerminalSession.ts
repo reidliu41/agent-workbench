@@ -1,17 +1,36 @@
-import { useEffect, useRef, useState } from "react";
-import { Terminal, type ILinkHandler, type IMarker } from "@xterm/xterm";
+import type {
+  ServerMessage,
+  SessionQuestion,
+  Task,
+  UploadSessionImageResponse,
+} from "@agent-workbench/protocol";
+import {
+  PROMPT_CONTROL_PATTERN,
+  TERMINAL_SCROLLBACK,
+  TERMINAL_THEME,
+} from "@agent-workbench/protocol";
 import { FitAddon } from "@xterm/addon-fit";
-import { PROMPT_CONTROL_PATTERN, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import type { ServerMessage, SessionQuestion, Task, UploadSessionImageResponse } from "@agent-workbench/protocol";
-import { locateTerminalQuestions, type TerminalQuestionEntry } from "./terminalQuestions";
-import { invalidateNativeQuestionNavigation, isPassiveTerminalInput, jumpToNativeQuestion, nativeFindEditing, nativeTranscriptReading } from "./nativeTranscriptNavigation";
-import { attachTerminalClipboard, type TerminalClipboardState } from "./terminalClipboard";
-import { attachTerminalWheel } from "./terminalWheel";
+import { type ILinkHandler, type IMarker, Terminal } from "@xterm/xterm";
+import { useEffect, useRef, useState } from "react";
 import { claudeTranscriptViewing, jumpToClaudeQuestion } from "./nativeClaudeNavigation";
-import { attachTerminalWebLinks } from "./terminalLinks";
+import {
+  invalidateNativeQuestionNavigation,
+  isPassiveTerminalInput,
+  jumpToNativeQuestion,
+  nativeFindEditing,
+  nativeTranscriptReading,
+} from "./nativeTranscriptNavigation";
+import { attachTerminalClipboard, type TerminalClipboardState } from "./terminalClipboard";
 import { createTerminalImeGuard } from "./terminalIme";
 import { attachTerminalInputTrace } from "./terminalInputDiagnostics";
-import { attachTerminalSelection, type TerminalTextSelection, type TerminalSelectionBox } from "./terminalSelection";
+import { attachTerminalWebLinks } from "./terminalLinks";
+import { locateTerminalQuestions, type TerminalQuestionEntry } from "./terminalQuestions";
+import {
+  attachTerminalSelection,
+  type TerminalSelectionBox,
+  type TerminalTextSelection,
+} from "./terminalSelection";
+import { attachTerminalWheel } from "./terminalWheel";
 import "@xterm/xterm/css/xterm.css";
 
 interface TerminalConnection {
@@ -33,7 +52,15 @@ interface TerminalConnection {
   cancelCommandSelection: () => void;
 }
 
-export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSize = 13, linkHandler, selectionActions = false }: {
+export function useTerminalSession({
+  task,
+  token,
+  channel,
+  onTaskUpdated,
+  fontSize = 13,
+  linkHandler,
+  selectionActions = false,
+}: {
   task: Task;
   token: string;
   channel: "terminal" | "shell";
@@ -46,6 +73,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
   const connectionRef = useRef<TerminalConnection | undefined>(undefined);
   const updateRef = useRef(onTaskUpdated);
   const fontSizeRef = useRef(fontSize);
+  const worktreePathRef = useRef(task.worktreePath);
   const [status, setStatus] = useState("connecting");
   const [cwd, setCwd] = useState(task.worktreePath);
   const [error, setError] = useState<string>();
@@ -57,10 +85,12 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
   const [selectionError, setSelectionError] = useState<string>();
   updateRef.current = onTaskUpdated;
   fontSizeRef.current = fontSize;
+  worktreePathRef.current = task.worktreePath;
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    const currentContainer = containerRef.current;
+    if (!currentContainer) return;
+    const container: HTMLDivElement = currentContainer;
     let disposed = false;
     let socket: WebSocket | undefined;
     let reconnectTimer: number | undefined;
@@ -91,34 +121,40 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       if (linkFrame !== undefined) window.cancelAnimationFrame(linkFrame);
       linkFrame = undefined;
     }
-    const previewLinks: ILinkHandler | undefined = linkHandler ? {
-      ...linkHandler,
-      activate(event, uri, range) {
-        // Let mouseup reach xterm's document-level selection cleanup. Stopping
-        // propagation here would leave a drag active beneath the preview.
-        event.preventDefault();
-        cancelLinkRequest();
-        if (terminal.rows > 1) {
-          // The capture-phase hit test below has already refreshed this link.
-          linkHandler.activate(event, uri, range);
-          return;
+    const previewLinks: ILinkHandler | undefined = linkHandler
+      ? {
+          ...linkHandler,
+          activate(event, uri, range) {
+            // Let mouseup reach xterm's document-level selection cleanup. Stopping
+            // propagation here would leave a drag active beneath the preview.
+            event.preventDefault();
+            cancelLinkRequest();
+            if (terminal.rows > 1) {
+              // The capture-phase hit test below has already refreshed this link.
+              linkHandler.activate(event, uri, range);
+              return;
+            }
+            linkRequest = event;
+            // A one-row viewport cannot re-enter lookup from another row. In that
+            // case require a fresh render result before showing a destination.
+            terminal.refresh(0, terminal.rows - 1);
+            linkFrame = window.requestAnimationFrame(() => {
+              linkFrame = window.requestAnimationFrame(cancelLinkRequest);
+            });
+          },
+          hover(event, uri, range) {
+            linkHandler.hover?.(event, uri, range);
+            if (!linkRequest) return;
+            const click = linkRequest;
+            cancelLinkRequest();
+            if (
+              Math.abs(event.clientX - click.clientX) <= 2 &&
+              Math.abs(event.clientY - click.clientY) <= 2
+            )
+              linkHandler.activate(click, uri, range);
+          },
         }
-        linkRequest = event;
-        // A one-row viewport cannot re-enter lookup from another row. In that
-        // case require a fresh render result before showing a destination.
-        terminal.refresh(0, terminal.rows - 1);
-        linkFrame = window.requestAnimationFrame(() => {
-          linkFrame = window.requestAnimationFrame(cancelLinkRequest);
-        });
-      },
-      hover(event, uri, range) {
-        linkHandler.hover?.(event, uri, range);
-        if (!linkRequest) return;
-        const click = linkRequest;
-        cancelLinkRequest();
-        if (Math.abs(event.clientX - click.clientX) <= 2 && Math.abs(event.clientY - click.clientY) <= 2) linkHandler.activate(click, uri, range);
-      },
-    } : undefined;
+      : undefined;
     const terminal = new Terminal({
       allowProposedApi: true,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
@@ -133,7 +169,15 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     terminal.open(container);
     fit.fit();
     const clipboard = attachTerminalClipboard(terminal, setClipboardState);
-    const selectionReader = selectionActions ? attachTerminalSelection(terminal, setSelection, setSelectionBox, setSelectionError, clipboard.copySelection) : undefined;
+    const selectionReader = selectionActions
+      ? attachTerminalSelection(
+          terminal,
+          setSelection,
+          setSelectionBox,
+          setSelectionError,
+          clipboard.copySelection,
+        )
+      : undefined;
     const inputTrace = attachTerminalInputTrace(terminal, channel);
     const ime = createTerminalImeGuard(terminal, inputTrace?.record);
     const links = previewLinks ? attachTerminalWebLinks(terminal, previewLinks) : undefined;
@@ -141,7 +185,14 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       if (!previewLinks || event.button !== 0 || terminal.rows < 2) return;
       const screen = terminal.element?.querySelector<HTMLElement>(".xterm-screen");
       const bounds = screen?.getBoundingClientRect();
-      if (!bounds || event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom) return;
+      if (
+        !bounds ||
+        event.clientX < bounds.left ||
+        event.clientX >= bounds.right ||
+        event.clientY < bounds.top ||
+        event.clientY >= bounds.bottom
+      )
+        return;
       cancelLinkRequest();
       // xterm also caches misses on a row after output changes. Re-enter its
       // public pointer lookup from another row before this real mouse press.
@@ -150,29 +201,44 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       const otherRow = Math.floor((event.clientY - bounds.top) / height) === 0 ? 1 : 0;
       refreshingLinkHit = true;
       try {
-        for (const y of [bounds.top + (otherRow + 0.5) * height, event.clientY]) screen?.dispatchEvent(new MouseEvent("mousemove", {
-          bubbles: true, clientX: event.clientX, clientY: y, buttons: 0,
-          ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey,
-        }));
-      } finally { refreshingLinkHit = false; }
+        for (const y of [bounds.top + (otherRow + 0.5) * height, event.clientY])
+          screen?.dispatchEvent(
+            new MouseEvent("mousemove", {
+              bubbles: true,
+              clientX: event.clientX,
+              clientY: y,
+              buttons: 0,
+              ctrlKey: event.ctrlKey,
+              altKey: event.altKey,
+              shiftKey: event.shiftKey,
+              metaKey: event.metaKey,
+            }),
+          );
+      } finally {
+        refreshingLinkHit = false;
+      }
     }
     if (previewLinks) terminal.element?.addEventListener("mousedown", refreshLinkHit, true);
     // The server answers mode queries once. The browser only renders the screen.
     // Handling these also avoids xterm 6's broken ESM requestMode path.
     const modeQueryHandlers = [
       terminal.parser.registerCsiHandler({ intermediates: "$", final: "p" }, () => true),
-      terminal.parser.registerCsiHandler({ prefix: "?", intermediates: "$", final: "p" }, () => true),
+      terminal.parser.registerCsiHandler(
+        { prefix: "?", intermediates: "$", final: "p" },
+        () => true,
+      ),
       terminal.parser.registerOscHandler(10, (data) => data === "?"),
       terminal.parser.registerOscHandler(11, (data) => data === "?"),
     ];
     setStatus("connecting");
-    setCwd(task.worktreePath);
+    setCwd(worktreePathRef.current);
     setError(undefined);
     setIsAtBottom(true);
     setQuestionEntries([]);
     setClipboardState(undefined);
     setSelection(undefined);
-    setSelectionBox(undefined); setSelectionError(undefined);
+    setSelectionBox(undefined);
+    setSelectionError(undefined);
 
     function rebuildQuestionIndex(): void {
       if (questionTimer !== undefined) window.clearTimeout(questionTimer);
@@ -188,20 +254,30 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       for (const marker of questionMarkers.values()) marker.dispose();
       questionMarkers.clear();
       const buffer = terminal.buffer.normal;
-      const locations = locateTerminalQuestions(buffer, questions, nativeClaude ? { preferShaded: false } : {});
+      const locations = locateTerminalQuestions(
+        buffer,
+        questions,
+        nativeClaude ? { preferShaded: false } : {},
+      );
       for (const [id, line] of locations) {
         const marker = terminal.registerMarker(line - buffer.baseY - buffer.cursorY);
         if (!marker) continue;
         questionMarkers.set(id, marker);
-        marker.onDispose(() => { if (!buildingIndex && !disposed) scheduleQuestionIndex(); });
+        marker.onDispose(() => {
+          if (!buildingIndex && !disposed) scheduleQuestionIndex();
+        });
       }
       buildingIndex = false;
-      latestQuestionLocated = questionMarkers.has(questions.at(-1)!.id);
-      setQuestionEntries(questions.map((question) => ({ ...question, available: questionMarkers.has(question.id) })));
+      const lastQuestion = questions.at(-1);
+      latestQuestionLocated = lastQuestion ? questionMarkers.has(lastQuestion.id) : true;
+      setQuestionEntries(
+        questions.map((question) => ({ ...question, available: questionMarkers.has(question.id) })),
+      );
     }
 
     function scheduleQuestionIndex(): void {
-      if (!disposed && questions.length && questionTimer === undefined) questionTimer = window.setTimeout(rebuildQuestionIndex, 180);
+      if (!disposed && questions.length && questionTimer === undefined)
+        questionTimer = window.setTimeout(rebuildQuestionIndex, 180);
     }
 
     function updateScrollPosition(): void {
@@ -213,15 +289,24 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         atBottom = !nativeTranscriptReading(terminal);
         // Most output is produced while following the latest response. Avoid a
         // whole-screen text allocation for every parsed chunk in that case.
-        if (!atBottom) for (let row = terminal.rows - 1; row >= 0; row--) {
-          if (buffer.getLine(row)?.translateToString(true).includes("↓ Back to bottom")) { atBottom = true; break; }
-        }
+        if (!atBottom)
+          for (let row = terminal.rows - 1; row >= 0; row--) {
+            if (buffer.getLine(row)?.translateToString(true).includes("↓ Back to bottom")) {
+              atBottom = true;
+              break;
+            }
+          }
       }
-      if (nativeClaude && buffer.type === "alternate") atBottom = !claudeTranscriptViewing(terminal);
-      if (atBottom !== lastAtBottom) { lastAtBottom = atBottom; setIsAtBottom(atBottom); }
+      if (nativeClaude && buffer.type === "alternate")
+        atBottom = !claudeTranscriptViewing(terminal);
+      if (atBottom !== lastAtBottom) {
+        lastAtBottom = atBottom;
+        setIsAtBottom(atBottom);
+      }
     }
     function scheduleScrollPosition(): void {
-      if (!disposed && scrollFrame === undefined) scrollFrame = window.requestAnimationFrame(updateScrollPosition);
+      if (!disposed && scrollFrame === undefined)
+        scrollFrame = window.requestAnimationFrame(updateScrollPosition);
     }
     const scroll = terminal.onScroll(scheduleScrollPosition);
     const parsed = terminal.onWriteParsed(() => {
@@ -231,7 +316,10 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         scheduleQuestionIndex();
       }
     });
-    const bufferChange = terminal.buffer.onBufferChange(() => { scheduleScrollPosition(); scheduleQuestionIndex(); });
+    const bufferChange = terminal.buffer.onBufferChange(() => {
+      scheduleScrollPosition();
+      scheduleQuestionIndex();
+    });
 
     function send(action: string, fields: object = {}): void {
       if (!disposed && socket?.readyState === WebSocket.OPEN) {
@@ -241,7 +329,8 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
 
     function cancelNavigation(restoreComposer = false): void {
       const closeFind = restoreComposer && navigation && navigationFind;
-      if (restoreComposer && navigation && nativeClaude && claudeTranscriptViewing(terminal)) send("input", { data: "\x0f" });
+      if (restoreComposer && navigation && nativeClaude && claudeTranscriptViewing(terminal))
+        send("input", { data: "\x0f" });
       navigationVersion++;
       navigation?.abort();
       navigation = undefined;
@@ -260,14 +349,16 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       cancelNavigation(Boolean(nativeClaude && navigation));
       // A user can type while an automatic Find is still queued. Ctrl+End
       // safely closes it before their input reaches the original composer.
-      const escape = data === "\x1b" || data === "\x1b[27u";
-      send("input", { data: restoreComposer ? `\x1b[1;5F${escape ? "" : data}` : data });
+      const isEscape = data === "\x1b" || data === "\x1b[27u";
+      send("input", { data: restoreComposer ? `\x1b[1;5F${isEscape ? "" : data}` : data });
     }
 
     const wheel = attachTerminalWheel(terminal, {
       enabled: channel === "terminal",
       onInput: interactiveInput,
-      onIntent: () => { if (navigation) cancelNavigation(nativeCodex); },
+      onIntent: () => {
+        if (navigation) cancelNavigation(nativeCodex);
+      },
     });
     const input = terminal.onData((data) => {
       if (refreshingLinkHit) return;
@@ -285,17 +376,28 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         if (event.type === "keydown") terminal.scrollToBottom();
         return false;
       }
-      if (channel !== "terminal" || !["codex", "claude"].includes(task.backendId) || event.key !== "Enter" ||
-          !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return true;
+      if (
+        channel !== "terminal" ||
+        !["codex", "claude"].includes(task.backendId) ||
+        event.key !== "Enter" ||
+        !event.shiftKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return true;
       // Legacy terminal encoding loses Shift on Enter. Codex accepts CSI-u's
       // Shift+Enter; Claude accepts Ctrl+J as an unsubmitted newline.
       event.preventDefault();
-      if (event.type === "keydown") interactiveInput(task.backendId === "claude" ? "\n" : "\x1b[13;2u");
+      if (event.type === "keydown")
+        interactiveInput(task.backendId === "claude" ? "\n" : "\x1b[13;2u");
       return false;
     });
 
     function resize(): void {
-      if (container!.clientWidth === 0 || container!.clientHeight === 0) return;
+      if (container.clientWidth === 0 || container.clientHeight === 0) return;
       wheel.reset();
       const { cols, rows } = terminal;
       fit.fit();
@@ -317,7 +419,9 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       questionRetries = 4;
       latestQuestionLocated = !questions.length;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const current = new WebSocket(`${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+      const current = new WebSocket(
+        `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`,
+      );
       socket = current;
       current.addEventListener("open", () => {
         if (disposed || socket !== current) return;
@@ -333,11 +437,14 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       current.addEventListener("message", (event) => {
         if (disposed || socket !== current) return;
         const message = JSON.parse(String(event.data)) as ServerMessage;
-        if (message.type === "task.updated" && message.task?.id === task.id) updateRef.current?.(message.task);
+        if (message.type === "task.updated" && message.task?.id === task.id)
+          updateRef.current?.(message.task);
         if (message.taskId && message.taskId !== task.id) return;
         if (message.type === `${channel}.output` && typeof message.data === "string") {
           writes++;
-          terminal.write(message.data, () => { writes--; });
+          terminal.write(message.data, () => {
+            writes--;
+          });
         }
         if (message.type === `${channel}.status` && message.terminal) {
           const { cols, rows } = message.terminal;
@@ -345,12 +452,16 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
             // A delayed status or another viewer can report a wider PTY than
             // this pane. Keep it inside this viewport and resize the shared
             // process too, so native input wraps at the visible right edge.
-            const capacity = container!.clientWidth > 0 && container!.clientHeight > 0 ? fit.proposeDimensions() : undefined;
+            const capacity =
+              container.clientWidth > 0 && container.clientHeight > 0
+                ? fit.proposeDimensions()
+                : undefined;
             const nextCols = Math.min(cols, capacity?.cols ?? cols);
             const nextRows = Math.min(rows, capacity?.rows ?? rows);
             if (terminal.cols !== nextCols || terminal.rows !== nextRows) cancelNavigation(true);
             terminal.resize(nextCols, nextRows);
-            if (nextCols !== cols || nextRows !== rows) send("resize", { cols: nextCols, rows: nextRows });
+            if (nextCols !== cols || nextRows !== rows)
+              send("resize", { cols: nextCols, rows: nextRows });
           }
           setCwd(message.terminal.cwd);
           setStatus(message.terminal.status);
@@ -374,7 +485,9 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
 
     async function pasteImage(event: ClipboardEvent): Promise<void> {
       if (channel !== "terminal") return;
-      const image = [...(event.clipboardData?.items ?? [])].find((item) => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
+      const image = [...(event.clipboardData?.items ?? [])]
+        .find((item) => item.kind === "file" && item.type.startsWith("image/"))
+        ?.getAsFile();
       if (!image) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -385,18 +498,24 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
           reader.onerror = reject;
           reader.readAsDataURL(image);
         });
-        const response = await fetch(`/api/sessions/${task.id}/uploads/images?token=${encodeURIComponent(token)}`, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ contentBase64, fileName: image.name, mimeType: image.type }),
-        });
+        const response = await fetch(
+          `/api/sessions/${task.id}/uploads/images?token=${encodeURIComponent(token)}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ contentBase64, fileName: image.name, mimeType: image.type }),
+          },
+        );
         if (!response.ok) throw new Error(await response.text());
-        const upload = await response.json() as UploadSessionImageResponse;
+        const upload = (await response.json()) as UploadSessionImageResponse;
         if (!disposed) terminal.paste(upload.reference);
       } catch (failure) {
         if (!disposed) setError(failure instanceof Error ? failure.message : String(failure));
       }
     }
-    const paste = (event: ClipboardEvent) => { void pasteImage(event); };
+    const paste = (event: ClipboardEvent) => {
+      void pasteImage(event);
+    };
     container.addEventListener("paste", paste, true);
     connectionRef.current = {
       startCommandSelection: (x, y) => selectionReader?.start(x, y),
@@ -408,17 +527,28 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       readInputTrace: () => inputTrace?.read(),
       focus: () => terminal.focus(),
       insertPrompt: (content, submit = false) => {
-        if (disposed || socket?.readyState !== WebSocket.OPEN) throw new Error("The terminal is not connected. Reconnect and try again.");
-        if (new RegExp(PROMPT_CONTROL_PATTERN).test(content)) throw new Error("Prompts cannot contain terminal control characters.");
+        if (disposed || socket?.readyState !== WebSocket.OPEN)
+          throw new Error("The terminal is not connected. Reconnect and try again.");
+        if (new RegExp(PROMPT_CONTROL_PATTERN).test(content))
+          throw new Error("Prompts cannot contain terminal control characters.");
         // Without bracketed paste, a newline or tab could execute a shell
         // command or trigger completion instead of entering a literal draft.
-        if (!terminal.modes.bracketedPasteMode) throw new Error("Safe multiline paste is not available. Try again when the terminal input is ready.");
+        if (!terminal.modes.bracketedPasteMode)
+          throw new Error(
+            "Safe multiline paste is not available. Try again when the terminal input is ready.",
+          );
         wheel.reset();
         const restoringFind = Boolean(navigation && navigationFind);
         const restoringClaude = Boolean(nativeClaude && navigation);
         cancelNavigation(true);
-        if (!restoringClaude && nativeClaude && claudeTranscriptViewing(terminal)) send("input", { data: "\x0f" });
-        if (!restoringFind && nativeCodex && (nativeFindEditing(terminal) || nativeTranscriptReading(terminal))) send("input", { data: "\x1b[1;5F" });
+        if (!restoringClaude && nativeClaude && claudeTranscriptViewing(terminal))
+          send("input", { data: "\x0f" });
+        if (
+          !restoringFind &&
+          nativeCodex &&
+          (nativeFindEditing(terminal) || nativeTranscriptReading(terminal))
+        )
+          send("input", { data: "\x1b[1;5F" });
         terminal.scrollToBottom();
         terminal.focus();
         // Always add an extra blank first/last line, even if the saved prompt
@@ -431,7 +561,8 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         wheel.reset();
         cancelNavigation();
         if (nativeClaude && claudeTranscriptViewing(terminal)) send("input", { data: "\x0f" });
-        else if ((nativeCodex || nativeClaude) && terminal.buffer.active.type === "alternate") send("input", { data: "\x1b[1;5F" });
+        else if ((nativeCodex || nativeClaude) && terminal.buffer.active.type === "alternate")
+          send("input", { data: "\x1b[1;5F" });
         else terminal.scrollToBottom();
         terminal.focus();
       },
@@ -440,12 +571,23 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         terminal.options.fontSize = size;
         resize();
         if (fontFrame !== undefined) window.cancelAnimationFrame(fontFrame);
-        fontFrame = window.requestAnimationFrame(() => { if (!disposed) resize(); });
+        fontFrame = window.requestAnimationFrame(() => {
+          if (!disposed) resize();
+        });
       },
       updateQuestions: (updated) => {
         const signature = JSON.stringify(updated);
-        if (signature === questionSignature && latestQuestionLocated && [...questionMarkers.values()].every((marker) => !marker.isDisposed)) return;
-        if (signature !== questionSignature) { questionSignature = signature; questionRetries = 4; invalidateNativeQuestionNavigation(terminal); }
+        if (
+          signature === questionSignature &&
+          latestQuestionLocated &&
+          [...questionMarkers.values()].every((marker) => !marker.isDisposed)
+        )
+          return;
+        if (signature !== questionSignature) {
+          questionSignature = signature;
+          questionRetries = 4;
+          invalidateNativeQuestionNavigation(terminal);
+        }
         questions = updated;
         if (!questions.length) {
           buildingIndex = true;
@@ -459,14 +601,29 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       },
       jumpToQuestion: (id) => {
         wheel.reset();
-        if (nativeClaude && (terminal.buffer.active.type === "alternate" || !questionMarkers.has(id) || questionMarkers.get(id)?.isDisposed)) {
+        if (
+          nativeClaude &&
+          (terminal.buffer.active.type === "alternate" ||
+            !questionMarkers.has(id) ||
+            questionMarkers.get(id)?.isDisposed)
+        ) {
           navigation?.abort();
-          const controller = new AbortController(); navigation = controller;
+          const controller = new AbortController();
+          navigation = controller;
           const version = ++navigationVersion;
           terminal.focus();
-          return jumpToClaudeQuestion(terminal, questions, id, (data) => send("input", { data }),
-            () => !disposed && version === navigationVersion && socket?.readyState === WebSocket.OPEN, controller.signal)
-            .finally(() => { if (navigation === controller) navigation = undefined; rebuildQuestionIndex(); });
+          return jumpToClaudeQuestion(
+            terminal,
+            questions,
+            id,
+            (data) => send("input", { data }),
+            () =>
+              !disposed && version === navigationVersion && socket?.readyState === WebSocket.OPEN,
+            controller.signal,
+          ).finally(() => {
+            if (navigation === controller) navigation = undefined;
+            rebuildQuestionIndex();
+          });
         }
         if (nativeCodex && terminal.buffer.active.type === "alternate") {
           const restart = Boolean(navigation);
@@ -475,12 +632,31 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
           navigation = controller;
           const version = ++navigationVersion;
           terminal.focus();
-          return jumpToNativeQuestion(terminal, questions, id, (data) => {
-            if (data.includes("\x1bOR")) navigationFind = true;
-            else if (data === "\r" || data === "\x1b" || data.includes("\x1b[27u") || data.includes("\x1b[1;5F")) navigationFind = false;
-            send("input", { data });
-          }, () => !disposed && version === navigationVersion && socket?.readyState === WebSocket.OPEN, controller.signal, restart)
-            .finally(() => { if (navigation === controller) { navigation = undefined; navigationFind = false; } });
+          return jumpToNativeQuestion(
+            terminal,
+            questions,
+            id,
+            (data) => {
+              if (data.includes("\x1bOR")) navigationFind = true;
+              else if (
+                data === "\r" ||
+                data === "\x1b" ||
+                data.includes("\x1b[27u") ||
+                data.includes("\x1b[1;5F")
+              )
+                navigationFind = false;
+              send("input", { data });
+            },
+            () =>
+              !disposed && version === navigationVersion && socket?.readyState === WebSocket.OPEN,
+            controller.signal,
+            restart,
+          ).finally(() => {
+            if (navigation === controller) {
+              navigation = undefined;
+              navigationFind = false;
+            }
+          });
         }
         if (terminal.buffer.active.type !== "normal") return false;
         if (!questionMarkers.has(id) || questionMarkers.get(id)?.isDisposed) rebuildQuestionIndex();
@@ -494,12 +670,26 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         wheel.reset();
         cancelNavigation(true);
         setError(undefined);
-        if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) socket.close();
+        if (
+          socket &&
+          (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
+        )
+          socket.close();
         else connect();
         terminal.focus();
       },
-      clear: () => { wheel.reset(); cancelNavigation(true); terminal.clear(); send("clear"); terminal.focus(); },
-      stop: () => { wheel.reset(); cancelNavigation(); send("stop"); },
+      clear: () => {
+        wheel.reset();
+        cancelNavigation(true);
+        terminal.clear();
+        send("clear");
+        terminal.focus();
+      },
+      stop: () => {
+        wheel.reset();
+        cancelNavigation();
+        send("stop");
+      },
     };
     connect();
     return () => {
@@ -531,11 +721,39 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     };
   }, [task.id, task.backendId, token, channel, linkHandler, selectionActions]);
 
-  useEffect(() => { connectionRef.current?.setFontSize(fontSize); }, [fontSize]);
+  useEffect(() => {
+    connectionRef.current?.setFontSize(fontSize);
+  }, [fontSize]);
 
-  return { containerRef, connectionRef, status, cwd, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError };
+  return {
+    containerRef,
+    connectionRef,
+    status,
+    cwd,
+    error,
+    isAtBottom,
+    questionEntries,
+    clipboardState,
+    selection,
+    selectionBox,
+    selectionError,
+  };
 }
 
 function isTerminalReply(data: string): boolean {
-  return /^\x1b(?:\[[?>=]?[\d;:]*(?:[cnRt]|\$y)|\][^\x07]*(?:\x07|\x1b\\)|P[\s\S]*\x1b\\)$/.test(data);
+  if (!data.startsWith("\x1b")) return false;
+  const body = data.slice(1);
+  if (body.startsWith("[")) {
+    return /^[?>=]?[\d;:]*(?:[cnRt]|\$y)$/.test(body.slice(1));
+  }
+  if (body.startsWith("]")) {
+    const osc = body.slice(1);
+    if (osc.endsWith("\x07")) return !osc.slice(0, -1).includes("\x07");
+    if (osc.endsWith("\x1b\\")) return !osc.slice(0, -2).includes("\x07");
+    return false;
+  }
+  if (body.startsWith("P")) {
+    return body.slice(1).endsWith("\x1b\\");
+  }
+  return false;
 }

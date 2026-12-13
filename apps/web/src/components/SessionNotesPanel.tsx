@@ -15,11 +15,14 @@ export function SessionNotesPanel({ onSave, task }: SessionNotesPanelProps): Rea
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
+  const taskId = task?.id;
+  const taskNotes = task?.notes ?? "";
   useEffect(() => {
-    setDraft(task?.notes ?? "");
+    void taskId;
+    setDraft(taskNotes);
     setEditing(false);
     setError(undefined);
-  }, [task?.id, task?.notes]);
+  }, [taskId, taskNotes]);
 
   async function saveNotes(): Promise<void> {
     if (!task || saving) {
