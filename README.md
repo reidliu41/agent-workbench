@@ -13,6 +13,31 @@
 
 **Madronis Fleet View** (`@agent-workbench/cli` / `mad-fleet-view`) is a local web workspace built on **React 19 + React Compiler, Vite 8, Tailwind CSS v4, and `mad-core-ux`** for managing native coding-agent sessions (Codex CLI, Claude Code, Gemini, Qwen, Copilot, Brainstorm Mix) and tracking tasks across **Session**, **Board**, **Graph**, and **Settings** views (plus on-demand **Handoffs** review/history dialogs).
 
+## Interface Mosaic
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="docs/assets/mosaic-board.png"><img src="docs/assets/mosaic-board.png" alt="Session Board — Obsidian-Violet Dark" width="440" /></a><br />
+      <sub><strong>Session Board (Dark)</strong> · 3-column Kanban, pins, tags &amp; stack steps</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/assets/mosaic-graph.png"><img src="docs/assets/mosaic-graph.png" alt="Session Dependency Graph — Obsidian-Violet Dark" width="440" /></a><br />
+      <sub><strong>Dependency Graph (Dark)</strong> · Ordered stacks, edges &amp; handoffs</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="docs/assets/mosaic-palette.png"><img src="docs/assets/mosaic-palette.png" alt="Command Palette (Ctrl/Cmd+K) — Obsidian-Violet Dark" width="440" /></a><br />
+      <sub><strong>Command Palette (<code>Ctrl/Cmd+K</code>)</strong> · Instant view &amp; session switcher</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/assets/mosaic-settings-light.png"><img src="docs/assets/mosaic-settings-light.png" alt="Settings &amp; Backend Health — Light Mode" width="440" /></a><br />
+      <sub><strong>Settings &amp; Health (Light Mode)</strong> · Live runtime config &amp; backend status</sub>
+    </td>
+  </tr>
+</table>
+
 ## Architecture
 
 ```mermaid
