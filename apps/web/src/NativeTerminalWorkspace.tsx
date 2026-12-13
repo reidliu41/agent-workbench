@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
 import { SessionSummary } from "./SessionSummary";
+import { ShellCommandLibrary } from "./ShellCommandLibrary";
+import { SkillLibrary } from "./SkillLibrary";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
 import { TerminalCommandSelector } from "./TerminalCommandSelector";
 import { TerminalInputTrace } from "./TerminalInputTrace";
@@ -172,28 +174,20 @@ export default function NativeTerminalWorkspace({
           </Button>
           <div className="native-agent-controls">
             <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
-            <Button
-              aria-label="Select commands for Shell"
-              aria-pressed={selectingCommands}
-              className="secondary compact-button terminal-command-select-toggle h-auto min-h-[30px] px-2.5 py-1 text-xs"
-              onClick={() => {
+            <ShellCommandLibrary
+              key={task.id}
+              onOpenShell={() => setShellOpen(true)}
+              onSelect={() => {
                 connectionRef.current?.cancelCommandSelection();
                 setSelectingCommands((value) => !value);
               }}
-              size="sm"
-              title="Draw a box around commands to review and run in Shell"
-              variant="secondary"
-            >
-              <svg aria-hidden="true" fill="none" viewBox="0 0 20 20">
-                <path
-                  d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4M7 10h6m-3-3v6"
-                  stroke="currentColor"
-                  strokeLinecap="round"
-                  strokeWidth="1.5"
-                />
-              </svg>
-              Select commands
-            </Button>
+              selecting={selectingCommands}
+              task={task}
+              token={token}
+            />
+            {["codex", "claude"].includes(task.backendId) ? (
+              <SkillLibrary task={task} token={token} />
+            ) : null}
             <PromptLibrary
               canInsert={status === "running"}
               onInsert={(content, submit) => {

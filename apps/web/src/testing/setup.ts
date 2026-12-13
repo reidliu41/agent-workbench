@@ -23,6 +23,19 @@ if (typeof window !== "undefined" && !window.matchMedia) {
   });
 }
 
+if (typeof HTMLDialogElement !== "undefined") {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal(): void {
+      this.setAttribute("open", "");
+    };
+  }
+  if (!HTMLDialogElement.prototype.close) {
+    HTMLDialogElement.prototype.close = function close(): void {
+      this.removeAttribute("open");
+    };
+  }
+}
+
 export async function expectNoA11yViolations(container: HTMLElement): Promise<void> {
   const results = await axe.run(container, {
     rules: {

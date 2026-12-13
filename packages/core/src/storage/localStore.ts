@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -17,6 +17,8 @@ import type {
   Task,
   SavedPrompt,
   SavePromptRequest,
+  SavedShellCommand,
+  SaveShellCommandRequest,
   SessionGraphState,
   SessionGraphOperation,
 } from "@agent-workbench/protocol";
@@ -32,6 +34,7 @@ export interface StoreData {
   sessionBoards: Record<string, SessionBoardState>;
   sessionCustomizations: Record<string, Record<string, SessionCustomization>>;
   prompts: SavedPrompt[];
+  shellCommands: SavedShellCommand[];
   sessionGraphs: Record<string, SessionGraphState>;
 }
 
@@ -57,8 +60,12 @@ export interface WorkbenchStore {
   updateSessionGraph(backendId: string, operation: SessionGraphOperation, sessionIds: string[], revision: number): Promise<SessionGraphState>;
   listPrompts(): Promise<SavedPrompt[]>;
   createPrompt(input: SavePromptRequest): Promise<SavedPrompt>;
-  updatePrompt(id: string, input: SavePromptRequest): Promise<SavedPrompt | undefined>;
+  updatePrompt(id: string, input: Partial<SavePromptRequest> & { pinned?: boolean }): Promise<SavedPrompt | undefined>;
   deletePrompt(id: string): Promise<boolean>;
+  listShellCommands(): Promise<SavedShellCommand[]>;
+  createShellCommand(input: SaveShellCommandRequest): Promise<SavedShellCommand>;
+  updateShellCommand(id: string, input: Partial<SaveShellCommandRequest> & { pinned?: boolean }): Promise<SavedShellCommand | undefined>;
+  deleteShellCommand(id: string): Promise<boolean>;
   listProjects(): Promise<Project[]>;
   upsertProject(project: Project): Promise<Project>;
   deleteProject(projectId: string): Promise<void>;
@@ -95,6 +102,7 @@ export function emptyStore(): StoreData {
     sessionBoards: {},
     sessionCustomizations: {},
     prompts: [],
+    shellCommands: [],
     sessionGraphs: {},
   };
 }
@@ -121,7 +129,7 @@ export class LocalStore implements WorkbenchStore {
   }
 
   async init(): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true });
+    await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
     try {
       const raw = await readFile(this.path, "utf8");
       parseStore(raw);
@@ -151,6 +159,39 @@ export class LocalStore implements WorkbenchStore {
     return (await this.read()).prompts;
   }
 
+  async listShellCommands(): Promise<SavedShellCommand[]> {
+    await this.writeQueue;
+    return (await this.read()).shellCommands;
+  }
+
+  async createShellCommand(input: SaveShellCommandRequest): Promise<SavedShellCommand> {
+    return this.mutate((data) => {
+      const now = new Date().toISOString();
+      const command = { ...input, id: randomUUID(), createdAt: now, updatedAt: now };
+      data.shellCommands.push(command);
+      return command;
+    });
+  }
+
+  async updateShellCommand(id: string, input: Partial<SaveShellCommandRequest> & { pinned?: boolean }): Promise<SavedShellCommand | undefined> {
+    return this.mutate((data) => {
+      const index = data.shellCommands.findIndex((command) => command.id === id);
+      if (index < 0) return undefined;
+      const command = { ...data.shellCommands[index]!, ...input, updatedAt: new Date().toISOString() };
+      data.shellCommands[index] = command;
+      return command;
+    });
+  }
+
+  async deleteShellCommand(id: string): Promise<boolean> {
+    return this.mutate((data) => {
+      const index = data.shellCommands.findIndex((command) => command.id === id);
+      if (index < 0) return false;
+      data.shellCommands.splice(index, 1);
+      return true;
+    });
+  }
+
   async createPrompt(input: SavePromptRequest): Promise<SavedPrompt> {
     return this.mutate((data) => {
       const now = new Date().toISOString();
@@ -160,7 +201,7 @@ export class LocalStore implements WorkbenchStore {
     });
   }
 
-  async updatePrompt(id: string, input: SavePromptRequest): Promise<SavedPrompt | undefined> {
+  async updatePrompt(id: string, input: Partial<SavePromptRequest> & { pinned?: boolean }): Promise<SavedPrompt | undefined> {
     return this.mutate((data) => {
       const index = data.prompts.findIndex((prompt) => prompt.id === id);
       if (index < 0) return undefined;
@@ -361,6 +402,29 @@ export class LocalStore implements WorkbenchStore {
   }
 
   private async read(): Promise<StoreData> {
+    const result = await this.readOnly();
+    if (result.needsRepair) {
+      return this.enqueue(async () => (await this.readAndRepair()).data);
+    }
+    return result.data;
+  }
+
+  private async readOnly(): Promise<{ data: StoreData; needsRepair: boolean }> {
+    await this.initIfNeeded();
+    const raw = await readFile(this.path, "utf8");
+    try {
+      const parsed = parseStore(raw);
+      return { data: parsed.data, needsRepair: parsed.recovered };
+    } catch (error) {
+      const backup = await this.readBackup();
+      if (backup) {
+        return { data: backup, needsRepair: true };
+      }
+      throw error;
+    }
+  }
+
+  private async readAndRepair(): Promise<{ data: StoreData }> {
     await this.initIfNeeded();
     const raw = await readFile(this.path, "utf8");
     try {
@@ -369,26 +433,44 @@ export class LocalStore implements WorkbenchStore {
         this.lastRecovery = { at: new Date().toISOString(), source: "primary_trailing_data" };
         await this.write(parsed.data, { backupExisting: false });
       }
-      return parsed.data;
+      return { data: parsed.data };
     } catch (error) {
       const backup = await this.readBackup();
       if (backup) {
         this.lastRecovery = { at: new Date().toISOString(), source: "backup" };
         await this.write(backup, { backupExisting: false });
-        return backup;
+        return { data: backup };
       }
       throw error;
     }
   }
 
-  private async write(data: StoreData, options: { backupExisting?: boolean } = {}): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true });
-    const tempPath = `${this.path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(tempPath, `${JSON.stringify(normalizeStore(data), null, 2)}\n`, "utf8");
-    if (options.backupExisting !== false) {
-      await copyFile(this.path, this.backupPath).catch(() => undefined);
+  private async atomicWritePrivate(targetPath: string, content: string): Promise<void> {
+    await mkdir(dirname(targetPath), { recursive: true, mode: 0o700 });
+    const tempPath = `${targetPath}.${randomUUID()}.tmp`;
+    try {
+      const handle = await open(tempPath, "wx", 0o600);
+      try {
+        await handle.writeFile(content, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await chmod(tempPath, 0o600).catch(() => undefined);
+      await rename(tempPath, targetPath);
+    } finally {
+      await unlink(tempPath).catch(() => undefined);
     }
-    await rename(tempPath, this.path);
+  }
+
+  private async write(data: StoreData, options: { backupExisting?: boolean } = {}): Promise<void> {
+    if (options.backupExisting !== false) {
+      const existing = await readFile(this.path, "utf8").catch(() => undefined);
+      if (existing !== undefined) {
+        await this.atomicWritePrivate(this.backupPath, existing).catch(() => undefined);
+      }
+    }
+    await this.atomicWritePrivate(this.path, `${JSON.stringify(normalizeStore(data), null, 2)}\n`);
   }
 
   private async readBackup(): Promise<StoreData | undefined> {
@@ -405,7 +487,10 @@ export class LocalStore implements WorkbenchStore {
     if (backup.exists) {
       return;
     }
-    await copyFile(this.path, this.backupPath).catch(() => undefined);
+    const existing = await readFile(this.path, "utf8").catch(() => undefined);
+    if (existing !== undefined) {
+      await this.atomicWritePrivate(this.backupPath, existing).catch(() => undefined);
+    }
   }
 
   private async initIfNeeded(): Promise<void> {
@@ -416,18 +501,22 @@ export class LocalStore implements WorkbenchStore {
     }
   }
 
-  private async mutate<T>(mutator: (data: StoreData) => T | Promise<T>): Promise<T> {
-    const operation = this.writeQueue.then(async () => {
-      const data = await this.read();
-      const result = await mutator(data);
-      await this.write(data);
-      return result;
-    });
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const operation = this.writeQueue.then(task);
     this.writeQueue = operation.then(
       () => undefined,
       () => undefined,
     );
     return operation;
+  }
+
+  private async mutate<T>(mutator: (data: StoreData) => T | Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      const { data } = await this.readAndRepair();
+      const result = await mutator(data);
+      await this.write(data);
+      return result;
+    });
   }
 }
 
@@ -467,6 +556,7 @@ export function normalizeStore(data: Partial<StoreData>): StoreData {
     sessionBoards: data.sessionBoards && typeof data.sessionBoards === "object" && !Array.isArray(data.sessionBoards) ? data.sessionBoards : {},
     sessionCustomizations: data.sessionCustomizations && typeof data.sessionCustomizations === "object" && !Array.isArray(data.sessionCustomizations) ? data.sessionCustomizations : {},
     prompts: Array.isArray(data.prompts) ? data.prompts : [],
+    shellCommands: Array.isArray(data.shellCommands) ? data.shellCommands : [],
     sessionGraphs: data.sessionGraphs && typeof data.sessionGraphs === "object" && !Array.isArray(data.sessionGraphs) ? data.sessionGraphs : {},
   };
 }

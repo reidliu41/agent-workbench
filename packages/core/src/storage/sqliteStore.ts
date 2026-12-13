@@ -18,6 +18,8 @@ import type {
   Task,
   SavedPrompt,
   SavePromptRequest,
+  SavedShellCommand,
+  SaveShellCommandRequest,
   SessionGraphState,
   SessionGraphOperation,
 } from "@agent-workbench/protocol";
@@ -56,6 +58,11 @@ export class SqliteStore implements WorkbenchStore {
         value TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS prompts (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS shell_commands (
         id TEXT PRIMARY KEY,
         created_at TEXT NOT NULL,
         json TEXT NOT NULL
@@ -125,6 +132,31 @@ export class SqliteStore implements WorkbenchStore {
     return (this.open().prepare("SELECT json FROM prompts ORDER BY created_at, rowid").all() as JsonRow[]).map((row) => parseJson<SavedPrompt>(row.json));
   }
 
+  async listShellCommands(): Promise<SavedShellCommand[]> {
+    return (this.open().prepare("SELECT json FROM shell_commands ORDER BY created_at, rowid").all() as JsonRow[]).map((row) => parseJson<SavedShellCommand>(row.json));
+  }
+
+  async createShellCommand(input: SaveShellCommandRequest): Promise<SavedShellCommand> {
+    const now = new Date().toISOString();
+    const command = { ...input, id: randomUUID(), createdAt: now, updatedAt: now };
+    this.open().prepare("INSERT INTO shell_commands (id, created_at, json) VALUES (?, ?, ?)").run(command.id, now, JSON.stringify(command));
+    return command;
+  }
+
+  async updateShellCommand(id: string, input: Partial<SaveShellCommandRequest> & { pinned?: boolean }): Promise<SavedShellCommand | undefined> {
+    return this.open().transaction(() => {
+      const row = this.open().prepare("SELECT json FROM shell_commands WHERE id = ?").get(id) as JsonRow | undefined;
+      if (!row) return undefined;
+      const command = { ...parseJson<SavedShellCommand>(row.json), ...input, updatedAt: new Date().toISOString() };
+      this.open().prepare("UPDATE shell_commands SET json = ? WHERE id = ?").run(JSON.stringify(command), id);
+      return command;
+    })();
+  }
+
+  async deleteShellCommand(id: string): Promise<boolean> {
+    return this.open().prepare("DELETE FROM shell_commands WHERE id = ?").run(id).changes > 0;
+  }
+
   async createPrompt(input: SavePromptRequest): Promise<SavedPrompt> {
     const now = new Date().toISOString();
     const prompt = { ...input, id: randomUUID(), createdAt: now, updatedAt: now };
@@ -132,7 +164,7 @@ export class SqliteStore implements WorkbenchStore {
     return prompt;
   }
 
-  async updatePrompt(id: string, input: SavePromptRequest): Promise<SavedPrompt | undefined> {
+  async updatePrompt(id: string, input: Partial<SavePromptRequest> & { pinned?: boolean }): Promise<SavedPrompt | undefined> {
     return this.open().transaction(() => {
       const row = this.open().prepare("SELECT json FROM prompts WHERE id = ?").get(id) as JsonRow | undefined;
       if (!row) return undefined;
@@ -376,6 +408,9 @@ export class SqliteStore implements WorkbenchStore {
         }
         for (const prompt of data.prompts) {
           db.prepare("INSERT OR IGNORE INTO prompts (id, created_at, json) VALUES (?, ?, ?)").run(prompt.id, prompt.createdAt, JSON.stringify(prompt));
+        }
+        for (const command of data.shellCommands) {
+          db.prepare("INSERT OR IGNORE INTO shell_commands (id, created_at, json) VALUES (?, ?, ?)").run(command.id, command.createdAt, JSON.stringify(command));
         }
         for (const [backendId, graph] of Object.entries(data.sessionGraphs)) {
           db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_graph:${backendId}`, JSON.stringify(graph));

@@ -1,3 +1,4 @@
+import "./theme/themeInit";
 import { MotionProvider } from "@madronis/motion";
 import { Toaster, ToastProvider, TooltipProvider } from "@madronis/react";
 import { ThemeProvider } from "@madronis/themes";

@@ -1,6 +1,6 @@
 {
   "name": "@agent-workbench/cli",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -54,6 +54,9 @@
     "smoke:native": "node --import tsx scripts/codex-history-smoke.mjs && node scripts/native-smoke.mjs",
     "smoke:questions": "node --import tsx scripts/questions-smoke.mjs",
     "smoke:prompts": "node --import tsx scripts/prompts-smoke.mjs",
+    "smoke:skills": "node --import tsx scripts/skills-smoke.mjs",
+    "smoke:activity": "node --import tsx scripts/activity-smoke.mjs",
+    "smoke:shell-commands": "node --import tsx scripts/shell-commands-smoke.mjs",
     "smoke:graph": "node --import tsx scripts/graph-smoke.mjs",
     "smoke:claude": "node --import tsx scripts/claude-catalog-smoke.mjs && node --import tsx scripts/claude-smoke.mjs",
     "smoke:claude:local": "node --import tsx scripts/claude-local-smoke.mjs",
@@ -63,7 +66,8 @@
     "smoke:cli": "node scripts/cli-smoke.mjs",
     "smoke:links": "node --import tsx scripts/links-smoke.mjs",
     "smoke:directories": "node --import tsx scripts/directory-search-smoke.mjs",
-    "smoke:clipboard": "node --import tsx scripts/terminal-environment-smoke.mjs"
+    "smoke:clipboard": "node --import tsx scripts/terminal-environment-smoke.mjs",
+    "smoke:security": "node --import tsx scripts/security-hardening-smoke.mjs"
   },
   "engines": {
     "node": ">=20.19.0"

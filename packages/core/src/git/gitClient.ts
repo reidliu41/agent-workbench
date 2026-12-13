@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { basename } from "node:path";
+import { sanitizedChildEnv } from "../security/token.js";
 
 export interface CommandResult {
   stdout: string;
@@ -44,33 +45,76 @@ export class GitClient {
     return this.runCommand("git", args, cwd);
   }
 
-  private async runCommand(command: string, args: string[], cwd?: string, input?: string): Promise<CommandResult> {
+  private assertSafeGitArg(value: string, label: string): string {
+    if (!value || value.startsWith("-") || /[\0\r\n]/.test(value)) {
+      throw Object.assign(new Error(`Invalid git ${label}: ${value}`), { statusCode: 400, code: "INVALID_GIT_ARG" });
+    }
+    return value;
+  }
+
+  private async runCommand(command: string, args: string[], cwd?: string, input?: string, timeoutMs = 120_000): Promise<CommandResult> {
+    const maxOutputBytes = 32 * 1024 * 1024;
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         cwd,
+        env: sanitizedChildEnv(),
         stdio: ["pipe", "pipe", "pipe"],
       });
 
       let stdout = "";
       let stderr = "";
+      let totalBytes = 0;
+      let settled = false;
+      let truncated = false;
+      const finishResolve = (result: CommandResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      };
+      const finishReject = (error: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      };
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        finishReject(new Error(`${command} ${args[0] ?? ""} timed out after ${timeoutMs}ms.`.trim()));
+      }, timeoutMs);
+      timer.unref();
 
       child.stdout.setEncoding("utf8");
       child.stderr.setEncoding("utf8");
       child.stdin.on("error", (error: NodeJS.ErrnoException) => {
         if (error.code !== "EPIPE") {
-          reject(error);
+          finishReject(error);
         }
       });
       child.stdin.end(input ?? "");
-      child.stdout.on("data", (chunk) => {
+      child.stdout.on("data", (chunk: string) => {
+        if (truncated) return;
+        totalBytes += Buffer.byteLength(chunk, "utf8");
         stdout += chunk;
+        if (totalBytes > maxOutputBytes) {
+          truncated = true;
+          child.kill("SIGKILL");
+          finishReject(new Error(`${command} output exceeded ${maxOutputBytes} bytes.`));
+        }
       });
-      child.stderr.on("data", (chunk) => {
+      child.stderr.on("data", (chunk: string) => {
+        if (truncated) return;
+        totalBytes += Buffer.byteLength(chunk, "utf8");
         stderr += chunk;
+        if (totalBytes > maxOutputBytes) {
+          truncated = true;
+          child.kill("SIGKILL");
+          finishReject(new Error(`${command} output exceeded ${maxOutputBytes} bytes.`));
+        }
       });
-      child.on("error", reject);
+      child.on("error", finishReject);
       child.on("close", (exitCode) => {
-        resolve({ stdout, stderr, exitCode: exitCode ?? 1 });
+        finishResolve({ stdout, stderr, exitCode: exitCode ?? 1 });
       });
     });
   }
@@ -91,9 +135,9 @@ export class GitClient {
   }
 
   async createWorktree(repoPath: string, worktreePath: string, branch: string, baseBranch?: string): Promise<void> {
-    const args = ["worktree", "add", "-b", branch, worktreePath];
+    const args = ["worktree", "add", "-b", this.assertSafeGitArg(branch, "branch"), this.assertSafeGitArg(worktreePath, "worktree path")];
     if (baseBranch) {
-      args.push(baseBranch);
+      args.push(this.assertSafeGitArg(baseBranch, "base branch"));
     }
 
     const result = await this.run(args, repoPath);
@@ -103,7 +147,7 @@ export class GitClient {
   }
 
   async removeWorktree(repoPath: string, worktreePath: string): Promise<void> {
-    const result = await this.run(["worktree", "remove", "--force", worktreePath], repoPath);
+    const result = await this.run(["worktree", "remove", "--force", "--", this.assertSafeGitArg(worktreePath, "worktree path")], repoPath);
     if (result.exitCode !== 0) {
       throw new Error(result.stderr.trim() || "Failed to remove git worktree.");
     }
@@ -135,7 +179,7 @@ export class GitClient {
   }
 
   async patchFromBase(cwd: string, baseRef: string): Promise<string> {
-    const result = await this.run(["diff", "--patch", baseRef], cwd);
+    const result = await this.run(["diff", "--patch", this.assertSafeGitArg(baseRef, "base ref"), "--"], cwd);
     if (result.exitCode !== 0) {
       throw new Error(result.stderr.trim() || `Failed to read git diff from ${baseRef}.`);
     }
@@ -254,7 +298,8 @@ export class GitClient {
   }
 
   async fileAtRef(cwd: string, ref: string, path: string): Promise<string | undefined> {
-    const result = await this.run(["show", `${ref}:${path}`], cwd);
+    const safeRef = this.assertSafeGitArg(ref, "ref");
+    const result = await this.run(["show", `${safeRef}:${path}`], cwd);
     if (result.exitCode !== 0) {
       return undefined;
     }
@@ -262,7 +307,8 @@ export class GitClient {
   }
 
   async branchExists(cwd: string, branch: string): Promise<boolean> {
-    const result = await this.run(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], cwd);
+    const safeBranch = this.assertSafeGitArg(branch, "branch");
+    const result = await this.run(["rev-parse", "--verify", "--quiet", `refs/heads/${safeBranch}`], cwd);
     return result.exitCode === 0;
   }
 
@@ -318,28 +364,28 @@ export class GitClient {
   }
 
   async createBranch(cwd: string, branch: string, startPoint = "HEAD"): Promise<void> {
-    const result = await this.run(["branch", branch, startPoint], cwd);
+    const result = await this.run(["branch", "--", this.assertSafeGitArg(branch, "branch"), this.assertSafeGitArg(startPoint, "start point")], cwd);
     if (result.exitCode !== 0) {
       throw new Error(result.stderr.trim() || `Failed to create branch ${branch}.`);
     }
   }
 
   async switchBranch(cwd: string, branch: string): Promise<void> {
-    const result = await this.run(["switch", branch], cwd);
+    const result = await this.run(["switch", this.assertSafeGitArg(branch, "branch")], cwd);
     if (result.exitCode !== 0) {
       throw new Error(result.stderr.trim() || `Failed to switch to branch ${branch}.`);
     }
   }
 
   async renameBranch(cwd: string, oldBranch: string, newBranch: string): Promise<void> {
-    const result = await this.run(["branch", "-m", oldBranch, newBranch], cwd);
+    const result = await this.run(["branch", "-m", "--", this.assertSafeGitArg(oldBranch, "branch"), this.assertSafeGitArg(newBranch, "branch")], cwd);
     if (result.exitCode !== 0) {
       throw new Error(result.stderr.trim() || `Failed to rename branch ${oldBranch}.`);
     }
   }
 
   async deleteBranch(cwd: string, branch: string): Promise<void> {
-    const result = await this.run(["branch", "-D", branch], cwd);
+    const result = await this.run(["branch", "-D", "--", this.assertSafeGitArg(branch, "branch")], cwd);
     if (result.exitCode !== 0) {
       throw new Error(result.stderr.trim() || `Failed to delete branch ${branch}.`);
     }
@@ -417,23 +463,24 @@ export class GitClient {
   }
 
   async pushBranch(cwd: string, branch: string, remote = "origin"): Promise<void> {
-    const result = await this.run(["push", "-u", remote, branch], cwd);
+    const result = await this.run(["push", "-u", "--", this.assertSafeGitArg(remote, "remote"), this.assertSafeGitArg(branch, "branch")], cwd);
     if (result.exitCode !== 0) {
       throw new Error(formatGitHubWorkflowError(result.stderr.trim() || `Failed to push branch ${branch}.`, "push"));
     }
   }
 
   async defaultRemoteBranch(cwd: string, remote = "origin"): Promise<string | undefined> {
-    const result = await this.run(["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`], cwd);
+    const safeRemote = this.assertSafeGitArg(remote, "remote");
+    const result = await this.run(["symbolic-ref", "--quiet", "--short", `refs/remotes/${safeRemote}/HEAD`], cwd);
     if (result.exitCode !== 0) {
       return undefined;
     }
     const ref = result.stdout.trim();
-    return ref.startsWith(`${remote}/`) ? ref.slice(remote.length + 1) : ref || undefined;
+    return ref.startsWith(`${safeRemote}/`) ? ref.slice(safeRemote.length + 1) : ref || undefined;
   }
 
   async branchHasCommitsAhead(cwd: string, base: string, head: string): Promise<boolean> {
-    const result = await this.run(["rev-list", "--count", `${base}..${head}`], cwd);
+    const result = await this.run(["rev-list", "--count", `${this.assertSafeGitArg(base, "base")}..${this.assertSafeGitArg(head, "head")}`], cwd);
     if (result.exitCode !== 0) {
       throw new Error(result.stderr.trim() || `Failed to compare ${head} against ${base}.`);
     }
@@ -461,20 +508,17 @@ export class GitClient {
   ): Promise<PullRequestCreationResult> {
     const repository = await this.githubRepositorySlug(cwd, input.remote);
     const repositoryOwner = repository.split("/")[0];
-    const compareUrl = githubCompareUrl(repository, input.base ?? "main", `${repositoryOwner}:${input.head}`);
+    const baseBranch = this.assertSafeGitArg(input.base ?? "main", "base branch");
+    const headBranch = this.assertSafeGitArg(input.head, "head branch");
+    const compareUrl = githubCompareUrl(repository, baseBranch, `${repositoryOwner}:${headBranch}`);
     const args = [
       "pr",
       "create",
-      "--repo",
-      repository,
-      "--base",
-      input.base ?? "main",
-      "--head",
-      `${repositoryOwner}:${input.head}`,
-      "--title",
-      input.title,
-      "--body",
-      input.body,
+      `--repo=${repository}`,
+      `--base=${baseBranch}`,
+      `--head=${repositoryOwner}:${headBranch}`,
+      `--title=${input.title}`,
+      `--body=${input.body}`,
     ];
     if (input.draft) {
       args.push("--draft");
@@ -511,7 +555,7 @@ export class GitClient {
   }
 
   private async githubRepositorySlug(cwd: string, remote = "origin"): Promise<string> {
-    const result = await this.run(["remote", "get-url", remote], cwd);
+    const result = await this.run(["remote", "get-url", "--", this.assertSafeGitArg(remote, "remote")], cwd);
     if (result.exitCode !== 0) {
       throw new Error(formatGitHubWorkflowError(result.stderr.trim() || "Failed to read origin remote.", "pr"));
     }

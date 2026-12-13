@@ -137,7 +137,7 @@ export class WorkbenchService {
     if (!host || !/^[A-Za-z0-9_.:[\]-]+$/.test(host)) throw new Error("Choose a valid host address without whitespace or control characters.");
     const port = servicePort(options.port ?? (previous.installed ? previous.port : process.env.AGENT_WORKBENCH_PORT ?? previous.port));
     const env = await this.environment();
-    for (const key of ["PATH", "SHELL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_COMMAND", "CODEX_CLI_COMMAND", "CLAUDE_CODE_COMMAND", "QWEN_CODE_COMMAND", "COPILOT_CLI_COMMAND", ...Object.keys(process.env).filter((key) => key.startsWith("AGENT_WORKBENCH_"))]) {
+    for (const key of ["PATH", "SHELL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_COMMAND", "CODEX_CLI_COMMAND", "CLAUDE_CODE_COMMAND", "QWEN_CODE_COMMAND", "COPILOT_CLI_COMMAND", ...Object.keys(process.env).filter((key) => /^AGENT_WORKBENCH_[A-Za-z0-9_]+$/.test(key))]) {
       if (env[key] === undefined && process.env[key] !== undefined) env[key] = process.env[key]!;
     }
     env.AGENT_WORKBENCH_TOKEN ||= createLocalToken();
@@ -154,6 +154,7 @@ export class WorkbenchService {
       unit = `${marker}\n[Unit]\nDescription=Agent Workbench local gateway\nAfter=network.target\n\n[Service]\nType=simple\nEnvironmentFile=${quoteUnit(this.envPath)}\n${execLine}\nRestart=on-failure\nRestartSec=2\nStandardOutput=null\nStandardError=journal\n\n[Install]\nWantedBy=default.target\n`;
     }
     const lines = Object.entries(env).map(([key, value]) => {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error("Service environment contains an invalid variable name.");
       if (/[\0\r\n]/.test(value)) throw new Error("Service environment values cannot contain newlines or null characters.");
       return `${key}=${JSON.stringify(value)}`;
     });
@@ -218,8 +219,18 @@ export class WorkbenchService {
     let handle;
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
-      try { handle = await open(path, "wx", 0o600); await handle.writeFile(String(process.pid)); break; }
-      catch (error) {
+      try {
+        const opened = await open(path, "wx", 0o600);
+        try {
+          await opened.writeFile(String(process.pid));
+        } catch (writeError) {
+          await opened.close().catch(() => undefined);
+          await unlink(path).catch(() => undefined);
+          throw writeError;
+        }
+        handle = opened;
+        break;
+      } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         const owner = await this.readOwned(path, true).catch(() => "");
         if (/^[1-9][0-9]*$/.test(owner)) {

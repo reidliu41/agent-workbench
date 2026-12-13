@@ -5,7 +5,7 @@ import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
-import { defaultStorePath } from "@agent-workbench/core";
+import { defaultStorePath, sanitizedChildEnv } from "@agent-workbench/core";
 import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
 import { WorkbenchService, servicePort, type ServiceOptions, type ServiceStatus } from "./service.js";
 
@@ -133,21 +133,44 @@ function packageVersion(): string {
 
 async function checkCommand(name: string, args: string[]): Promise<{ name: string; ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(name, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const maxOutputBytes = 64 * 1024;
+    const child = spawn(name, args, { env: sanitizedChildEnv(), stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
+    let outputBytes = 0;
+    let settled = false;
+    let truncated = false;
+    const finish = (result: { name: string; ok: boolean; output: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ name, ok: false, output: "timed out" });
+    }, 10_000);
+    timer.unref();
+    const append = (chunk: string) => {
+      if (truncated) return;
+      const chunkBytes = Buffer.byteLength(chunk, "utf8");
+      if (outputBytes + chunkBytes > maxOutputBytes) {
+        output = Buffer.from(`${output}${chunk}`, "utf8").subarray(0, maxOutputBytes).toString("utf8");
+        truncated = true;
+        child.kill("SIGKILL");
+        return;
+      }
+      output += chunk;
+      outputBytes += chunkBytes;
+    };
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      output += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk;
-    });
+    child.stdout.on("data", append);
+    child.stderr.on("data", append);
     child.on("error", (error) => {
-      resolve({ name, ok: false, output: error.message });
+      finish({ name, ok: false, output: error.message });
     });
     child.on("close", (exitCode) => {
-      resolve({ name, ok: exitCode === 0, output: output.trim() });
+      finish({ name, ok: exitCode === 0 && !truncated, output: output.trim() });
     });
   });
 }

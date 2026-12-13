@@ -14,12 +14,8 @@ import {
 import { Alert, Badge, Button } from "@madronis/react";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  PinIcon,
-  SessionActionButton,
-  SessionIcon,
-  type SessionMenuHandler,
-} from "./SessionActions";
+import { PinIcon, SessionActionButton, type SessionMenuHandler } from "./SessionActions";
+import { SessionActivityIcon } from "./SessionActivity";
 import { type SessionCardDetails, SessionCardDetailsButton } from "./SessionCardDetails";
 import { SessionTagBadges, TagFilter } from "./SessionTags";
 import { SessionTimestamp } from "./SessionTimestamp";
@@ -416,7 +412,7 @@ export function SessionBoard({
                         variant="ghost"
                       >
                         <span className="session-board-card-title">
-                          <SessionIcon icon={session.customization?.icon} />
+                          <SessionActivityIcon session={session} />
                           <strong>{session.displayName}</strong>
                           {session.customization?.pinned ? (
                             <span aria-label="Pinned" className="session-pinned" role="img">

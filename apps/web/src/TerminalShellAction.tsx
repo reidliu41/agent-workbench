@@ -42,13 +42,14 @@ export function TerminalShellAction({
   );
 }
 
-function ShellSelectionDialog({
+export function ShellSelectionDialog({
   sessionId,
   sessionTitle,
   token,
   initialContent,
   onClose,
   onSent,
+  commandTitle,
 }: {
   sessionId: string;
   sessionTitle: string;
@@ -56,6 +57,7 @@ function ShellSelectionDialog({
   initialContent: string;
   onClose: () => void;
   onSent: () => void;
+  commandTitle?: string;
 }): React.JSX.Element {
   const titleId = useId();
   const hintId = useId();
@@ -222,7 +224,10 @@ function ShellSelectionDialog({
           </span>
           <div>
             <h2 id={titleId}>Run in Shell</h2>
-            <p id={hintId}>Review the selected text. Run sends it to Shell and presses Enter.</p>
+            <p id={hintId}>
+              {commandTitle ? `Review “${commandTitle}”.` : "Review the selected text."} Run sends
+              it to Shell and presses Enter.
+            </p>
           </div>
         </header>
         <div className="shell-selection-destination">
@@ -241,13 +246,13 @@ function ShellSelectionDialog({
         </div>
         <label className="shell-selection-editor" htmlFor={`${hintId}-commands`}>
           <span>
-            Selected commands{" "}
+            {commandTitle ? "Command" : "Selected commands"}{" "}
             <small>
               {lines} {lines === 1 ? "line" : "lines"} · editable
             </small>
           </span>
           <Textarea
-            aria-label="Selected commands"
+            aria-label={commandTitle ? "Shell command to run" : "Selected commands"}
             autoCapitalize="off"
             autoCorrect="off"
             className="min-h-[150px] max-h-[40dvh] flex-1 whitespace-pre-wrap font-mono text-[13px] leading-[1.6]"

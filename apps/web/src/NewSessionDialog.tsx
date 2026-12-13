@@ -6,6 +6,7 @@ import type React from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { directorySearch, matchingDirectories, sameDirectoryPath } from "./directorySearch";
+import { FavoriteFolders } from "./FavoriteFolders";
 
 export function NewSessionDialog({
   backendName,
@@ -317,6 +318,13 @@ export function NewSessionDialog({
             Go
           </Button>
         </form>
+        <FavoriteFolders
+          creating={creating}
+          loading={loading}
+          onBrowse={browse}
+          onClear={() => edit("")}
+          selected={selected}
+        />
         <div className="new-session-directory-tools">
           <Button
             className="secondary compact-button h-auto min-h-[30px] px-[9px] py-1 text-xs"

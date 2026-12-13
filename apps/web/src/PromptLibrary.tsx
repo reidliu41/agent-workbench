@@ -1,10 +1,28 @@
 import type { SavedPrompt, SavePromptRequest } from "@agent-workbench/protocol";
-import { PROMPT_CONTENT_LIMIT, PROMPT_TITLE_LIMIT } from "@agent-workbench/protocol";
+import {
+  matchesSearch,
+  PROMPT_CONTENT_LIMIT,
+  PROMPT_TITLE_LIMIT,
+  pinnedFirst,
+  SEARCH_QUERY_LIMIT,
+  searchTerms,
+} from "@agent-workbench/protocol";
 import { Alert, Button, IconButton, Input, Textarea } from "@madronis/react";
 import type React from "react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { copyText } from "./clipboard";
+import { LibraryContentPreview } from "./LibraryContentPreview";
+import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
+import { LibraryPinButton } from "./LibraryPinButton";
 
 type PromptDraft = SavePromptRequest & { id?: string };
 
@@ -19,10 +37,15 @@ export function PromptLibrary({
 }): React.JSX.Element {
   const panelId = useId();
   const temporaryId = useId();
+  const previewId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const temporaryPanelRef = useRef<HTMLDivElement>(null);
   const temporaryTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const previewTimer = useRef<number | undefined>(undefined);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const openedOnHover = useRef(false);
   const busyRef = useRef(false);
   const copyingRef = useRef(false);
   const [open, setOpen] = useState(false);
@@ -32,13 +55,32 @@ export function PromptLibrary({
   const [temporaryPromptId, setTemporaryPromptId] = useState<string>();
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<PromptDraft>();
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, setDeleting] = useState<SavedPrompt>();
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [copying, setCopying] = useState<string>();
   const [copied, setCopied] = useState<{ id: string }>();
   const [position, setPosition] = useState({ left: 0, top: 0, maxHeight: 500 });
+  const [preview, setPreview] = useState<{ prompt: SavedPrompt; anchor: HTMLElement }>();
+
+  function keepOpen(): void {
+    if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+  }
+  function keepPreview(): void {
+    if (previewTimer.current !== undefined) window.clearTimeout(previewTimer.current);
+    previewTimer.current = undefined;
+  }
+  function hidePreview(): void {
+    keepPreview();
+    previewTimer.current = window.setTimeout(() => setPreview(undefined), 160);
+  }
+  function showPreview(prompt: SavedPrompt, anchor: HTMLElement): void {
+    if (draft || temporaryPromptId || deleting) return;
+    keepPreview();
+    setPreview({ prompt, anchor });
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -84,7 +126,7 @@ export function PromptLibrary({
 
   const focusKey = !open ? "" : draft ? `draft:${draft.id ?? "new"}` : "search";
   useEffect(() => {
-    if (!focusKey) return;
+    if (!focusKey || (focusKey === "search" && openedOnHover.current)) return;
     panelRef.current
       ?.querySelector<HTMLInputElement>(
         focusKey === "search" ? 'input[type="search"]' : '[name="prompt-title"]',
@@ -92,10 +134,69 @@ export function PromptLibrary({
       ?.focus();
   }, [focusKey]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Dismiss previews whenever the library, editor, temporary panel, selection, or query changes.
   useEffect(() => {
-    if (!deleting) return;
-    panelRef.current?.querySelector<HTMLElement>(".prompt-library-delete button")?.focus();
-  }, [deleting]);
+    keepPreview();
+    setPreview(undefined);
+  }, [open, draft, temporaryPromptId, query, deleting]);
+  useEffect(
+    () => () => {
+      if (previewTimer.current !== undefined) window.clearTimeout(previewTimer.current);
+      if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
+    },
+    [],
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Timer helpers only access refs and must remain stable across renders.
+  useEffect(() => {
+    keepOpen();
+    if (!open) {
+      openedOnHover.current = false;
+      return;
+    }
+    if (draft || busy || deleting) return;
+    const inside = (target: EventTarget | null) =>
+      target instanceof Node &&
+      [triggerRef, panelRef, previewRef, temporaryPanelRef].some((ref) =>
+        ref.current?.contains(target),
+      );
+    const collapse = () => {
+      if (closeTimer.current === undefined) {
+        closeTimer.current = window.setTimeout(() => {
+          setTemporaryPromptId(undefined);
+          setOpen(false);
+        }, 160);
+      }
+    };
+    const enter = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return;
+      if (!inside(event.target)) {
+        collapse();
+        return;
+      }
+      keepOpen();
+      if (
+        !previewRef.current?.contains(event.target as Node) &&
+        !(event.target instanceof Element && event.target.closest(".prompt-library-row"))
+      ) {
+        hidePreview();
+      }
+    };
+    const leave = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || !inside(event.target) || inside(event.relatedTarget)) {
+        return;
+      }
+      keepOpen();
+      collapse();
+    };
+    document.addEventListener("pointerover", enter);
+    document.addEventListener("pointerout", leave);
+    return () => {
+      keepOpen();
+      document.removeEventListener("pointerover", enter);
+      document.removeEventListener("pointerout", leave);
+    };
+  }, [open, draft, busy, deleting]);
 
   useEffect(() => {
     if (!copied) return;
@@ -104,11 +205,12 @@ export function PromptLibrary({
   }, [copied]);
 
   useEffect(() => {
-    if (!open || draft) return;
+    if (!open || draft || deleting) return;
     const outside = (event: PointerEvent) => {
       if (
         !panelRef.current?.contains(event.target as Node) &&
         !temporaryPanelRef.current?.contains(event.target as Node) &&
+        !previewRef.current?.contains(event.target as Node) &&
         !triggerRef.current?.contains(event.target as Node)
       ) {
         setTemporaryPromptId(undefined);
@@ -117,7 +219,7 @@ export function PromptLibrary({
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, [open, draft]);
+  }, [open, draft, deleting]);
 
   function close(): void {
     if (busyRef.current) return;
@@ -127,6 +229,8 @@ export function PromptLibrary({
   }
 
   function edit(prompt?: SavedPrompt): void {
+    openedOnHover.current = false;
+    keepOpen();
     setTemporaryPromptId(undefined);
     setDraft(
       prompt
@@ -134,7 +238,7 @@ export function PromptLibrary({
         : { title: "", content: "" },
     );
     setError(undefined);
-    setDeleting(false);
+    setDeleting(undefined);
   }
 
   function contentFor(prompt: SavedPrompt): string {
@@ -165,7 +269,7 @@ export function PromptLibrary({
     }
   }
 
-  async function mutate(remove = false): Promise<void> {
+  async function mutate(): Promise<void> {
     if (!draft || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -174,42 +278,22 @@ export function PromptLibrary({
       const response = await fetch(
         `/api/prompts${draft.id ? `/${encodeURIComponent(draft.id)}` : ""}?token=${encodeURIComponent(token)}`,
         {
-          method: remove ? "DELETE" : draft.id ? "PUT" : "POST",
-          headers: remove ? undefined : { "content-type": "application/json" },
-          body: remove
-            ? undefined
-            : JSON.stringify({ title: draft.title.trim(), content: draft.content }),
+          method: draft.id ? "PUT" : "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title: draft.title.trim(), content: draft.content }),
         },
       );
       if (!response.ok) {
         const result = (await response.json()) as { message?: string };
         throw new Error(result.message ?? "Could not save the prompt. Please try again.");
       }
-      if (remove) {
-        const removedId = draft.id;
-        setPrompts((current) => current.filter((prompt) => prompt.id !== removedId));
-        if (removedId) {
-          setTemporaryContent((current) => {
-            const next = { ...current };
-            delete next[removedId];
-            return next;
-          });
-          setSubmitPromptIds((current) => {
-            const next = new Set(current);
-            next.delete(removedId);
-            return next;
-          });
-        }
-      } else {
-        const saved = (await response.json()) as SavedPrompt;
-        setPrompts((current) =>
-          current.some((prompt) => prompt.id === saved.id)
-            ? current.map((prompt) => (prompt.id === saved.id ? saved : prompt))
-            : [...current, saved],
-        );
-      }
+      const saved = (await response.json()) as SavedPrompt;
+      setPrompts((current) =>
+        current.some((prompt) => prompt.id === saved.id)
+          ? current.map((prompt) => (prompt.id === saved.id ? saved : prompt))
+          : [...current, saved],
+      );
       setDraft(undefined);
-      setDeleting(false);
       setQuery("");
     } catch (failure) {
       setError(message(failure));
@@ -219,10 +303,81 @@ export function PromptLibrary({
     }
   }
 
-  const search = query.trim().toLocaleLowerCase();
-  const filtered = prompts.filter((prompt) =>
-    `${prompt.title}\n${prompt.content}`.toLocaleLowerCase().includes(search),
+  async function togglePin(prompt: SavedPrompt): Promise<void> {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    keepPreview();
+    setPreview(undefined);
+    setBusy(true);
+    setError(undefined);
+    try {
+      const response = await fetch(
+        `/api/prompts/${encodeURIComponent(prompt.id)}/pin?token=${encodeURIComponent(token)}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pinned: !prompt.pinned }),
+        },
+      );
+      const saved = (await response.json()) as SavedPrompt & { message?: string };
+      if (!response.ok)
+        throw new Error(saved.message || "Could not pin this prompt. Please try again.");
+      setPrompts((items) => items.map((item) => (item.id === saved.id ? saved : item)));
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function remove(): Promise<void> {
+    if (!deleting || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const response = await fetch(
+        `/api/prompts/${encodeURIComponent(deleting.id)}?token=${encodeURIComponent(token)}`,
+        { method: "DELETE" },
+      );
+      if (!response.ok && response.status !== 404) {
+        throw new Error("Could not delete the prompt. Please try again.");
+      }
+      setPrompts((current) => current.filter((prompt) => prompt.id !== deleting.id));
+      setTemporaryContent((current) => {
+        const next = { ...current };
+        delete next[deleting.id];
+        return next;
+      });
+      setSubmitPromptIds((current) => {
+        const next = new Set(current);
+        next.delete(deleting.id);
+        return next;
+      });
+      setDeleting(undefined);
+    } catch (failure) {
+      setError(message(failure));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  const search = query.trim();
+  const terms = useMemo(() => searchTerms(query), [query]);
+  const deferredTerms = useDeferredValue(terms);
+  const searchIndex = useMemo(
+    () =>
+      pinnedFirst(prompts).map((prompt) => ({
+        prompt,
+        text: `${prompt.title}\n${prompt.content}`.toLowerCase(),
+      })),
+    [prompts],
   );
+  const filtered = searchIndex
+    .filter((entry) => matchesSearch(entry.text, deferredTerms))
+    .map((entry) => entry.prompt);
   const temporaryPrompt = filtered.find((prompt) => prompt.id === temporaryPromptId);
 
   return (
@@ -234,9 +389,23 @@ export function PromptLibrary({
         aria-label="Prompt library"
         className="secondary compact-button prompt-library-toggle h-auto min-h-[30px] px-2.5 py-1 text-xs"
         disabled={busy}
-        onClick={() => {
+        onClick={(event) => {
+          keepOpen();
+          const openingClick = openedOnHover.current && event.detail > 0;
+          openedOnHover.current = false;
           setTemporaryPromptId(undefined);
-          setOpen((current) => !current);
+          setOpen(openingClick || !open);
+          if (openingClick) {
+            panelRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+          }
+        }}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "mouse") return;
+          keepOpen();
+          if (!open) {
+            openedOnHover.current = true;
+            setOpen(true);
+          }
         }}
         ref={triggerRef}
         size="sm"
@@ -335,75 +504,41 @@ export function PromptLibrary({
                       tone="danger"
                     />
                   ) : null}
-                  {deleting ? (
-                    <section aria-label="Confirm prompt deletion" className="prompt-library-delete">
-                      <p>Delete “{draft.title}” from the library?</p>
-                      <Button
-                        className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
-                        disabled={busy}
-                        onClick={() => setDeleting(false)}
-                        size="sm"
-                        variant="secondary"
-                      >
-                        Keep prompt
-                      </Button>
-                      <Button
-                        className="danger compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
-                        disabled={busy}
-                        onClick={() => void mutate(true)}
-                        size="sm"
-                        variant="danger"
-                      >
-                        Delete prompt
-                      </Button>
-                    </section>
-                  ) : (
-                    <footer>
-                      {draft.id ? (
-                        <Button
-                          className="danger compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
-                          disabled={busy}
-                          onClick={() => setDeleting(true)}
-                          size="sm"
-                          variant="danger"
-                        >
-                          Delete
-                        </Button>
-                      ) : null}
-                      <Button
-                        className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
-                        disabled={busy}
-                        onClick={() => {
-                          setDraft(undefined);
-                          setError(undefined);
-                        }}
-                        size="sm"
-                        variant="secondary"
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        className="compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
-                        disabled={busy || !draft.title.trim() || !draft.content.trim()}
-                        size="sm"
-                        type="submit"
-                        variant="primary"
-                      >
-                        {busy ? "Saving…" : "Save prompt"}
-                      </Button>
-                    </footer>
-                  )}
+                  <footer>
+                    <Button
+                      className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+                      disabled={busy}
+                      onClick={() => {
+                        setDraft(undefined);
+                        setError(undefined);
+                      }}
+                      size="sm"
+                      variant="secondary"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      className="compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+                      disabled={busy || !draft.title.trim() || !draft.content.trim()}
+                      size="sm"
+                      type="submit"
+                      variant="primary"
+                    >
+                      {busy ? "Saving…" : "Save prompt"}
+                    </Button>
+                  </footer>
                 </form>
               ) : (
                 <>
                   <Input
                     aria-label="Search prompts"
                     autoComplete="off"
+                    maxLength={SEARCH_QUERY_LIMIT}
                     onChange={(event) => {
                       setTemporaryPromptId(undefined);
                       setQuery(event.target.value);
                     }}
-                    placeholder="Search prompts…"
+                    placeholder="Search prompts and content…"
                     size="sm"
                     type="search"
                     value={query}
@@ -420,6 +555,7 @@ export function PromptLibrary({
                     aria-busy={loading}
                     aria-label="Saved prompts"
                     className="prompt-library-list"
+                    onScroll={() => setPreview(undefined)}
                   >
                     {loading ? (
                       <p className="prompt-library-hint">Loading prompts…</p>
@@ -428,7 +564,28 @@ export function PromptLibrary({
                         const hasTemporary = Boolean(temporaryContent[prompt.id]?.trim());
                         const temporaryExpanded = temporaryPromptId === prompt.id;
                         return (
-                          <div className="prompt-library-row" key={prompt.id}>
+                          <article
+                            className="prompt-library-row"
+                            key={prompt.id}
+                            onBlur={(event) => {
+                              if (
+                                event.currentTarget.matches(":hover") ||
+                                previewRef.current?.matches(":hover")
+                              ) {
+                                return;
+                              }
+                              if (
+                                !(event.relatedTarget instanceof Node) ||
+                                (!event.currentTarget.contains(event.relatedTarget) &&
+                                  !previewRef.current?.contains(event.relatedTarget))
+                              ) {
+                                hidePreview();
+                              }
+                            }}
+                            onFocus={(event) => showPreview(prompt, event.currentTarget)}
+                            onMouseEnter={(event) => showPreview(prompt, event.currentTarget)}
+                            onMouseLeave={hidePreview}
+                          >
                             <div className="prompt-library-row-controls">
                               <label className="prompt-library-submit" title="Send with Enter">
                                 <input
@@ -446,6 +603,12 @@ export function PromptLibrary({
                                   type="checkbox"
                                 />
                               </label>
+                              <LibraryPinButton
+                                disabled={busy}
+                                onToggle={() => void togglePin(prompt)}
+                                pinned={prompt.pinned}
+                                title={prompt.title}
+                              />
                               <IconButton
                                 aria-controls={temporaryExpanded ? temporaryId : undefined}
                                 aria-expanded={temporaryExpanded}
@@ -475,8 +638,11 @@ export function PromptLibrary({
                               </IconButton>
                             </div>
                             <Button
+                              aria-describedby={
+                                preview?.prompt.id === prompt.id ? previewId : undefined
+                              }
                               aria-label={`Insert ${prompt.title}`}
-                              className="prompt-library-insert grid h-auto min-h-0 flex-1 items-start justify-start justify-items-start gap-[5px] whitespace-normal border-0 bg-transparent px-0.5 py-2.5 text-left text-[13px] font-normal text-[color:var(--aw-text)] hover:bg-transparent"
+                              className="prompt-library-insert grid h-auto min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] items-start justify-start justify-items-stretch gap-[5px] whitespace-normal border-0 bg-transparent px-0.5 py-2.5 text-left text-[13px] font-normal text-[color:var(--aw-text)] hover:bg-transparent"
                               disabled={!canInsert}
                               onClick={() => {
                                 try {
@@ -489,7 +655,6 @@ export function PromptLibrary({
                                 }
                               }}
                               size="sm"
-                              title={prompt.content}
                               variant="ghost"
                             >
                               <strong>{prompt.title}</strong>
@@ -524,8 +689,23 @@ export function PromptLibrary({
                               >
                                 Edit
                               </Button>
+                              <Button
+                                aria-label={`Delete prompt ${prompt.title}`}
+                                className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+                                disabled={busy}
+                                onClick={() => {
+                                  keepOpen();
+                                  setTemporaryPromptId(undefined);
+                                  setError(undefined);
+                                  setDeleting(prompt);
+                                }}
+                                size="sm"
+                                variant="secondary"
+                              >
+                                Del
+                              </Button>
                             </div>
-                          </div>
+                          </article>
                         );
                       })
                     ) : (
@@ -547,7 +727,7 @@ export function PromptLibrary({
             document.body,
           )
         : null}
-      {open && !draft && temporaryPrompt && temporaryTriggerRef.current ? (
+      {open && !draft && !deleting && temporaryPrompt && temporaryTriggerRef.current ? (
         <PromptTemporaryContent
           anchor={temporaryTriggerRef.current}
           id={temporaryId}
@@ -564,6 +744,35 @@ export function PromptLibrary({
           prompt={temporaryPrompt}
           value={temporaryContent[temporaryPrompt.id] ?? ""}
         />
+      ) : null}
+      {open && !draft && !deleting && !temporaryPrompt && preview ? (
+        <LibraryContentPreview
+          anchor={preview.anchor}
+          content={preview.prompt.content}
+          heading="Full prompt"
+          id={previewId}
+          label={`Prompt preview: ${preview.prompt.title}`}
+          layout={position}
+          onDismiss={() => setPreview(undefined)}
+          onEnter={keepPreview}
+          onLeave={hidePreview}
+          panelRef={previewRef}
+        />
+      ) : null}
+      {deleting ? (
+        <LibraryDeleteDialog
+          busy={busy}
+          error={error}
+          kind="prompt"
+          onCancel={() => {
+            setDeleting(undefined);
+            setError(undefined);
+          }}
+          onDelete={() => void remove()}
+          title={deleting.title}
+        >
+          <p>Delete this prompt from the library? Your sessions and files will stay unchanged.</p>
+        </LibraryDeleteDialog>
       ) : null}
     </>
   );
@@ -595,16 +804,17 @@ function PromptTemporaryContent({
   useLayoutEffect(() => {
     function positionPanel(): void {
       const bounds = anchor.getBoundingClientRect();
+      const row = anchor.closest(".prompt-library-row")?.getBoundingClientRect() ?? bounds;
       const list = anchor.closest(".prompt-library-list")?.getBoundingClientRect();
       if (!anchor.isConnected || (list && (bounds.bottom < list.top || bounds.top > list.bottom))) {
         closeRef.current(false);
         return;
       }
       const width = Math.min(360, window.innerWidth - 24);
-      const above = bounds.top - 20;
-      const below = window.innerHeight - bounds.bottom - 20;
+      const above = row.top - 20;
+      const below = window.innerHeight - row.bottom - 20;
       const height = Math.min(258, Math.max(160, above >= 170 ? above : below));
-      const top = above >= 170 ? bounds.top - height - 8 : bounds.bottom + 8;
+      const top = above >= 170 ? row.top - height - 8 : row.bottom + 8;
       setPosition({
         left: Math.max(12, Math.min(bounds.left - 8, window.innerWidth - width - 12)),
         top: Math.max(12, Math.min(top, window.innerHeight - height - 12)),

@@ -25,16 +25,34 @@ export function PinIcon(): React.JSX.Element {
   return <Pin aria-hidden="true" size={14} />;
 }
 
-export function SessionIcon({ icon }: { icon?: string }): React.JSX.Element {
+export function SessionIcon({
+  icon,
+  working = false,
+}: {
+  icon?: string;
+  working?: boolean;
+}): React.JSX.Element {
   const choice = SESSION_ICONS.find((item) => item.id === icon);
+  const className = `session-icon ${choice?.emoji ? "emoji" : "dot"}${working ? " is-working" : ""}`;
+  const style = choice?.color ? { color: choice.color } : undefined;
+  const glyph = choice?.emoji || "●";
+  if (working) {
+    return (
+      <span
+        aria-label="AI working"
+        className={className}
+        data-icon={icon || "default"}
+        role="img"
+        style={style}
+        title="AI working"
+      >
+        {glyph}
+      </span>
+    );
+  }
   return (
-    <span
-      aria-hidden="true"
-      className={`session-icon ${choice?.emoji ? "emoji" : "dot"}`}
-      data-icon={icon || "default"}
-      style={choice?.color ? { color: choice.color } : undefined}
-    >
-      {choice?.emoji || "●"}
+    <span aria-hidden={true} className={className} data-icon={icon || "default"} style={style}>
+      {glyph}
     </span>
   );
 }
@@ -266,6 +284,11 @@ export function SessionActionsMenu({
           onClick={() => void save({ pinned: !session.customization?.pinned })}
           role="menuitem"
           size="sm"
+          title={
+            session.customization?.pinned
+              ? "Unpin this session"
+              : "Pin to the top of Sessions and its Board column"
+          }
           variant="ghost"
         >
           <PinIcon />

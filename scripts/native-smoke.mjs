@@ -35,9 +35,11 @@ const port = portServer.address().port;
 await new Promise((resolve) => portServer.close(resolve));
 const base = `http://127.0.0.1:${port}`;
 const token = "native-smoke-token";
+const skillHome = join(root, "skills-home");
+await mkdir(skillHome);
 const server = spawn("npm", ["run", "serve", "--", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: repository, detached: true,
-  env: { ...process.env, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, "claude-home"), CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_CODEX_STATE: statePath, AGENT_WORKBENCH_STORE_PATH: storePath, AGENT_WORKBENCH_TOKEN: token },
+  env: { ...process.env, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, "claude-home"), CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_SKILLS_HOME: skillHome, AGENT_WORKBENCH_TEST_CODEX_STATE: statePath, AGENT_WORKBENCH_STORE_PATH: storePath, AGENT_WORKBENCH_TOKEN: token },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let logs = "";

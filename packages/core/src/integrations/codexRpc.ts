@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { sanitizedChildEnv } from "../security/token.js";
 
 export interface CodexThread {
   id: string;
@@ -20,6 +21,7 @@ class CodexRpc {
 
   constructor() {
     this.child = spawn(process.env.CODEX_CLI_COMMAND ?? "codex", ["app-server", "--listen", "stdio://"], {
+      env: sanitizedChildEnv(),
       stdio: ["pipe", "pipe", "pipe"],
     });
     const lines = createInterface({ input: this.child.stdout });

@@ -10,30 +10,6 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235B21B6'/%3E%3Cpath d='M8 22L16 8l8 14h-4l-4-7-4 7H8z' fill='%23F8FAFC'/%3E%3C/svg%3E"
     />
     <title>Agent Workbench</title>
-    <script>
-      (() => {
-        try {
-          const raw = window.localStorage.getItem("madronis-ux-theme");
-          const parsed = raw ? JSON.parse(raw) : {};
-          const mode = parsed.mode === "light" || parsed.mode === "dark" || parsed.mode === "system" ? parsed.mode : "dark";
-          const resolved = mode === "system" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : mode;
-          const contrast = parsed.contrast === "high" ? "high" : "standard";
-          const density = parsed.density === "compact" || parsed.density === "generous" ? parsed.density : "standard";
-          const root = document.documentElement;
-          root.dataset.uxTheme = resolved;
-          root.dataset.theme = resolved;
-          root.dataset.uxAccent = "purple";
-          root.dataset.uxContrast = contrast;
-          root.dataset.uxDensity = density;
-          root.style.colorScheme = resolved;
-        } catch {
-          document.documentElement.dataset.uxTheme = "dark";
-          document.documentElement.dataset.theme = "dark";
-          document.documentElement.dataset.uxAccent = "purple";
-          document.documentElement.style.colorScheme = "dark";
-        }
-      })();
-    </script>
   </head>
   <body>
     <div id="root"></div>

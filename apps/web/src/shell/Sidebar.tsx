@@ -1,13 +1,10 @@
 import type { BackendStatus, NativeCliSession, SessionGraphState } from "@agent-workbench/protocol";
+import { SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { MadronisLogoMark } from "@madronis/icons";
 import { Columns3, Command, Network, Plus, RefreshCw, Settings } from "lucide-react";
 import type React from "react";
-import {
-  PinIcon,
-  SessionActionButton,
-  SessionIcon,
-  type SessionMenuHandler,
-} from "../SessionActions";
+import { PinIcon, SessionActionButton, type SessionMenuHandler } from "../SessionActions";
+import { SessionActivityIcon } from "../SessionActivity";
 import { type SessionCardDetails, SessionCardDetailsButton } from "../SessionCardDetails";
 import { SessionTagBadges } from "../SessionTags";
 import { SessionTimestamp } from "../SessionTimestamp";
@@ -141,8 +138,10 @@ export function Sidebar({
         <input
           aria-label="Search sessions"
           className="session-search"
+          maxLength={SEARCH_QUERY_LIMIT}
           onChange={(event) => onSearchChange(event.target.value)}
-          placeholder="Search sessions, folders, or IDs"
+          placeholder="Search sessions…"
+          title="Search names, folders, IDs and available message previews"
           type="search"
           value={search}
         />
@@ -208,7 +207,7 @@ export function Sidebar({
                   type="button"
                 >
                   <span className="session-row-title">
-                    <SessionIcon icon={session.customization?.icon} />
+                    <SessionActivityIcon session={session} />
                     <strong>{openingId === session.id ? "Opening…" : session.displayName}</strong>
                     {session.customization?.pinned ? (
                       <span aria-label="Pinned" className="session-pinned" role="img">

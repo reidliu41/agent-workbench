@@ -26,6 +26,8 @@ export function TerminalQuestionNavigator({
   const containerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<number | undefined>(undefined);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const openedOnHover = useRef(false);
   const tooltipId = useId();
   const panelId = useId();
   const [selected, setSelected] = useState<string>();
@@ -38,6 +40,24 @@ export function TerminalQuestionNavigator({
     right: number;
     width: number;
   }>();
+
+  function keepOpen(): void {
+    if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+  }
+
+  function leaveNavigator(event: React.PointerEvent): void {
+    if (!open || event.pointerType !== "mouse") return;
+    const next = event.relatedTarget;
+    if (
+      next instanceof Node &&
+      (containerRef.current?.contains(next) || tooltipRef.current?.contains(next))
+    ) {
+      return;
+    }
+    keepOpen();
+    closeTimer.current = window.setTimeout(() => onToggle(false), 160);
+  }
 
   function keepTooltip(): void {
     if (hideTimer.current !== undefined) window.clearTimeout(hideTimer.current);
@@ -59,8 +79,11 @@ export function TerminalQuestionNavigator({
     });
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Timer helpers only access refs and must remain stable across renders.
   useEffect(() => {
     if (!open) {
+      keepOpen();
+      openedOnHover.current = false;
       setTooltip(undefined);
       return;
     }
@@ -91,12 +114,13 @@ export function TerminalQuestionNavigator({
   useEffect(
     () => () => {
       if (hideTimer.current !== undefined) window.clearTimeout(hideTimer.current);
+      if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
     },
     [],
   );
 
   return (
-    <div className="terminal-question-navigator" ref={containerRef}>
+    <div className="terminal-question-navigator" onPointerLeave={leaveNavigator} ref={containerRef}>
       <div className="terminal-question-actions">
         {actions}
         {enabled ? (
@@ -104,8 +128,21 @@ export function TerminalQuestionNavigator({
             aria-controls={panelId}
             aria-expanded={open}
             aria-label="Question navigator"
-            className="terminal-question-toggle size-7 min-h-7 p-0"
-            onClick={() => onToggle(!open)}
+            className="terminal-question-toggle size-7 min-h-7 p-0 aria-expanded:border-[color:var(--aw-accent)] aria-expanded:text-[color:var(--aw-accent)]"
+            onClick={(event) => {
+              keepOpen();
+              const openingClick = openedOnHover.current && event.detail > 0;
+              openedOnHover.current = false;
+              onToggle(openingClick || !open);
+            }}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "mouse") return;
+              keepOpen();
+              if (!open) {
+                openedOnHover.current = true;
+                onToggle(true);
+              }
+            }}
             size="sm"
             title="Questions"
             variant="secondary"
@@ -115,7 +152,12 @@ export function TerminalQuestionNavigator({
         ) : null}
       </div>
       {open ? (
-        <section aria-label="Questions" className="terminal-question-panel" id={panelId}>
+        <section
+          aria-label="Questions"
+          className="terminal-question-panel"
+          id={panelId}
+          onPointerEnter={keepOpen}
+        >
           <header>
             <strong>Questions</strong>
             <Badge className="mr-auto px-1.5 py-0 text-[10px]" tone="neutral">
@@ -156,7 +198,7 @@ export function TerminalQuestionNavigator({
               <Button
                 aria-current={selected === question.id ? "location" : undefined}
                 aria-describedby={tooltip?.question.id === question.id ? tooltipId : undefined}
-                className={`terminal-question-row h-auto min-h-8 w-full justify-start gap-2 px-1.5 py-1.5 text-left text-xs font-normal ${question.available ? "" : "unavailable"}`}
+                className={`terminal-question-row h-auto min-h-8 w-full justify-start gap-2 px-1.5 py-1.5 text-left text-[15px] font-normal aria-[current=location]:border-[color:var(--aw-accent)] aria-[current=location]:bg-[var(--aw-list-hover)] ${question.available ? "" : "unavailable"}`}
                 disabled={jumping === question.id}
                 key={question.id}
                 onBlur={hideTooltip}
@@ -203,6 +245,8 @@ export function TerminalQuestionNavigator({
               id={tooltipId}
               onMouseEnter={keepTooltip}
               onMouseLeave={hideTooltip}
+              onPointerEnter={keepOpen}
+              onPointerLeave={leaveNavigator}
               ref={tooltipRef}
               role="tooltip"
               style={{ top: tooltip.top, right: tooltip.right, width: tooltip.width }}

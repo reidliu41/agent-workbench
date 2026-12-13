@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { access, appendFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { access, appendFile, lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { populateSessionBoard } from "@agent-workbench/protocol";
+import { sanitizedChildEnv } from "../security/token.js";
 import type {
   AgentContextStatus,
   AgentEvent,
@@ -2616,9 +2617,10 @@ export class WorkbenchOrchestrator {
     const { worktreePath } = await this.requireSession(taskId);
     const resolved = resolveSessionFilePath(worktreePath, filePath);
     try {
+      const verifiedPath = await assertPathWithinWorktree(worktreePath, resolved.absolutePath, false);
       const [buffer, metadata] = await Promise.all([
-        readFile(resolved.absolutePath),
-        stat(resolved.absolutePath),
+        readFile(verifiedPath),
+        stat(verifiedPath),
       ]);
       const mimeType = fileMimeType(resolved.relativePath);
       const kind = sessionFileKind(resolved.relativePath, buffer, mimeType);
@@ -2650,13 +2652,14 @@ export class WorkbenchOrchestrator {
     const { worktreePath } = await this.requireSession(taskId);
     const resolved = resolveSessionFilePath(worktreePath, filePath);
     try {
+      const verifiedPath = await assertPathWithinWorktree(worktreePath, resolved.absolutePath, false);
       const [buffer, metadata] = await Promise.all([
-        readFile(resolved.absolutePath),
-        stat(resolved.absolutePath),
+        readFile(verifiedPath),
+        stat(verifiedPath),
       ]);
       const mimeType = fileMimeType(resolved.relativePath);
       return {
-        absolutePath: resolved.absolutePath,
+        absolutePath: verifiedPath,
         kind: sessionFileKind(resolved.relativePath, buffer, mimeType),
         mimeType,
         path: resolved.relativePath,
@@ -2679,7 +2682,9 @@ export class WorkbenchOrchestrator {
   async updateSessionFile(taskId: string, input: UpdateSessionFileRequest): Promise<SessionFileContentResponse> {
     const { task, worktreePath } = await this.requireSession(taskId);
     const resolved = resolveSessionFilePath(worktreePath, input.path);
+    await assertPathWithinWorktree(worktreePath, resolved.absolutePath, true);
     await mkdir(dirname(resolved.absolutePath), { recursive: true });
+    await assertPathWithinWorktree(worktreePath, resolved.absolutePath, true);
     await writeFile(resolved.absolutePath, input.content, "utf8");
     await this.updateTask({ ...task });
     await this.captureDiff(task);
@@ -2698,7 +2703,9 @@ export class WorkbenchOrchestrator {
   async createSessionDirectory(taskId: string, input: CreateSessionDirectoryRequest): Promise<SessionTreeEntry> {
     const { task, worktreePath } = await this.requireSession(taskId);
     const resolved = resolveSessionFilePath(worktreePath, input.path);
+    await assertPathWithinWorktree(worktreePath, resolved.absolutePath, true);
     await mkdir(resolved.absolutePath, { recursive: true });
+    await assertPathWithinWorktree(worktreePath, resolved.absolutePath, false);
     await this.updateTask({ ...task, updatedAt: new Date().toISOString() });
     return {
       kind: "directory",
@@ -4055,7 +4062,7 @@ async function runCommandCapture(command: string, args: string[], cwd: string, t
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(command, args, {
       cwd,
-      env: process.env,
+      env: sanitizedChildEnv(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -4544,23 +4551,68 @@ async function listSessionTreeEntries(worktreePath: string): Promise<SessionTree
   return entries;
 }
 
+function pathEscapeError(): Error {
+  return Object.assign(new Error("Session file path escapes the session worktree."), { statusCode: 403, code: "PATH_ESCAPE" });
+}
+
 function resolveSessionFilePath(worktreePath: string, filePath: string): { absolutePath: string; relativePath: string } {
   const trimmed = filePath.trim();
   if (!trimmed) {
     throw new Error("Missing required field: path");
   }
   if (isAbsolute(trimmed)) {
-    throw new Error("Session file paths must be relative to the session worktree.");
+    throw Object.assign(new Error("Session file paths must be relative to the session worktree."), { statusCode: 400, code: "INVALID_PATH" });
   }
   const absolutePath = resolve(worktreePath, trimmed);
   const relativePath = relative(worktreePath, absolutePath);
   if (!relativePath || relativePath === "." || relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
-    throw new Error("Session file path escapes the session worktree.");
+    throw pathEscapeError();
   }
   return {
     absolutePath,
     relativePath: relativePath.split(sep).join("/"),
   };
+}
+
+async function assertPathWithinWorktree(worktreePath: string, targetPath: string, allowMissing: boolean): Promise<string> {
+  const realRoot = await realpath(worktreePath);
+  let probe = targetPath;
+  while (true) {
+    try {
+      const info = await lstat(probe);
+      let realProbe: string;
+      try {
+        realProbe = await realpath(probe);
+      } catch {
+        if (info.isSymbolicLink()) {
+          throw pathEscapeError();
+        }
+        throw new Error(`Cannot resolve path: ${probe}`);
+      }
+      if (!isInsideDirectory(realRoot, realProbe)) {
+        throw pathEscapeError();
+      }
+      return realProbe;
+    } catch (error) {
+      if (!isNodeError(error, "ENOENT")) {
+        throw error;
+      }
+      if (!allowMissing && probe === targetPath) {
+        throw error;
+      }
+      const parent = dirname(probe);
+      if (parent === probe) {
+        break;
+      }
+      probe = parent;
+    }
+  }
+  throw pathEscapeError();
+}
+
+function isInsideDirectory(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
 function fileMimeType(path: string): string {

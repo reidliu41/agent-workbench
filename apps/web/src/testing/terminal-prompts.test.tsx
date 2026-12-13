@@ -277,6 +277,14 @@ describe("PromptLibrary", () => {
         store = store.map((item) => (item.id === id ? updated : item));
         return jsonResponse(updated);
       }
+      if (method === "PATCH") {
+        const id = decodeURIComponent(url.split("/api/prompts/")[1]?.split("/pin?")[0] ?? "");
+        const body = JSON.parse(String(init?.body)) as { pinned: boolean };
+        const updated = store.find((item) => item.id === id);
+        if (!updated) return jsonResponse({ message: "Prompt not found." }, 404);
+        Object.assign(updated, body);
+        return jsonResponse(updated);
+      }
       if (method === "DELETE") {
         const id = url.split("/api/prompts/")[1]?.split("?")[0] ?? "";
         store = store.filter((item) => item.id !== id);
@@ -329,17 +337,45 @@ describe("PromptLibrary", () => {
       expect(within(dialog).getByText("Release checklist v2")).toBeInTheDocument();
     });
 
-    // Delete prompt with confirmation
-    fireEvent.click(within(dialog).getByRole("button", { name: "Edit Release checklist v2" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-    const confirmSection = within(dialog).getByRole("region", {
-      name: "Confirm prompt deletion",
-    });
-    expect(confirmSection).toHaveTextContent("Delete “Release checklist v2” from the library?");
-    await expectNoA11yViolations(dialog);
-
-    fireEvent.click(within(confirmSection).getByRole("button", { name: "Delete prompt" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Pin Release checklist v2" }));
     await waitFor(() => {
+      expect(
+        within(dialog).getByRole("button", { name: "Unpin Release checklist v2" }),
+      ).toHaveAttribute("aria-pressed", "true");
+    });
+    expect(dialog.querySelector(".prompt-library-insert strong")).toHaveTextContent(
+      "Release checklist v2",
+    );
+
+    const search = within(dialog).getByRole("searchbox", { name: "Search prompts" });
+    fireEvent.change(search, { target: { value: "Release changelog" } });
+    await waitFor(() => {
+      expect(
+        within(dialog).queryByRole("button", { name: "Insert Review diff" }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("button", { name: "Insert Release checklist v2" }),
+      ).toBeInTheDocument();
+    });
+    fireEvent.change(search, { target: { value: "" } });
+    await waitFor(() => {
+      expect(
+        within(dialog).getByRole("button", { name: "Insert Review diff" }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete prompt Release checklist v2" }),
+    );
+    const confirmation = screen.getByRole("alertdialog", { name: "Delete prompt?" });
+    expect(confirmation).toHaveTextContent("Release checklist v2");
+    expect(confirmation).toHaveTextContent("Your sessions and files will stay unchanged.");
+    expect(within(confirmation).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await expectNoA11yViolations(confirmation);
+
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Delete prompt" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog", { name: "Delete prompt?" })).not.toBeInTheDocument();
       expect(within(dialog).queryByText("Release checklist v2")).not.toBeInTheDocument();
     });
   });

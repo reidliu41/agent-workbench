@@ -72,6 +72,14 @@ let draft = "", paste = false;
 process.stdin.on("data", (chunk) => {
   const data = chunk.toString(); log({ kind: "input", id, data });
   if (data.includes("\x03")) process.exit(0);
+  const activityCommands = data.split("\r").filter(Boolean).map((line) => /^AW_ACTIVITY (working|idle|approval|noise)$/.exec(line)?.[1]);
+  if (activityCommands.length && data.endsWith("\r") && activityCommands.every(Boolean)) {
+    for (const activity of activityCommands) {
+    if (activity === "noise") process.stdout.write("\x1b[HNative repaint");
+    else process.stdout.write(`\x1b[2J\x1b[HCLAUDE SESSION ${id}\r\n${activity === "idle" ? "✻ Worked for 54s · done" : "✻ Thinking… (54s · esc to interrupt)"}\r\n${activity === "approval" ? "Do you want to proceed?\r\n❯ 1. Yes" : "❯ "}`);
+    }
+    return;
+  }
   if (data === "AW_HISTORY\r") {
     process.stdout.write(Array.from({ length: 300 }, (_, i) => `\r\n\x1b[32mCLAUDE_HISTORY_${i}\x1b[0m`).join("") + "\r\n❯ "); return;
   }

@@ -2353,6 +2353,7 @@
   }
   .prompt-library-panel {
     width: 420px;
+    overflow: hidden;
     font-size: 13px;
   }
   .prompt-library-panel > header {
@@ -3797,5 +3798,356 @@
     box-shadow: var(--shadow-lg);
     font-size: 12px;
     line-height: 1.5;
+  }
+  .session-icon.is-working {
+    animation: session-working-pulse 1.4s ease-in-out infinite;
+  }
+  .session-icon.is-working[data-icon="default"] {
+    color: var(--aw-accent);
+  }
+  @keyframes session-working-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .session-icon.is-working {
+      animation: none;
+      outline: 1px solid currentColor;
+      border-radius: 50%;
+    }
+  }
+  .terminal-question-navigator {
+    top: 40px;
+  }
+  .terminal-question-panel > header {
+    font-size: 15px;
+  }
+  .terminal-question-row {
+    font-size: 15px;
+  }
+  .terminal-question-row small {
+    font-size: 13px;
+  }
+  .terminal-question-empty,
+  .terminal-question-notice {
+    font-size: 14px;
+  }
+  .terminal-question-tooltip {
+    font-size: 15px;
+    line-height: 1.7;
+  }
+  .terminal-question-tooltip > strong {
+    margin-bottom: 6px;
+    color: var(--aw-accent);
+    font-size: 14px;
+  }
+  .prompt-library-preview {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: linear-gradient(150deg, var(--aw-elevated), var(--aw-panel));
+  }
+  .prompt-library-preview > strong {
+    flex-shrink: 0;
+  }
+  .prompt-library-preview > div {
+    min-height: 0;
+  }
+  .prompt-library-panel.native-skill-library {
+    width: min(580px, calc(100vw - 24px));
+  }
+  .native-skill-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--aw-divider);
+    border-radius: var(--radius-md);
+  }
+  .native-skill-row:hover {
+    border-color: var(--aw-border);
+    background: var(--aw-list-hover);
+  }
+  .native-skill-row > div:first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .native-skill-row strong {
+    overflow-wrap: anywhere;
+    color: var(--aw-text);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .native-skill-row p {
+    display: -webkit-box;
+    margin: 6px 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    color: var(--aw-secondary);
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .native-skill-row code {
+    display: block;
+    overflow: hidden;
+    color: var(--aw-muted);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .skill-scope {
+    display: inline-block;
+    margin-left: 8px;
+    font-size: 10px;
+  }
+  .skill-destination {
+    margin: 0;
+    color: var(--aw-secondary);
+    font-size: 11px;
+    line-height: 1.5;
+  }
+  .skill-destination code {
+    display: block;
+    margin: 4px 0;
+    overflow-wrap: anywhere;
+  }
+  .native-skill-editor > small {
+    color: var(--aw-muted);
+    line-height: 1.5;
+  }
+  .native-skill-editor textarea[name="skill-description"] {
+    min-height: 64px;
+  }
+  .native-skill-editor textarea.skill-source,
+  .skill-source-preview pre {
+    overflow-wrap: anywhere;
+    font:
+      12px / 1.6 ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      Monaco,
+      Consolas,
+      monospace;
+    white-space: pre-wrap;
+  }
+  .skill-source-preview {
+    color: var(--aw-secondary);
+    font-size: 12px;
+  }
+  .skill-source-preview pre {
+    max-height: 240px;
+    padding: 10px;
+    overflow: auto;
+    border: 1px solid var(--aw-divider);
+    border-radius: var(--radius-md);
+    background: var(--aw-field);
+  }
+  .native-skill-library > footer > span {
+    display: block;
+    margin-top: 6px;
+  }
+  .prompt-library-panel.shell-command-library {
+    width: min(460px, calc(100vw - 24px));
+  }
+  .shell-command-library .shell-command-open strong,
+  .shell-command-library .shell-command-open span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .shell-command-open strong {
+    font-weight: 600;
+  }
+  .shell-command-library .prompt-library-row-actions {
+    gap: 5px;
+  }
+  .library-pin-button {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 14px;
+    min-height: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--aw-muted);
+  }
+  .library-pin-button svg {
+    width: 12px;
+    height: 12px;
+  }
+  .library-pin-button:hover,
+  .library-pin-button[aria-pressed="true"] {
+    border-color: var(--aw-border);
+    background: var(--aw-list-hover);
+    color: var(--aw-accent);
+  }
+  .library-pin-button[aria-pressed="true"] svg {
+    fill: currentColor;
+  }
+  .shell-command-row > .library-pin-button {
+    align-self: flex-start;
+    margin-top: 11px;
+  }
+  .prompt-library-row-controls {
+    gap: 3px;
+  }
+  .library-delete-dialog {
+    max-height: calc(100dvh - 48px);
+    margin: auto;
+    overflow-y: auto;
+  }
+  .library-delete-dialog:not([open]) {
+    display: none;
+  }
+  .library-delete-dialog::backdrop {
+    background: rgb(0 0 0 / 65%);
+  }
+  .library-delete-dialog > header,
+  .library-delete-dialog > footer {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .library-delete-dialog > footer {
+    justify-content: flex-end;
+  }
+  .library-delete-dialog header h2 {
+    font-size: 20px;
+  }
+  .library-delete-dialog header p,
+  .library-delete-dialog .modal-body {
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .library-delete-dialog .modal-body p {
+    margin: 0;
+  }
+  .library-delete-dialog .modal-body code {
+    color: var(--aw-text);
+    font-size: 12px;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+  .modal.new-native-session-dialog {
+    overflow-y: auto;
+  }
+  .new-session-favorites {
+    display: grid;
+    flex-shrink: 0;
+    gap: 6px;
+    min-width: 0;
+  }
+  .new-session-favorites > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .new-session-favorites h3 {
+    margin: 0;
+    color: var(--aw-secondary);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .new-session-favorites-list {
+    max-height: 138px;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--aw-border);
+    border-radius: var(--radius-md);
+    background: var(--aw-panel);
+    list-style: none;
+    scrollbar-width: thin;
+  }
+  .new-session-favorite {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 34px;
+    padding-right: 4px;
+    border-bottom: 1px solid var(--aw-divider);
+  }
+  .new-session-favorite:last-child {
+    border-bottom: 0;
+  }
+  .new-session-favorite:hover {
+    background: var(--aw-list-hover);
+  }
+  .new-session-favorite-check {
+    flex: 0 0 12px;
+    width: 12px;
+    height: 12px;
+    min-height: 0;
+    margin: 0 0 0 9px;
+    padding: 0;
+    accent-color: var(--aw-accent);
+    cursor: pointer;
+  }
+  button.new-session-favorite-open {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    height: 32px;
+    min-height: 32px;
+    padding: 0 5px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--aw-text);
+    font-size: 12px;
+    font-weight: 400;
+    text-align: left;
+  }
+  .new-session-favorite-open[aria-current="location"] {
+    color: var(--aw-accent);
+  }
+  .new-session-favorite-open > svg {
+    flex-shrink: 0;
+    width: 15px;
+    height: 15px;
+    color: var(--aw-accent);
+  }
+  .new-session-favorite-open > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  button.new-session-favorite-remove {
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+    min-height: 26px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--aw-secondary);
+  }
+  button.new-session-favorite-remove:hover {
+    background: var(--aw-list-hover);
+    color: var(--aw-text);
+  }
+  .new-session-favorites-hint {
+    margin: 0;
+    color: var(--aw-muted);
+    font-size: 11px;
+    line-height: 16px;
   }
 }

@@ -30,6 +30,7 @@ import {
   type SessionMenuAnchor,
   type SessionMenuHandler,
 } from "./SessionActions";
+import { SessionActivityProvider } from "./SessionActivity";
 import { SessionBoard } from "./SessionBoard";
 import { useSessionCardDetails } from "./SessionCardDetails";
 import { Sidebar } from "./shell/Sidebar";
@@ -37,6 +38,7 @@ import { WorkspaceCommandPalette } from "./shell/WorkspaceCommandPalette";
 import { TagEditor } from "./TagEditor";
 import { ThemeToggle } from "./theme/ThemeToggle";
 import { useSessionOrganization } from "./useSessionOrganization";
+import { useSessionSearch } from "./useSessionSearch";
 import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
 
 const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
@@ -158,6 +160,7 @@ export function App(): React.JSX.Element {
   const [selectedTask, setSelectedTask] = useState<Task>();
   const { search } = navigation.ui;
   const setSearch = navigation.setSearch;
+  const sessionSearch = useSessionSearch(sessions, search);
   const [loading, setLoading] = useState(false);
   const [catalogBackendId, setCatalogBackendId] = useState<string>();
   const catalogLoaded = catalogBackendId === backendId;
@@ -653,16 +656,10 @@ export function App(): React.JSX.Element {
     void organization.refresh();
   }
 
-  const visibleSessions = sessions
-    .filter((session) =>
-      [session.displayName, session.originalDisplayName ?? "", session.cwd, session.id].some(
-        (value) => value.toLowerCase().includes(search.trim().toLowerCase()),
-      ),
-    )
-    .sort(
-      (left, right) =>
-        Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)),
-    );
+  const visibleSessions = [...sessionSearch].sort(
+    (left, right) =>
+      Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)),
+  );
   const boardSessions = visibleSessions.filter((session) =>
     matchesSessionTags(session.id, organization.graph.sessionTags, selectedTags),
   );
@@ -702,7 +699,7 @@ export function App(): React.JSX.Element {
     document.title = tabTitle?.trim() ? `${tabTitle.trim()} · Agent Workbench` : "Agent Workbench";
   }, [tabTitle]);
 
-  return (
+  const workspace = (
     <main className={`app-shell native-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       {sidebarCollapsed ? (
         <button
@@ -1018,5 +1015,11 @@ export function App(): React.JSX.Element {
 
       <HandoffCenter backendId={backendId} token={token} />
     </main>
+  );
+
+  return (
+    <SessionActivityProvider backendId={backendId} token={token}>
+      {workspace}
+    </SessionActivityProvider>
   );
 }

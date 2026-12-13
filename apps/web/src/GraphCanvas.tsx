@@ -13,6 +13,7 @@ import { Minus } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SessionActionButton, type SessionMenuHandler } from "./SessionActions";
+import { SessionActivityIcon } from "./SessionActivity";
 import { SessionTagBadges } from "./SessionTags";
 import { SessionTimestamp } from "./SessionTimestamp";
 import {
@@ -536,6 +537,7 @@ export function GraphCanvas({
                 >
                   {owner ? String(owner.sessionIds.indexOf(id) + 1).padStart(2, "0") : "—"}
                 </Badge>
+                {session ? <SessionActivityIcon session={session} /> : null}
                 <Badge
                   className={`graph-node-status ${column} ml-auto px-[7px] py-[2px] text-[10px]`}
                   tone={
