@@ -55,7 +55,7 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   }, [shellWidth]);
 
   useEffect(() => {
-    if (!questionsOpen || !["codex", "claude"].includes(task.backendId)) return;
+    if (!questionsOpen || !["codex", "claude", "opencode"].includes(task.backendId)) return;
     const controller = new AbortController();
     let timer: number | undefined;
     async function refresh(): Promise<void> {
@@ -115,7 +115,7 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
             <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={() => setShellOpen(true)} onSelect={() => {
                 connectionRef.current?.cancelCommandSelection(); setSelectingCommands((value) => !value);
               }} />
-            {["codex", "claude"].includes(task.backendId) ? <SkillLibrary task={task} token={token} /> : null}
+            {["codex", "claude", "opencode"].includes(task.backendId) ? <SkillLibrary task={task} token={token} /> : null}
             <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content, submit) => {
               if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
               connectionRef.current.insertPrompt(content, submit);
@@ -138,7 +138,7 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
           <TerminalShellAction sessionId={task.id} sessionTitle={task.title} token={token} selection={selection}
             onOpenShell={() => setShellOpen(true)} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
           <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
-          <TerminalQuestionNavigator enabled={["codex", "claude"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
+          <TerminalQuestionNavigator enabled={["codex", "claude", "opencode"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
             actions={<TerminalZoomControls zoom={zoom} setZoom={setZoom} />} />
           {!isAtBottom ? <button aria-label="Back to bottom" className="native-terminal-scroll-bottom" onClick={() => connectionRef.current?.scrollToBottom()} type="button">↓ Back to bottom <kbd>Esc</kbd></button> : null}

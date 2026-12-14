@@ -130,6 +130,23 @@ The installer checks existing executable names, refuses to overwrite unrelated c
 ## Features
 
 <details>
+<summary>OpenCode v2 native sessions and themed agent picker</summary>
+
+The Agent picker uses the Workbench theme. Hover to open, keep the pointer inside to choose, and move away to collapse; hovering preserves your current input focus. Click, touch, Arrow keys, Home/End, Enter and Escape remain available. It offers Codex CLI, Claude Code, OpenCode and Brainstorm Mix. Gemini, Qwen and GitHub Copilot entries are temporarily hidden; their existing integrations and saved data remain intact.
+
+Settings uses the same visible-agent list for backend commands, health and diagnostic warnings. Hidden legacy terminal defaults and the generic fallback are omitted. Node, Git, storage and server diagnostics remain visible, as do missing-installation warnings for the supported agents.
+
+OpenCode discovers saved top-level sessions across projects from the native SQLite metadata index, including sessions created outside Workbench. Discovery is read-only and cached using database and WAL changes: it does not launch OpenCode, scan complete transcripts or contact a model. Select a session to run the original `opencode -s <id>` in its original directory. New sessions receive a stable `ses_…` ID before launch; OpenCode persists the conversation when its native UI creates it. Only the selected session gets a PTY, and tabs share the same process. Stop exits that managed CLI process while OpenCode retains responsibility for its own background service and other sessions.
+
+Board, Graph, names, pins, icons, tags, summaries, favorite folders, new tabs, Prompts, saved Shell commands and the independent Shell work with OpenCode sessions. Working indicators reuse the existing output-driven, coalesced subscription and read only the native session's busy/idle timestamps. The question list reads only the selected session's user text; jumps are available when that question is in retained terminal scrollback. OpenCode's native scrolling and history controls stay available. Handoff delivery remains limited to Codex and Claude Code.
+
+Personal OpenCode Skills use `~/.config/opencode/skills/<name>/SKILL.md`, respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`. The same create/edit/delete checks and confirmations apply. Nothing is preinstalled. Session deletion requires confirmation and delegates to `opencode session delete <id>`, verifies removal and cleans Workbench metadata while preserving project directories and unrelated sessions. Native titles are never overwritten by Workbench aliases.
+
+The executable respects `OPENCODE_CLI_COMMAND`; the native database defaults to `$XDG_DATA_HOME/opencode/opencode.db` or `~/.local/share/opencode/opencode.db`, with `OPENCODE_DB` respected. OpenCode v2 is the tested target; basic metadata discovery also recognizes the older `session` table. No CLI install, upgrade, login change, auto-approval flag or extra provider API is added. Existing OpenCode authentication, providers, permissions and commands stay native.
+
+</details>
+
+<details>
 <summary>Codex CLI and Claude Code sessions</summary>
 
 `CODEX_CLI_COMMAND` can select a specific Codex executable. Workbench uses the same executable for session discovery and terminal resume.
@@ -284,6 +301,7 @@ npm run smoke:native
 npm run smoke:questions
 npm run smoke:graph
 npm run smoke:claude
+npm run smoke:opencode
 npm run smoke:handoffs
 npm run smoke:handoffs:claude
 ```
@@ -325,6 +343,8 @@ With the same browser configuration, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/stac
 `AGENT_WORKBENCH_BROWSER_CHECK=scripts/navigation-browser-check.mjs` checks Back/Forward, Board column scroll/search/tag restoration and reloads, session history, Graph group selection, backend changes, and leaving a pending session-open request without starting a hidden CLI.
 
 The Claude smoke check uses a mock CLI, temporary native transcripts and a separate store. With the browser configuration above, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/claude-browser-check.mjs npm run smoke:claude` also checks the session list, reloads, new tabs, question jumps, multiline input, Prompt Copy/Insert, Shell, Board, Graph, tags, folder selection and confirmed deletion.
+
+`npm run smoke:opencode` uses a fictional native SQLite database and mock executable in temporary directories. It checks read-only metadata discovery, database/WAL cache invalidation, a 5,003-session catalog, authenticated endpoints, lazy shared PTYs, exact native IDs and working directories, new/resumed sessions, private aliases, Board/Graph isolation, personal Skills, and confirmed deletion with descendant and failure handling. With the same browser configuration, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/opencode-browser-check.mjs npm run smoke:opencode` checks the themed picker, keyboard controls, reloads, creation, independent Shell, visible-view activity indicators and deletion. No model is called or personal profile changed. `npm run smoke:cli` also verifies SQLite discovery through the packaged gateway.
 
 For an optional real CLI test, set `AGENT_WORKBENCH_TEST_CLAUDE_MODEL` to an already installed local Ollama model and run `npm run smoke:claude:local`. It creates and removes a separate Claude profile and fictional project; it does not use your saved conversations or provider credentials. Add `AGENT_WORKBENCH_TEST_CLAUDE_FULLSCREEN=1` to exercise fullscreen rendering, and `AGENT_WORKBENCH_BROWSER_CHECK=scripts/claude-real-browser-check.mjs` for real browser input/navigation checks.
 

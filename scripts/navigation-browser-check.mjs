@@ -1,3 +1,4 @@
+import { selectAgent } from "./browser-agent.mjs";
 // Run through native-smoke.mjs with temporary native sessions and store data.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -93,7 +94,7 @@ try {
   phase = "settings and backend traversal preserve the Graph selection";
   await page.evaluate(() => [...document.querySelectorAll('.brand-actions button')].find((el) => el.textContent === 'Settings').click());
   await page.waitForFunction(() => new URL(location.href).searchParams.get('view') === 'settings'); await back(); await page.waitForSelector('.graph-stack-summary');
-  await page.select('[aria-label="Agent"]', 'claude'); await page.waitForFunction(() => new URL(location.href).searchParams.get('backend') === 'claude');
+  await selectAgent(page, 'claude'); await page.waitForFunction(() => new URL(location.href).searchParams.get('backend') === 'claude');
   await back(); await page.waitForSelector('.graph-stack-summary');
   await page.waitForFunction((value) => document.querySelector('[aria-label="Stack"]')?.value === value, {}, stackA);
   assert.equal(await page.$eval('[aria-label="Agent"]', (el) => el.value), 'codex'); assert.equal(new URL(page.url()).searchParams.get('tags'), tag);

@@ -1,4 +1,4 @@
-export type SkillBackendId = "codex" | "claude";
+export type SkillBackendId = "codex" | "claude" | "opencode";
 export type SkillScope = "personal" | "project";
 export const SKILL_CONTENT_LIMIT = 65536;
 export const SKILL_NAME_PATTERN = "^[a-z0-9]+(?:-[a-z0-9]+)*$";

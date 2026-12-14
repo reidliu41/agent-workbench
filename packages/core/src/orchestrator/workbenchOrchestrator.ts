@@ -88,6 +88,7 @@ import {
 } from "../integrations/codexSessions.js";
 import { deleteNativeCodexThread, listNativeCodexThreads, readNativeCodexThread, startNativeCodexThread } from "../integrations/codexRpc.js";
 import { listNativeCodexQuestions } from "../integrations/codexQuestions.js";
+import { deleteOpenCodeSession, findOpenCodeSession, listOpenCodeSessions, listOpenCodeSessionQuestions } from "../integrations/opencodeSessions.js";
 import {
   bridgeGeminiSessionToWorktree,
   listGeminiProjectSessionCandidates,
@@ -256,6 +257,7 @@ export class WorkbenchOrchestrator {
     if (!task) throw new Error("Session not found.");
     if (!task.agentSessionId) return { questions: [] };
     if (task.backendId === "claude") return { questions: await listClaudeSessionQuestions(task.agentSessionId) };
+    if (task.backendId === "opencode") return { questions: listOpenCodeSessionQuestions(task.agentSessionId) };
     if (task.backendId !== "codex") return { questions: [] };
     return { questions: await listNativeCodexQuestions(task.agentSessionId) };
   }
@@ -291,19 +293,26 @@ export class WorkbenchOrchestrator {
         }).map(decorate),
       };
     }
-    if (backendId === "claude") {
-      const native = await listClaudeSessions(refresh);
-      const byId = new Map(tasks.filter((task) => task.backendId === "claude" && task.agentSessionId).map((task) => [task.agentSessionId!, task]));
+    if (backendId === "claude" || backendId === "opencode") {
+      const backendName = backendId === "opencode" ? "OpenCode" : "Claude Code";
+      const native = backendId === "opencode" ? await listOpenCodeSessions(refresh) : await listClaudeSessions(refresh);
+      const byId = new Map(tasks.filter((task) => task.backendId === backendId && task.agentSessionId).map((task) => [task.agentSessionId!, task]));
+      if (backendId === "opencode") for (const session of native) {
+        const task = byId.get(session.id);
+        // An empty preallocated ID is pending until OpenCode first persists it.
+        // Once seen, a later native deletion must not recreate that conversation.
+        if (task?.agentSessionResumeMode === "new") byId.set(session.id, await this.updateTask({ ...task, agentSessionResumeMode: "resume", agentContextStatus: "resumed" }));
+      }
       const sessions: NativeCliSession[] = native.map((session) => ({
-        backendId: "claude", backendName: "Claude Code", id: session.id, cwd: session.cwd!,
+        backendId, backendName, id: session.id, cwd: session.cwd!,
         displayName: session.displayName, firstUserMessage: session.firstUserMessage,
         startTime: session.startTime, lastUpdated: session.lastUpdated, messageCount: session.messageCount,
         taskId: byId.get(session.id)?.id,
       }));
       const present = new Set(sessions.map((session) => session.id));
-      for (const task of tasks) if (task.backendId === "claude" && !present.has(task.agentSessionId ?? task.id) &&
+      for (const task of tasks) if (task.backendId === backendId && !present.has(task.agentSessionId ?? task.id) &&
         (task.workspaceKind !== "native" || task.agentSessionResumeMode === "new")) {
-        sessions.push({ backendId: "claude", backendName: "Claude Code", id: task.agentSessionId ?? task.id,
+        sessions.push({ backendId, backendName, id: task.agentSessionId ?? task.id,
           cwd: task.worktreePath ?? process.cwd(), displayName: task.title, firstUserMessage: task.prompt,
           startTime: task.createdAt, lastUpdated: task.updatedAt, messageCount: 0, taskId: task.id });
       }
@@ -346,9 +355,11 @@ export class WorkbenchOrchestrator {
     if (backendId !== BRAINSTORM_BACKEND_ID && !this.backends.has(backendId)) throw new Error("Backend not found.");
     const native = backendId === "codex" && input.sessionId ? await readNativeCodexThread(input.sessionId) : undefined;
     const claude = backendId === "claude" && input.sessionId ? await findClaudeSession(input.sessionId) : undefined;
+    const opencode = backendId === "opencode" && input.sessionId ? findOpenCodeSession(input.sessionId) : undefined;
     const saved = input.sessionId ? (await this.options.store.listTasks()).find((task) => task.backendId === backendId && task.agentSessionId === input.sessionId) : undefined;
     if (backendId === "claude" && input.sessionId && !claude && saved?.agentSessionResumeMode !== "new") throw new Error("Claude session not found. Refresh the session list.");
-    const cwd = resolve(native?.cwd ?? claude?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
+    if (backendId === "opencode" && input.sessionId && !opencode && saved?.agentSessionResumeMode !== "new") throw new Error("OpenCode session not found. Refresh the session list.");
+    const cwd = resolve(native?.cwd ?? claude?.cwd ?? opencode?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
     if (!(await stat(cwd)).isDirectory()) throw new Error(`Session directory is not a directory: ${cwd}`);
     const projects = await this.options.store.listProjects();
     const now = new Date().toISOString();
@@ -360,20 +371,20 @@ export class WorkbenchOrchestrator {
     }
     const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd) : undefined;
     const existing = saved ?? (thread ? (await this.options.store.listTasks()).find((task) => task.backendId === "codex" && task.agentSessionId === thread.id) : undefined);
-    const agentSessionId = thread?.id ?? claude?.id ?? existing?.agentSessionId ?? (usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
+    const agentSessionId = thread?.id ?? claude?.id ?? opencode?.id ?? existing?.agentSessionId ?? (backendId === "opencode" ? `ses_${randomUUID().replaceAll("-", "")}` : usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
     return this.updateTask({
       ...existing,
       id: existing?.id ?? randomUUID(),
       projectId: project.id,
       backendId,
-      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || claude?.displayName || existing?.title || "New session",
+      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || claude?.displayName || opencode?.displayName || existing?.title || "New session",
       prompt: existing?.prompt ?? "",
       status: existing?.status === "running" && this.activeTerminals.has(existing.id) ? "running" : "created",
       agentSessionId,
       agentSessionKind: agentSessionId ? "native-cli" : undefined,
       agentSessionOrigin: existing?.agentSessionOrigin ?? (input.sessionId ? "imported" : "new"),
-      agentSessionResumeMode: thread || claude ? "resume" : existing?.agentSessionResumeMode ?? "new",
-      agentContextStatus: thread || claude ? "resumed" : "new_process",
+      agentSessionResumeMode: thread || claude || opencode ? "resume" : existing?.agentSessionResumeMode ?? "new",
+      agentContextStatus: thread || claude || opencode ? "resumed" : "new_process",
       workspaceKind: "native",
       worktreePath: cwd,
       baseBranch: undefined,
@@ -787,9 +798,11 @@ export class WorkbenchOrchestrator {
     if (!project) {
       throw new Error("Project not found.");
     }
-    const backendIds: NativeCliBackendId[] = backendId ? [backendId] : ["gemini-acp", "codex", "claude", "qwen", "copilot"];
+    const backendIds: NativeCliBackendId[] = backendId ? [backendId] : ["gemini-acp", "codex", "claude", "opencode", "qwen", "copilot"];
     const groups = await Promise.all(
       backendIds.map(async (id) => {
+        if (id === "opencode") return (await listOpenCodeSessions()).filter((session) => resolve(session.cwd) === resolve(project.path))
+          .map((session): NativeCliProjectSession => ({ ...session, backendId: "opencode", backendName: "OpenCode" }));
         if (id === "gemini-acp") {
           return (await listGeminiProjectSessions(project.path)).map((session): NativeCliProjectSession => ({
             backendId: "gemini-acp",
@@ -861,6 +874,7 @@ export class WorkbenchOrchestrator {
     if (!nativeSession) {
       throw new Error(`${nativeCliBackendName(backendId)} session not found: ${sessionId}`);
     }
+    if (backendId === "opencode") return this.openNativeSession({ backendId, sessionId });
     return this.createSession({
       agentSessionId: nativeSession.id,
       backendId,
@@ -1527,6 +1541,16 @@ export class WorkbenchOrchestrator {
     const deletedTaskIds = await this.options.store.deleteNativeSessions("claude", [sessionId]);
     for (const id of deletedTaskIds) { this.clearQueuedTurns(id); this.activeTurns.delete(id); }
     return { deletedSessionIds: [sessionId], deletedTaskIds };
+  }
+
+  async deleteNativeOpenCodeSession(sessionId: string): Promise<DeleteNativeCliSessionResponse> {
+    const session = findOpenCodeSession(sessionId);
+    const saved = (await this.options.store.listTasks()).find((task) => task.backendId === "opencode" && task.agentSessionId === sessionId);
+    if (!session && saved?.agentSessionResumeMode !== "new") throw new Error("OpenCode session not found. Refresh the session list.");
+    const deletedSessionIds = session ? await deleteOpenCodeSession(sessionId) : [sessionId];
+    const deletedTaskIds = await this.options.store.deleteNativeSessions("opencode", deletedSessionIds);
+    for (const id of deletedTaskIds) { this.clearQueuedTurns(id); this.activeTurns.delete(id); }
+    return { deletedSessionIds, deletedTaskIds };
   }
 
   async listSessionBranches(taskId: string): Promise<SessionBranchListResponse> {
@@ -5033,7 +5057,7 @@ function isCopilotBackendId(backendId: string): boolean {
 }
 
 function isNativeCliBackendId(backendId: string): boolean {
-  return isGeminiBackendId(backendId) || isCodexBackendId(backendId) || isClaudeBackendId(backendId) || isQwenBackendId(backendId) || isCopilotBackendId(backendId);
+  return backendId === "opencode" || isGeminiBackendId(backendId) || isCodexBackendId(backendId) || isClaudeBackendId(backendId) || isQwenBackendId(backendId) || isCopilotBackendId(backendId);
 }
 
 function usesPreallocatedNativeSessionId(backendId: string): boolean {
@@ -5059,6 +5083,7 @@ function sanitizeQwenCwd(cwd: string): string {
 }
 
 function nativeCliBackendName(backendId: NativeCliBackendId): string {
+  if (backendId === "opencode") return "OpenCode";
   if (backendId === "gemini-acp") {
     return "Gemini CLI";
   }

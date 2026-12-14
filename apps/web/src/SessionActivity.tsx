@@ -24,7 +24,7 @@ const ActivityContext = createContext(inactive);
 export function SessionActivityProvider({ backendId, token, children }: { backendId: string; token: string; children: React.ReactNode }): React.JSX.Element {
   const store = useMemo(activityStore, [backendId]);
   useEffect(() => {
-    if (backendId !== "codex" && backendId !== "claude") return;
+    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode") return;
     let disposed = false, socket: WebSocket | undefined, retry: number | undefined, failures = 0;
     const connect = () => {
       if (disposed) return;

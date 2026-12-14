@@ -1,3 +1,4 @@
+import { selectAgent } from "./browser-agent.mjs";
 // Isolated fictional catalogs and browser preferences; never use a real agent.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -114,11 +115,11 @@ try {
     // real profile while checking that changing providers cannot mix settings.
     const otherKey = 'agent-workbench.card-details.v1.sidebar.claude';
     await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ expanded: true, overrides: {} })), otherKey);
-    await page.select('[aria-label="Agent"]', 'claude');
+    await selectAgent(page, 'claude');
     await page.waitForFunction(() => new URL(location.href).searchParams.get('backend') === 'claude');
     await page.waitForFunction(() => document.querySelector('.native-session-list-tools small')?.textContent === '0 sessions');
     assert.equal(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).expanded, otherKey), true);
-    await page.select('[aria-label="Agent"]', backend); await page.waitForSelector(card(first.id));
+    await selectAgent(page, backend); await page.waitForSelector(card(first.id));
     assert.equal(await visible(`${row(first.id)} time`), true); await allCollapsed('.session-board-card', true);
   }
 

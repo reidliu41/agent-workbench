@@ -19,6 +19,7 @@ import type {
   DirectoryBrowserResponse,
 } from "@agent-workbench/protocol";
 import { SessionBoard } from "./SessionBoard";
+import { AgentSelector, isVisibleAgent } from "./AgentSelector";
 import { matchesSessionTags, SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { useSessionSearch } from "./useSessionSearch";
 import { SessionActivityProvider, SessionActivityIcon } from "./SessionActivity";
@@ -277,7 +278,7 @@ function App(): React.JSX.Element {
     try {
       const task = await api<Task>("/api/native-sessions/open", {
         method: "POST",
-        body: JSON.stringify(["codex", "claude"].includes(session.backendId)
+        body: JSON.stringify(["codex", "claude", "opencode"].includes(session.backendId)
           ? { backendId: session.backendId, sessionId: session.id }
           : { backendId: session.backendId, taskId: session.taskId }),
       });
@@ -410,7 +411,6 @@ function App(): React.JSX.Element {
   const visibleSessions = [...sessionSearch].sort((left, right) => Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)));
   const boardSessions = visibleSessions.filter((session) => matchesSessionTags(session.id, organization.graph.sessionTags, selectedTags));
   const menuSession = sessionMenu ? sessions.find((session) => session.backendId === sessionMenu.backendId && session.id === sessionMenu.sessionId) : undefined;
-  const choices = backends.filter((backend) => ["codex", "claude", "gemini-acp", "qwen", "copilot", "brainstorm-mix"].includes(backend.id));
   const selectedSession = selectedTask ? sessions.find((session) => session.id === selectedTask.agentSessionId || session.taskId === selectedTask.id) : undefined;
   const taskMatchesRoute = Boolean(sessionId && selectedTask?.backendId === backendId && (selectedTask.agentSessionId === sessionId || selectedTask.id === sessionId));
   const activeTask = view !== "session" || taskMatchesRoute ? selectedTask : undefined;
@@ -448,9 +448,7 @@ function App(): React.JSX.Element {
         </div>
         <section className="native-session-browser">
           <h2>Sessions</h2>
-          <select aria-label="Agent" className="agent-select" onChange={(event) => changeBackend(event.target.value)} value={backendId}>
-            {choices.length > 0 ? choices.map((backend) => <option key={backend.id} value={backend.id}>{backend.name}</option>) : <option value="codex">Codex CLI</option>}
-          </select>
+          <AgentSelector backends={backends} onChange={changeBackend} value={backendId} />
           <input aria-label="Search sessions" className="session-search" maxLength={SEARCH_QUERY_LIMIT} onChange={(event) => setSearch(event.target.value)} placeholder="Search sessions…" title="Search names, folders, IDs and available message previews" type="search" value={search} />
           <div className="native-session-list-tools">
             <small>{loading ? "Loading sessions…" : `${visibleSessions.length} sessions`}</small>
@@ -557,6 +555,16 @@ function SettingsWorkspace({
   doctorRunning: boolean;
   onRefresh: () => void;
 }): React.JSX.Element {
+  const visibleBackends = backends.filter((backend) => isVisibleAgent(backend.id));
+  const commands = config?.backendCommands.filter((backend) => isVisibleAgent(backend.id)) ?? [];
+  const hiddenCommands = new Set(config?.backendCommands.filter((backend) => !isVisibleAgent(backend.id)).map((backend) => backend.command));
+  // Preserve prerequisite checks and commands shared with a visible agent.
+  for (const name of ["node", "git", ...commands.map((backend) => backend.command)]) hiddenCommands.delete(name);
+  const hiddenBackends = backends.filter((backend) => !isVisibleAgent(backend.id));
+  const visibleDoctor = doctor ? { ...doctor,
+    checks: doctor.checks.filter((check) => !hiddenCommands.has(check.name)),
+    warnings: doctor.warnings.filter((warning) => !hiddenBackends.some((backend) => warning.startsWith(`${backend.name} `))),
+  } : undefined;
   return (
     <div className="settings-workspace">
       <section className="settings-main">
@@ -576,7 +584,7 @@ function SettingsWorkspace({
             <SettingCard label="Token" value={config.security.tokenSource} detail={config.security.tokenSource === "environment" ? "AGENT_WORKBENCH_TOKEN" : "Generated for this server process"} />
             <SettingCard label="Storage" value={config.storage.type} detail={config.storage.path} />
             <SettingCard label="Worktrees" value="Root" detail={config.worktrees.root} />
-            <SettingCard label="Terminal" value={config.terminal.command} detail="AGENT_WORKBENCH_TERMINAL_COMMAND" />
+            {commands.some((backend) => backend.command === config.terminal.command) ? <SettingCard label="Terminal" value={config.terminal.command} detail="AGENT_WORKBENCH_TERMINAL_COMMAND" /> : null}
           </div>
         ) : (
           <p className="empty">Refresh to load runtime configuration.</p>
@@ -586,7 +594,7 @@ function SettingsWorkspace({
           <section className="settings-section">
             <h3>Backend Commands</h3>
             <div className="settings-list">
-              {config.backendCommands.map((backend) => (
+              {commands.map((backend) => (
                 <div key={backend.id}>
                   <strong>{backend.label}</strong>
                   <code>{backend.command}</code>
@@ -600,9 +608,9 @@ function SettingsWorkspace({
 
       <aside className="settings-side">
         <h2>Backend Health</h2>
-        <BackendHealthPanel backends={backends} />
+        <BackendHealthPanel backends={visibleBackends} />
         <h2>Runtime Health</h2>
-        {doctor ? <SystemDoctorPanel doctor={doctor} /> : <p className="empty">Refresh to run doctor and verify prerequisites.</p>}
+        {visibleDoctor ? <SystemDoctorPanel doctor={visibleDoctor} /> : <p className="empty">Refresh to run doctor and verify prerequisites.</p>}
       </aside>
     </div>
   );

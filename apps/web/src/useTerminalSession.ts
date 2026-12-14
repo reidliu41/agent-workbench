@@ -285,7 +285,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         if (event.type === "keydown") terminal.scrollToBottom();
         return false;
       }
-      if (channel !== "terminal" || !["codex", "claude"].includes(task.backendId) || event.key !== "Enter" ||
+      if (channel !== "terminal" || !["codex", "claude", "opencode"].includes(task.backendId) || event.key !== "Enter" ||
           !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return true;
       // Legacy terminal encoding loses Shift on Enter. Codex accepts CSI-u's
       // Shift+Enter; Claude accepts Ctrl+J as an unsubmitted newline.

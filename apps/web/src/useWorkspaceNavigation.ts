@@ -22,7 +22,7 @@ function readRoute(): WorkspaceRoute {
   const backend = params.get("backend");
   const view = params.get("view"), previous = params.get("returnView");
   return {
-    backendId: backend && ["codex", "claude", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"].includes(backend) ? backend : window.localStorage.getItem("agent-workbench-native-backend") || "codex",
+    backendId: backend && ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"].includes(backend) ? backend : window.localStorage.getItem("agent-workbench-native-backend") || "codex",
     view: view === "settings" || view === "board" || view === "graph" ? view : "session",
     sessionId: params.get("session") || undefined,
     stackId: params.get("stack") || undefined,
