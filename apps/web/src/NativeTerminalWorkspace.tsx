@@ -94,7 +94,7 @@ export default function NativeTerminalWorkspace({
   }, [shellWidth]);
 
   useEffect(() => {
-    if (!questionsOpen || !["codex", "claude"].includes(task.backendId)) return;
+    if (!questionsOpen || !["codex", "claude", "opencode"].includes(task.backendId)) return;
     const controller = new AbortController();
     let timer: number | undefined;
     async function refresh(): Promise<void> {
@@ -185,7 +185,7 @@ export default function NativeTerminalWorkspace({
               task={task}
               token={token}
             />
-            {["codex", "claude"].includes(task.backendId) ? (
+            {["codex", "claude", "opencode"].includes(task.backendId) ? (
               <SkillLibrary task={task} token={token} />
             ) : null}
             <PromptLibrary
@@ -271,7 +271,7 @@ export default function NativeTerminalWorkspace({
             />
             <TerminalQuestionNavigator
               actions={<TerminalZoomControls setZoom={setZoom} zoom={zoom} />}
-              enabled={["codex", "claude"].includes(task.backendId)}
+              enabled={["codex", "claude", "opencode"].includes(task.backendId)}
               error={questionsError}
               loading={questionsLoading}
               onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false}

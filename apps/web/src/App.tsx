@@ -428,7 +428,7 @@ export function App(): React.JSX.Element {
       const opened = await api<Task>("/api/native-sessions/open", {
         method: "POST",
         body: JSON.stringify(
-          ["codex", "claude"].includes(session.backendId)
+          ["codex", "claude", "opencode"].includes(session.backendId)
             ? { backendId: session.backendId, sessionId: session.id }
             : { backendId: session.backendId, taskId: session.taskId },
         ),
@@ -669,9 +669,6 @@ export function App(): React.JSX.Element {
           session.backendId === sessionMenu.backendId && session.id === sessionMenu.sessionId,
       )
     : undefined;
-  const choices = backends.filter((backend) =>
-    ["codex", "claude", "gemini-acp", "qwen", "copilot", "brainstorm-mix"].includes(backend.id),
-  );
   const selectedSession = selectedTask
     ? sessions.find(
         (session) =>
@@ -714,7 +711,7 @@ export function App(): React.JSX.Element {
       ) : (
         <Sidebar
           backendId={backendId}
-          choices={choices}
+          backends={backends}
           creating={creating}
           loading={loading}
           onChangeBackend={changeBackend}

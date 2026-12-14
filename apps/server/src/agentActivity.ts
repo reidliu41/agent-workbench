@@ -16,7 +16,7 @@ export class AgentActivity {
   private working = false;
   private disposed = false;
 
-  constructor(private readonly screen: Terminal, private readonly changed: (working: boolean) => void) {}
+  constructor(private readonly screen: Terminal, private readonly changed: (working: boolean) => void, private readonly nativeWorking?: () => boolean) {}
 
   output(): void {
     if (this.disposed || this.timer) return;
@@ -32,7 +32,7 @@ export class AgentActivity {
         if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
         else lines.push(text);
       }
-      this.update(nativeAgentWorking(lines));
+      this.update(this.nativeWorking ? !lines.some((line) => approvalLine.test(line)) && this.nativeWorking() : nativeAgentWorking(lines));
     }, 250);
     this.timer.unref();
   }

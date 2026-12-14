@@ -1,3 +1,4 @@
+import { selectAgent } from "./browser-agent.mjs";
 import assert from "node:assert/strict";
 import { readFile, appendFile, writeFile } from "node:fs/promises";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
@@ -206,10 +207,10 @@ try {
   assert.equal((await queue()).length, manualBefore + 1);
   if (backendId === 'claude') {
     phase = 'provider switch keeps handoff histories isolated';
-    await page.select('select[aria-label="Agent"]', 'codex');
-    await page.waitForFunction(() => document.querySelector('select[aria-label="Agent"]')?.value === 'codex' && !document.querySelector('.handoff-inbox'));
+    await selectAgent(page, 'codex');
+    await page.waitForFunction(() => document.querySelector('[aria-label="Agent"]')?.value === 'codex' && !document.querySelector('.handoff-inbox'));
     assert.equal(await page.$('.handoff-dialog'), null);
-    await page.select('select[aria-label="Agent"]', 'claude');
+    await selectAgent(page, 'claude');
     await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`); await page.waitForNetworkIdle({ idleTime: 250 });
     assert.equal(await page.$('.handoff-dialog'), null, 'switching back must not reopen old reviews');
     assert.equal((await queue()).length, manualBefore + 1, 'provider switches never send handoffs');

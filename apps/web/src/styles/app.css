@@ -465,13 +465,92 @@
     font-size: 13px;
     font-weight: 650;
   }
-  .session-search,
-  .agent-select {
+  .session-search {
     flex: 0 0 auto;
     min-height: 34px;
     margin: 0;
     padding: 6px 9px;
     font-size: 12px;
+  }
+  /* Themed agent picker: hover opens the menu without stealing terminal
+     input focus; pointer, keyboard and touch remain fully supported. */
+  .agent-selector {
+    position: relative;
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+  button.agent-select {
+    justify-content: space-between;
+    width: 100%;
+    min-height: 34px;
+    margin: 0;
+    padding: 6px 9px;
+    border-color: var(--aw-border);
+    background: var(--aw-field);
+    color: var(--aw-text);
+    font-size: 12px;
+    font-weight: 550;
+    text-align: left;
+  }
+  button.agent-select:hover,
+  button.agent-select[aria-expanded="true"] {
+    border-color: var(--aw-border-hover);
+    background: var(--aw-control-hover);
+  }
+  .agent-selector-options {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 240;
+    padding: 5px;
+    border: 1px solid var(--aw-border);
+    border-radius: var(--ux-radius-md);
+    background: linear-gradient(155deg, var(--aw-elevated), var(--aw-panel));
+    box-shadow: var(--shadow-lg);
+  }
+  /* Invisible hover bridge keeps the menu open between trigger and options. */
+  .agent-selector-options::before {
+    content: "";
+    position: absolute;
+    top: -7px;
+    left: 0;
+    right: 0;
+    height: 7px;
+  }
+  .agent-selector-options > button {
+    display: flex;
+    width: 100%;
+    justify-content: flex-start;
+    min-height: 32px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--ux-radius-sm);
+    background: transparent;
+    color: var(--aw-text);
+    font-size: 12px;
+    font-weight: 550;
+  }
+  .agent-selector-options > button:not([aria-disabled="true"]):hover,
+  .agent-selector-options > button:focus-visible {
+    background: var(--aw-list-hover);
+    outline-offset: -1px;
+  }
+  .agent-selector-options > button[aria-selected="true"] {
+    color: var(--aw-accent);
+  }
+  .agent-selector-options .agent-selector-check {
+    display: inline-flex;
+    flex: 0 0 14px;
+    width: 14px;
+    color: var(--aw-accent);
+  }
+  .agent-selector-options > button[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.55;
   }
   .native-session-list-tools {
     display: flex;

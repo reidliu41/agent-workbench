@@ -3,6 +3,7 @@ import { SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { MadronisLogoMark } from "@madronis/icons";
 import { Columns3, Command, Network, Plus, RefreshCw, Settings } from "lucide-react";
 import type React from "react";
+import { AgentSelector } from "../components/AgentSelector";
 import { PinIcon, SessionActionButton, type SessionMenuHandler } from "../SessionActions";
 import { SessionActivityIcon } from "../SessionActivity";
 import { type SessionCardDetails, SessionCardDetailsButton } from "../SessionCardDetails";
@@ -12,7 +13,7 @@ import type { WorkspaceView } from "../useWorkspaceNavigation";
 
 export interface SidebarProps {
   backendId: string;
-  choices: BackendStatus[];
+  backends: BackendStatus[];
   creating: boolean;
   loading: boolean;
   onChangeBackend: (backendId: string) => void;
@@ -37,7 +38,7 @@ export interface SidebarProps {
 
 export function Sidebar({
   backendId,
-  choices,
+  backends,
   creating,
   loading,
   onChangeBackend,
@@ -119,22 +120,7 @@ export function Sidebar({
 
       <section className="native-session-browser">
         <h2>Sessions</h2>
-        <select
-          aria-label="Agent"
-          className="agent-select"
-          onChange={(event) => onChangeBackend(event.target.value)}
-          value={backendId}
-        >
-          {choices.length > 0 ? (
-            choices.map((backend) => (
-              <option key={backend.id} value={backend.id}>
-                {backend.name}
-              </option>
-            ))
-          ) : (
-            <option value="codex">Codex CLI</option>
-          )}
-        </select>
+        <AgentSelector backends={backends} onChange={onChangeBackend} value={backendId} />
         <input
           aria-label="Search sessions"
           className="session-search"

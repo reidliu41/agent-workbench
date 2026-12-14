@@ -34,9 +34,16 @@ function readRoute(): WorkspaceRoute {
   return {
     backendId:
       backend &&
-      ["codex", "claude", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"].includes(
-        backend,
-      )
+      [
+        "codex",
+        "claude",
+        "opencode",
+        "gemini",
+        "gemini-acp",
+        "qwen",
+        "copilot",
+        "brainstorm-mix",
+      ].includes(backend)
         ? backend
         : window.localStorage.getItem("agent-workbench-native-backend") || "codex",
     view: view === "settings" || view === "board" || view === "graph" ? view : "session",

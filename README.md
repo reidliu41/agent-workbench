@@ -224,6 +224,19 @@ The installer checks existing executable names, refuses to overwrite unrelated c
 ## Features
 
 <details>
+<summary>OpenCode native sessions and themed agent picker</summary>
+
+`OPENCODE_CLI_COMMAND` selects the OpenCode executable, `OPENCODE_CONFIG_DIR` its native profile, and `OPENCODE_DB` its session database. Workbench reads only the native metadata index (an SQLite catalog) for discovery; it never launches a CLI to list sessions, never scans transcripts, and never migrates the native database. Catalog reads are cached and invalidated by file metadata, so large session stores stay fast.
+
+Opening a session resumes its original ID in its original working directory. Creating one preallocates a stable `ses_…` ID and starts OpenCode with `-s`. The live working indicator uses OpenCode's own busy/idle metadata, only read when the terminal produces output. Native permissions, prompts and logins stay inside OpenCode. OpenCode sessions support the Board, Stacks, dependencies, tags, Workbench names/icons/pins, Question navigation, personal Skills, an independent Shell, and confirmed native deletion (including recorded subagent history) that preserves the project directory.
+
+The Agent picker uses the Workbench theme. Hover to open, keep the pointer inside to choose, and move away to collapse; hovering preserves your current input focus. Click, touch, Arrow keys, Home/End, Enter and Escape remain available. It offers Codex CLI, Claude Code, OpenCode and Brainstorm Mix. Gemini, Qwen and GitHub Copilot entries are temporarily hidden; their existing integrations and saved data remain intact.
+
+Settings uses the same visible-agent list for backend commands, health and diagnostic warnings. Hidden legacy terminal defaults and the generic fallback are omitted. Node, Git, storage and server diagnostics remain visible, as do missing-installation warnings for the supported agents.
+
+</details>
+
+<details>
 <summary>Codex CLI and Claude Code sessions</summary>
 
 `CODEX_CLI_COMMAND` can select a specific Codex executable. Workbench uses the same executable for session discovery and terminal resume.

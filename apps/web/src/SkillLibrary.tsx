@@ -848,7 +848,9 @@ export function SkillLibrary({ task, token }: { task: Task; token: string }): Re
                     skills and chooses relevant ones from their descriptions.{" "}
                     {task.backendId === "claude"
                       ? "If a new skill is missing, run /reload-skills."
-                      : "If autocomplete is stale, open /skills → Enable/Disable Skills, then close the menu with Esc to reload. No skill needs toggling."}
+                      : task.backendId === "opencode"
+                        ? "OpenCode discovers personal skills automatically for new turns."
+                        : "If autocomplete is stale, open /skills → Enable/Disable Skills, then close the menu with Esc to reload. No skill needs toggling."}
                     {catalog?.skipped ? (
                       <span>
                         {catalog.skipped} linked or unsupported entries are managed outside this
@@ -887,8 +889,12 @@ export function SkillLibrary({ task, token }: { task: Task; token: string }): Re
           title={deleting.title}
         >
           <p>
-            {task.backendId === "codex" ? "Codex CLI" : "Claude Code"} ·{" "}
-            {deleting.scope === "personal" ? "Personal" : "Project"} · {deleting.name}
+            {task.backendId === "codex"
+              ? "Codex CLI"
+              : task.backendId === "opencode"
+                ? "OpenCode"
+                : "Claude Code"}{" "}
+            · {deleting.scope === "personal" ? "Personal" : "Project"} · {deleting.name}
           </p>
           <strong>Location</strong>
           <code>{deletion?.directory ?? deleting.path.replace(/[\\/]SKILL\.md$/, "")}</code>

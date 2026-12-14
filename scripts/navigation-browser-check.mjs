@@ -1,6 +1,7 @@
 // Run through native-smoke.mjs with temporary native sessions and store data.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { selectAgent } from "./browser-agent.mjs";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
 const { base, token, statePath } = JSON.parse(process.argv[2]);
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -93,7 +94,7 @@ try {
   phase = "settings and backend traversal preserve the Graph selection";
   await page.evaluate(() => [...document.querySelectorAll('.brand-actions button')].find((el) => el.textContent === 'Settings').click());
   await page.waitForFunction(() => new URL(location.href).searchParams.get('view') === 'settings'); await back(); await page.waitForSelector('.graph-stack-summary');
-  await page.select('[aria-label="Agent"]', 'claude'); await page.waitForFunction(() => new URL(location.href).searchParams.get('backend') === 'claude');
+  await selectAgent(page, 'claude'); await page.waitForFunction(() => new URL(location.href).searchParams.get('backend') === 'claude');
   await back(); await page.waitForSelector('.graph-stack-summary');
   await page.waitForFunction((value) => document.querySelector('[aria-label="Stack"]')?.value === value, {}, stackA);
   assert.equal(await page.$eval('[aria-label="Agent"]', (el) => el.value), 'codex'); assert.equal(new URL(page.url()).searchParams.get('tags'), tag);

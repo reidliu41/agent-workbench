@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -14,6 +15,7 @@ const manifest = JSON.parse(await readFile(join(repository, "package.json"), "ut
 const root = await mkdtemp(join(tmpdir(), "aw-cli-smoke-")), home = join(root, "home"), bin = join(root, "bin"), config = join(root, "user config % sample");
 const statePath = join(root, "systemctl-state.json"), envPath = join(home, ".agent-workbench/gateway-service.env"), unitPath = join(config, "systemd/user/agent-workbench.service");
 const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: config, PATH: bin + ":" + process.env.PATH, CLAUDE_CONFIG_DIR: join(root, "claude-profile"), CODEX_HOME: join(root, "codex-profile"), AGENT_WORKBENCH_STORE_PATH: join(root, "private-data/store.json"), AGENT_WORKBENCH_TEST_SYSTEMCTL_STATE: statePath };
+env.OPENCODE_DB = join(root, "opencode.db"); env.OPENCODE_CLI_COMMAND = join(bin, "unavailable-opencode");
 delete env.AGENT_WORKBENCH_TOKEN; delete env.AGENT_WORKBENCH_HOST; delete env.AGENT_WORKBENCH_PORT;
 const command = async (args, success = true, name = "aw") => {
   try {
@@ -33,6 +35,12 @@ async function freePort() {
 let foreign;
 try {
   await mkdir(home); await mkdir(bin);
+  // Exercise the native SQLite binding from the packaged CLI, not just tsx.
+  assert.equal(manifest.dependencies["better-sqlite3"], "^12.9.0");
+  const native = new Database(env.OPENCODE_DB);
+  native.exec("CREATE TABLE session_v2(id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER)");
+  native.prepare("INSERT INTO session_v2 VALUES(?,?,?,?,?)").run("ses_packagedsample", root, "Fictional packaged session", 1700000000000, 1700000000000);
+  native.close();
   await copyFile(new URL("./fixtures/systemctl.mjs", import.meta.url), join(bin, "systemctl")); await chmod(join(bin, "systemctl"), 0o755);
   for (const name of ["aw", "agent-workbench"]) {
     assert.equal(manifest.bin[name], "dist/cli/index.js");
@@ -49,6 +57,9 @@ try {
     const port = await freePort();
     assert.match((await command(["start", "--host", "127.0.0.1", "--port", String(port)])).stdout, /active/);
     const first = await state(), saved = await variables();
+    const nativeCatalog = await fetch(`http://127.0.0.1:${port}/api/native-sessions?backendId=opencode`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } });
+    assert.equal(nativeCatalog.status, 200, await nativeCatalog.clone().text());
+    assert.equal((await nativeCatalog.json()).sessions[0].id, "ses_packagedsample");
     assert.ok(first.pid > 0); assert.equal(first.starts, 1);
     assert.ok(saved.AGENT_WORKBENCH_TOKEN); assert.equal(saved.AGENT_WORKBENCH_PORT, String(port));
     assert.equal((await lstat(envPath)).mode & 0o077, 0);

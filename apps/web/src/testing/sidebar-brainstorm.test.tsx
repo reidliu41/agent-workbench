@@ -39,7 +39,7 @@ describe("Sidebar", () => {
     const { container } = render(
       <Sidebar
         backendId="codex"
-        choices={[
+        backends={[
           { id: "codex", name: "Codex CLI", kind: "codex", available: true, capabilities: [] },
         ]}
         creating={false}

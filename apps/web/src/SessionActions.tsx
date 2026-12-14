@@ -358,7 +358,7 @@ export function SessionActionsMenu({
             {detailsExpanded ? "Collapse card" : "Expand card"}
           </Button>
         ) : null}
-        {["codex", "claude"].includes(session.backendId) ? (
+        {["codex", "claude", "opencode"].includes(session.backendId) ? (
           <Button
             className={`session-delete-action ${menuItemClass} mt-1 rounded-t-none border-t border-[var(--aw-divider)] text-[var(--aw-danger)]`}
             disabled={busy}
@@ -397,7 +397,7 @@ export function SessionActionsMenu({
           <header>
             <h2 id="session-action-title">
               {mode === "delete"
-                ? `Delete ${session.backendId === "claude" ? "Claude" : "Codex"} session?`
+                ? `Delete ${session.backendId === "opencode" ? "OpenCode" : session.backendId === "claude" ? "Claude" : "Codex"} session?`
                 : mode === "rename"
                   ? "Rename session"
                   : "Edit session icon"}
@@ -431,8 +431,12 @@ export function SessionActionsMenu({
                   ) : null}
                   <p>
                     This permanently deletes the original{" "}
-                    {session.backendId === "claude" ? "Claude" : "Codex"} conversation and its
-                    recorded subagent history. This cannot be undone.
+                    {session.backendId === "opencode"
+                      ? "OpenCode"
+                      : session.backendId === "claude"
+                        ? "Claude"
+                        : "Codex"}{" "}
+                    conversation and its recorded subagent history. This cannot be undone.
                   </p>
                 </div>
               ) : mode === "rename" ? (

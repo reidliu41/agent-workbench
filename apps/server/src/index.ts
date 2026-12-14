@@ -37,8 +37,8 @@ import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol"
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { EventBus, GitClient, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, sanitizedChildEnv, tokenMatches } from "@agent-workbench/core";
-import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
+import { EventBus, GitClient, OPENCODE_SESSION_ID, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, openCodeSessionWorking, sanitizedChildEnv, tokenMatches } from "@agent-workbench/core";
+import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
   SavePromptRequest,
@@ -124,7 +124,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     store,
     git: new GitClient(),
     eventBus,
-    backends: [new GeminiAcpBackend(), new GeminiBackend(), new CodexTerminalBackend(), new ClaudeTerminalBackend(), new QwenTerminalBackend(), new CopilotTerminalBackend(), new GenericPtyBackend()],
+    backends: [new GeminiAcpBackend(), new GeminiBackend(), new CodexTerminalBackend(), new ClaudeTerminalBackend(), new OpenCodeTerminalBackend(), new QwenTerminalBackend(), new CopilotTerminalBackend(), new GenericPtyBackend()],
     worktreeRoot,
   });
   await orchestrator.init();
@@ -174,7 +174,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1 },
+    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1 },
   }));
 
   app.get("/api/storage/status", async () => store.health());
@@ -207,6 +207,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         id: "claude",
         label: "Claude Code terminal",
       },
+      { command: process.env.OPENCODE_CLI_COMMAND ?? "opencode", envVar: "OPENCODE_CLI_COMMAND", id: "opencode", label: "OpenCode terminal" },
       {
         command: process.env.QWEN_CODE_COMMAND ?? "qwen",
         envVar: "QWEN_CODE_COMMAND",
@@ -251,19 +252,20 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   }));
 
   app.get("/api/system/doctor", async (): Promise<SystemDoctorResponse> => {
-    const [node, git, gemini, codex, claude, qwen, copilot, storage] = await Promise.all([
+    const [node, git, gemini, codex, claude, opencode, qwen, copilot, storage] = await Promise.all([
       checkCommand("node", ["-v"]),
       checkCommand("git", ["--version"]),
       checkCommand(process.env.GEMINI_CLI_COMMAND ?? "gemini", ["--version"]),
       checkCommand(process.env.CODEX_CLI_COMMAND ?? "codex", ["--version"]),
       checkCommand(process.env.CLAUDE_CODE_COMMAND ?? "claude", ["--version"]),
+      checkCommand(process.env.OPENCODE_CLI_COMMAND ?? "opencode", ["--version"]),
       checkCommand(process.env.QWEN_CODE_COMMAND ?? "qwen", ["--version"]),
       checkCommand(process.env.COPILOT_CLI_COMMAND ?? "copilot", ["--version"]),
       store.health(),
     ]);
     const usesJsonStore = extname(storage.path).toLowerCase() === ".json";
     return {
-      checks: [node, git, gemini, codex, claude, qwen, copilot],
+      checks: [node, git, gemini, codex, claude, opencode, qwen, copilot],
       host,
       port,
       storage: {
@@ -278,6 +280,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         gemini.ok ? undefined : "Gemini CLI is not available; structured Gemini ACP sessions will not work until it is installed and authenticated.",
         codex.ok ? undefined : "Codex CLI is not available; Codex terminal sessions will not work until it is installed and authenticated.",
         claude.ok ? undefined : "Claude Code is not available; Claude terminal sessions will not work until it is installed and authenticated.",
+        opencode.ok ? undefined : "OpenCode is not available; OpenCode terminal sessions will not work until it is installed and authenticated.",
         qwen.ok ? undefined : "Qwen Code is not available; Qwen terminal sessions will not work until it is installed and authenticated.",
         copilot.ok ? undefined : "GitHub Copilot CLI is not available; Copilot terminal sessions will not work until it is installed and authenticated.",
       ].filter((warning): warning is string => Boolean(warning)),
@@ -553,7 +556,21 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return result;
   });
 
-  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
+  app.delete("/api/native-sessions/opencode/:sessionId", {
+    schema: {
+      params: { type: "object", required: ["sessionId"], properties: { sessionId: { type: "string", pattern: "^ses_[a-zA-Z0-9]{1,128}$" } } },
+      body: { type: "object", required: ["confirmedSessionId"], additionalProperties: false, properties: { confirmedSessionId: { type: "string" } } },
+    },
+  }, async (request, reply) => {
+    const { sessionId } = request.params as { sessionId: string };
+    const { confirmedSessionId } = request.body as { confirmedSessionId: string };
+    if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
+    const result = await orchestrator.deleteNativeOpenCodeSession(sessionId);
+    for (const id of result.deletedTaskIds) { terminals.stop(id); terminals.stopProjectShell(id); }
+    return result;
+  });
+
+  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
   app.get("/api/session-graph", {
     schema: { querystring: { type: "object", required: ["backendId"], properties: { backendId: boardBackendSchema } } },
   }, async (request) => store.getSessionGraph((request.query as { backendId: string }).backendId));
@@ -1271,7 +1288,7 @@ class TerminalManager {
   }
 
   watchActivity(socket: TerminalSocket, backendId?: string): void {
-    if (backendId !== "codex" && backendId !== "claude") return;
+    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode") return;
     this.activitySubscribers.set(socket, backendId);
     this.send(socket, this.activitySnapshot(backendId));
   }
@@ -1280,7 +1297,7 @@ class TerminalManager {
     const activity: SessionActivity[] = [];
     for (const handle of this.sessions.values()) {
       if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || handle.task.backendId !== backendId) continue;
-      if (backendId === "codex" || backendId === "claude") activity.push({ backendId, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
+      if (backendId === "codex" || backendId === "claude" || backendId === "opencode") activity.push({ backendId, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
     }
     return { type: "session.activity", activity };
   }
@@ -1311,13 +1328,14 @@ class TerminalManager {
     const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
       ? context.task.backendId === "codex"
         ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, (socket) => this.codexHistory.socket(socket))
-        : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId] : undefined
+        : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId]
+        : context.task.backendId === "opencode" && OPENCODE_SESSION_ID.test(context.task.agentSessionId) ? ["-s", context.task.agentSessionId] : undefined
       : undefined;
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
     const key = terminalKey(taskId, "agent");
     const existing = this.sessions.get(key);
-    const executable = context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
+    const executable = context.task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
     const command = nativeArgs ? [executable, ...nativeArgs].map(shellQuote).join(" ")
       : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
     if (existing?.exited) existing.screen.dispose();
@@ -1542,10 +1560,10 @@ class TerminalManager {
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
     delete env.AGENT_WORKBENCH_TOKEN;
-    const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude"].includes(task.backendId);
+    const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode"].includes(task.backendId);
     if (nativeAgent && task.backendId === "codex") env = codexBrowserEnvironment(env);
     if (nativeAgent && !task.agentSessionId) throw new Error("The agent session has no native session ID.");
-    const executable = nativeAgent ? task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
+    const executable = nativeAgent ? task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
     const args = nativeAgent ? nativeArgs! : ["-lc", guardedCommand];
     const processHandle = loadNodePty().spawn(executable, args, {
       cols,
@@ -1587,11 +1605,11 @@ class TerminalManager {
       task,
     };
     this.sessions.set(key, handle);
-    if (channel === "agent" && (task.backendId === "codex" || task.backendId === "claude")) {
+    if (channel === "agent" && (task.backendId === "codex" || task.backendId === "claude" || task.backendId === "opencode")) {
       handle.activity = new AgentActivity(screen, (working) => {
         handle.working = working;
         this.publishActivity(task.backendId);
-      });
+      }, task.backendId === "opencode" ? () => openCodeSessionWorking(task.agentSessionId ?? "") : undefined);
     }
     screen.onData((data) => {
       if (!handle.exited && !handle.obsolete) processHandle.write(data);
@@ -1665,6 +1683,7 @@ class TerminalManager {
   }
 
   private captureNativeSessionFromTerminal(taskId: string, handle: TerminalHandle): void {
+    if (handle.task.backendId === "opencode") return; // The native ID is fixed before launch.
     if (handle.task.workspaceKind === "native" && handle.task.backendId === "claude" && handle.task.agentSessionId) return;
     if (handle.task.backendId === "codex") {
       this.captureCodexSessionFromTerminal(taskId, handle);
@@ -1777,6 +1796,7 @@ class TerminalManager {
 
   private scheduleSessionLinkRefresh(taskId: string, handle: TerminalHandle): void {
     this.clearSessionLinkRefresh(handle);
+    if (handle.task.backendId === "opencode") return;
     handle.sessionLinkRefresh = setInterval(() => {
       if (handle.exited || handle.obsolete) {
         this.clearSessionLinkRefresh(handle);
@@ -1796,6 +1816,12 @@ class TerminalManager {
 
 function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: string): string {
   const requested = command?.trim() || process.env.AGENT_WORKBENCH_TERMINAL_COMMAND?.trim() || defaultTerminalCommand(task);
+  if (task?.backendId === "opencode") {
+    const executable = shellQuote(process.env.OPENCODE_CLI_COMMAND ?? "opencode");
+    return task.agentSessionId && OPENCODE_SESSION_ID.test(task.agentSessionId)
+      ? `${executable} -s ${shellQuote(task.agentSessionId)}`
+      : executable;
+  }
   if (task?.backendId === "codex") {
     const sessionId = nativeCodexCliSessionId(task);
     const cd = worktreePath ? ` --cd ${shellQuote(worktreePath)}` : "";
@@ -1832,6 +1858,9 @@ function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: 
 }
 
 function defaultTerminalCommand(task?: Task): string {
+  if (task?.backendId === "opencode") {
+    return "opencode";
+  }
   if (task?.backendId === "codex") {
     return "codex";
   }
@@ -1863,6 +1892,7 @@ function terminalWorktreeCommand(command: string, cwd: string, label = "isolated
 }
 
 function displaySessionId(task: Task): string {
+  if (task.backendId === "opencode" && task.agentSessionId) return task.agentSessionId;
   return nativeGeminiCliSessionId(task) ?? nativeCodexCliSessionId(task) ?? nativeClaudeCliSessionId(task) ?? nativeQwenCliSessionId(task) ?? nativeCopilotCliSessionId(task) ?? task.id;
 }
 

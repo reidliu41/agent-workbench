@@ -38,7 +38,7 @@ export class NativeSkillLibrary {
   constructor(private readonly home = process.env.AGENT_WORKBENCH_TEST_SKILLS_HOME ?? homedir()) {}
 
   private async locations(task: Task): Promise<Location[]> {
-    if (!["codex", "claude"].includes(task.backendId)) fail(400, "Native Skills currently support Codex CLI and Claude Code.");
+    if (!["codex", "claude", "opencode"].includes(task.backendId)) fail(400, "Native Skills currently support Codex CLI, Claude Code and OpenCode.");
     const backend = task.backendId as SkillBackendId;
     const home = resolve(this.home);
     const result: Location[] = [];
@@ -49,6 +49,18 @@ export class NativeSkillLibrary {
     if (backend === "codex") {
       const profile = resolve(process.env.CODEX_HOME ?? join(home, ".codex"));
       add(dirname(profile), [basename(profile), "skills"], "personal", true);
+    } else if (backend === "opencode") {
+      const custom = process.env.OPENCODE_CONFIG_DIR?.trim();
+      const xdg = process.env.XDG_CONFIG_HOME?.trim();
+      if (custom) {
+        const profile = resolve(custom);
+        add(dirname(profile), [basename(profile), "skills"], "personal", true);
+      } else if (xdg) {
+        const profile = resolve(xdg, "opencode");
+        add(dirname(profile), [basename(profile), "skills"], "personal", true);
+      } else {
+        add(home, [".config", "opencode", "skills"], "personal", true);
+      }
     } else {
       const profile = resolve(process.env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"));
       add(dirname(profile), [basename(profile), "skills"], "personal", true);

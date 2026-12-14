@@ -54,6 +54,16 @@ try {
 } finally { historyActivity.dispose(); history.dispose(); }
 
 const lines = Array.from({ length: 80 }, () => 'Normal output '.repeat(17).slice(0, 240));
+const nativeScreen = new headless.Terminal({ cols: 80, rows: 10, scrollback: 1000, allowProposedApi: true });
+let nativeReads = 0, nativeBusy = true;
+const nativeChanges = [], nativeActivity = new AgentActivity(nativeScreen, (busy) => nativeChanges.push(busy), () => { nativeReads++; return nativeBusy; });
+try {
+  for (let i = 0; i < 1000; i++) nativeActivity.output();
+  await settle(); assert.equal(nativeReads, 1); assert.deepEqual(nativeChanges, [true]);
+  await settle(); assert.equal(nativeReads, 1, 'native metadata is never polled without output');
+  nativeBusy = false; nativeActivity.output(); await settle(); assert.deepEqual(nativeChanges, [true, false]);
+  nativeActivity.output(); nativeActivity.dispose(); await settle(); assert.equal(nativeReads, 2, 'dispose cancels pending native metadata reads');
+} finally { nativeActivity.dispose(); nativeScreen.dispose(); }
 lines[78] = '• Implementing sample changes (54s • esc to interrupt)';
 const start = performance.now();
 for (let i = 0; i < 10000; i++) assert.equal(nativeAgentWorking(lines), true);

@@ -39,7 +39,7 @@ export function SessionActivityProvider({
 }): React.JSX.Element {
   const store = useMemo(activityStore, []);
   useEffect(() => {
-    if (backendId !== "codex" && backendId !== "claude") return;
+    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode") return;
     let disposed = false;
     let socket: WebSocket | undefined;
     let retry: number | undefined;

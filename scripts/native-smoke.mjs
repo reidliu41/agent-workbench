@@ -156,8 +156,8 @@ try {
   assert.equal(nativeStart.args.includes("-c"), false, "a renderer override must not force a private backend during daemon startup");
   assert.equal(nativeStart.forceColor, "3", "Codex must receive truecolor support");
   const replies = (await events()).filter((event) => event.kind === "tty.input").map((event) => event.data).join("");
-  assert.ok(replies.includes("\x1b]10;rgb:e7e7/e2e2/d7d7"), "native foreground must match the browser theme");
-  assert.ok(replies.includes("\x1b]11;rgb:1010/1414/1515"), "native background must match the browser theme");
+  assert.ok(replies.includes("\x1b]10;rgb:f1f1/f3f3/f8f8"), "native foreground must match the browser theme");
+  assert.ok(replies.includes("\x1b]11;rgb:0d0d/0a0a/1212"), "native background must match the browser theme");
   a.socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data: "remember this screen\r" }));
   await waitFor(() => a.output.includes("remember this screen"), "native input echo");
   const b = await attach(task);

@@ -6,6 +6,7 @@ import type {
 import { Alert, Badge } from "@madronis/react";
 import { RefreshCw, Server, ShieldCheck, Terminal } from "lucide-react";
 import type React from "react";
+import { isVisibleAgent } from "../../components/AgentSelector";
 
 export interface SettingsWorkspaceProps {
   backends: BackendStatus[];
@@ -22,6 +23,27 @@ export function SettingsWorkspace({
   doctorRunning,
   onRefresh,
 }: SettingsWorkspaceProps): React.JSX.Element {
+  const visibleBackends = backends.filter((backend) => isVisibleAgent(backend.id));
+  const commands = config?.backendCommands.filter((backend) => isVisibleAgent(backend.id)) ?? [];
+  const hiddenCommands = new Set(
+    config?.backendCommands
+      .filter((backend) => !isVisibleAgent(backend.id))
+      .map((backend) => backend.command),
+  );
+  // Preserve prerequisite checks and commands shared with a visible agent.
+  for (const name of ["node", "git", ...commands.map((backend) => backend.command)]) {
+    hiddenCommands.delete(name);
+  }
+  const hiddenBackends = backends.filter((backend) => !isVisibleAgent(backend.id));
+  const visibleDoctor = doctor
+    ? {
+        ...doctor,
+        checks: doctor.checks.filter((check) => !hiddenCommands.has(check.name)),
+        warnings: doctor.warnings.filter(
+          (warning) => !hiddenBackends.some((backend) => warning.startsWith(`${backend.name} `)),
+        ),
+      }
+    : undefined;
   return (
     <div className="settings-workspace">
       <section className="settings-main">
@@ -67,11 +89,13 @@ export function SettingsWorkspace({
             />
             <SettingCard detail={config.storage.path} label="Storage" value={config.storage.type} />
             <SettingCard detail={config.worktrees.root} label="Worktrees" value="Root" />
-            <SettingCard
-              detail="AGENT_WORKBENCH_TERMINAL_COMMAND"
-              label="Terminal"
-              value={config.terminal.command}
-            />
+            {commands.some((backend) => backend.command === config.terminal.command) ? (
+              <SettingCard
+                detail="AGENT_WORKBENCH_TERMINAL_COMMAND"
+                label="Terminal"
+                value={config.terminal.command}
+              />
+            ) : null}
           </div>
         ) : (
           <p className="empty">Refresh to load runtime configuration.</p>
@@ -88,7 +112,7 @@ export function SettingsWorkspace({
               Backend Commands
             </h3>
             <div className="settings-list">
-              {config.backendCommands.map((backend) => (
+              {commands.map((backend) => (
                 <div key={backend.id}>
                   <strong>{backend.label}</strong>
                   <code>{backend.command}</code>
@@ -105,7 +129,7 @@ export function SettingsWorkspace({
           <Server aria-hidden="true" className="inline-block mr-1.5 align-text-bottom" size={15} />
           Backend Health
         </h2>
-        <BackendHealthPanel backends={backends} />
+        <BackendHealthPanel backends={visibleBackends} />
         <h2>
           <ShieldCheck
             aria-hidden="true"
@@ -114,8 +138,8 @@ export function SettingsWorkspace({
           />
           Runtime Health
         </h2>
-        {doctor ? (
-          <SystemDoctorPanel doctor={doctor} />
+        {visibleDoctor ? (
+          <SystemDoctorPanel doctor={visibleDoctor} />
         ) : (
           <p className="empty">Refresh to run doctor and verify prerequisites.</p>
         )}

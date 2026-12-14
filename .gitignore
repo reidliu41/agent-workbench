@@ -80,6 +80,11 @@ id_ed25519*
 .agent-workbench/
 .codex/
 .claude/
+.opencode/
+opencode.json
+opencode.jsonc
+opencode.json.*
+opencode.jsonc.*
 # Native profile and MCP connection files can contain account data or secrets.
 .claude.json*
 .mcp.json*
@@ -200,6 +205,8 @@ claude-profile/
 claude-home/
 codex-profile/
 codex-home/
+opencode-profile/
+opencode-home/
 handoff-inboxes/
 claude-agents.json
 claude-agents.json.*
