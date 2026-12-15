@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/assets/agent-workbench-logo.svg" alt="Agent Workbench" width="240" height="76" />
+  <img src="docs/assets/agent-workbench-banner.webp" alt="Agent Workbench" width="100%" />
 </h1>
 
 Agent Workbench is a local web workspace for managing native coding-agent sessions and tracking tasks in development and test environments.
