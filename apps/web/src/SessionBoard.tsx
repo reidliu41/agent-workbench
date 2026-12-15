@@ -7,6 +7,7 @@ import { SessionTagBadges, TagFilter } from "./SessionTags";
 import { SessionCardDetailsButton, type SessionCardDetails } from "./SessionCardDetails";
 import { SessionTimestamp } from "./SessionTimestamp";
 import type { BoardViewport } from "./useWorkspaceNavigation";
+import { mobile } from "./mobile";
 
 const labels = { todo: "To do", doing: "Doing", done: "Done" };
 const emptyBoard = (): SessionBoardState => ({ todo: [], doing: [], done: [] });
@@ -30,8 +31,8 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
-  const [dragging, setDragging] = useState<string>();
-  const [pointer, setPointer] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState<{ id: string; transform: string }>();
+  const previewRef = useRef<HTMLDivElement>(null);
   const [target, setTarget] = useState<{ column: SessionBoardColumn; beforeSessionId?: string }>();
   const boardRef = useRef<HTMLElement>(null);
   const cancelDragRef = useRef<(() => void) | undefined>(undefined);
@@ -42,7 +43,19 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
   const signature = JSON.stringify(sessionIds);
   const restored = useRef<string | undefined>(undefined);
 
-  useEffect(() => () => cancelDragRef.current?.(), []);
+  useEffect(() => {
+    const root = boardRef.current!;
+    // The browser may take over the first touchmove for scrolling. Only
+    // prevent that after a long press. Quick swipes keep native scrolling.
+    function touchMove(event: TouchEvent): void {
+      if (dragRef.current && event.cancelable) event.preventDefault();
+    }
+    if (mobile) root.addEventListener("touchmove", touchMove, { passive: false });
+    return () => {
+      root.removeEventListener("touchmove", touchMove);
+      cancelDragRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -112,70 +125,127 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
     if (!loaded || savingRef.current || !event.isPrimary || event.button !== 0 || (event.target as HTMLElement).closest("select, [data-session-action]")) return;
     cancelDragRef.current?.();
     const source = event.currentTarget;
+    const touch = mobile && event.pointerType === "touch";
+    const columns = source.closest<HTMLElement>(".session-board-columns")!;
     const pointerId = event.pointerId;
     const origin = { x: event.clientX, y: event.clientY };
     let point = origin;
     let active = false;
+    let moved = false;
+    let hold: number | undefined;
     let frame: number | undefined;
+    let lastFrame = 0;
     let destination: typeof target;
 
-    function locate(): { element: HTMLElement; column: SessionBoardColumn } | undefined {
-      const element = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>("[data-column]");
-      if (!element || !boardRef.current?.contains(element)) return;
-      return { element, column: element.dataset.column as SessionBoardColumn };
+    function previewTransform(): string {
+      if (!touch) return `translate3d(${point.x + 14}px, ${point.y + 14}px, 0)`;
+      const x = Math.max(116, Math.min(window.innerWidth - 116, point.x));
+      return `translate3d(${x}px, ${Math.max(50, point.y - 28)}px, 0) translate(-50%, -100%)`;
     }
 
-    function updateTarget(): void {
-      const hit = locate();
-      let next: typeof target;
-      if (hit) {
-        const card = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>("[data-session-id]");
-        const id = card?.dataset.sessionId;
-        const ids = board[hit.column].filter((item) => byId.has(item) && item !== sessionId);
-        let beforeSessionId: string | undefined;
-        if (card && id && id !== sessionId) {
-          const aboveMiddle = point.y < card.getBoundingClientRect().top + card.offsetHeight / 2;
-          beforeSessionId = aboveMiddle ? id : ids[ids.indexOf(id) + 1];
-        } else if (id === sessionId) {
-          const preceding = board[hit.column].slice(0, board[hit.column].indexOf(sessionId)).filter((item) => byId.has(item));
-          beforeSessionId = ids[preceding.length];
+    function updateTarget(): HTMLElement | undefined {
+      const hit = document.elementFromPoint(point.x, point.y);
+      let columnEl = hit?.closest<HTMLElement>("[data-column]");
+      if (touch && !columnEl) {
+        // Keep narrow gaps and the screen margins usable as drop targets.
+        const viewport = columns.getBoundingClientRect();
+        const x = Math.max(viewport.left, Math.min(point.x, viewport.right));
+        for (const child of columns.children) {
+          const bounds = child.getBoundingClientRect();
+          if (point.y >= bounds.top && point.y <= bounds.bottom &&
+              x >= bounds.left - 6 && x <= bounds.right + 6) {
+            columnEl = child as HTMLElement;
+            break;
+          }
         }
-        next = { column: hit.column, beforeSessionId };
+      }
+      let next: typeof target;
+      if (columnEl && columns.contains(columnEl)) {
+        const column = columnEl.dataset.column as SessionBoardColumn;
+        let before = hit?.closest("[data-session-id]");
+        if (before) {
+          const bounds = before.getBoundingClientRect();
+          if (point.y >= bounds.top + bounds.height / 2) before = before.nextElementSibling;
+        } else if (touch) {
+          // Drops in the space between cards go before the next visible card.
+          const cards = columnEl.querySelector(".session-board-cards")!.children;
+          let low = 0, high = cards.length;
+          while (low < high) {
+            const mid = (low + high) >>> 1;
+            const bounds = cards[mid]!.getBoundingClientRect();
+            if (point.y < bounds.top + bounds.height / 2) high = mid;
+            else low = mid + 1;
+          }
+          before = cards.item(low);
+        }
+        if (before === source) before = source.nextElementSibling;
+        next = { column, beforeSessionId: before?.getAttribute("data-session-id") ?? undefined };
       }
       if (next?.column !== destination?.column || next?.beforeSessionId !== destination?.beforeSessionId) {
         destination = next;
         setTarget(next);
       }
+      return next && columnEl ? columnEl : undefined;
     }
 
-    function autoScroll(): void {
-      if (!active) return;
-      const list = locate()?.element.querySelector<HTMLElement>(".session-board-cards");
+    function paint(now: number): void {
+      frame = undefined;
+      // A grip can reach the screen edge in the very first move. Wait for
+      // the drag class to disable column snapping before changing scrollLeft.
+      if (!previewRef.current) {
+        frame = window.requestAnimationFrame(paint);
+        return;
+      }
+      previewRef.current.style.transform = previewTransform();
+      // Scroll the board under the finger, including while it is held still.
+      const elapsed = lastFrame ? Math.min(32, now - lastFrame) : 16;
+      lastFrame = now;
+      let scrolling = false;
+      if (touch) {
+        const bounds = columns.getBoundingClientRect();
+        if (point.y >= bounds.top && point.y <= bounds.bottom) {
+          // The grip itself is near the edge. Reordering vertically should
+          // never slide the column away from under the finger.
+          const dir = point.x < bounds.left + 40 && point.x < origin.x - 10 ? -1
+            : point.x > bounds.right - 40 && point.x > origin.x + 10 ? 1 : 0;
+          const left = columns.scrollLeft;
+          if (dir) columns.scrollLeft += dir * elapsed * 0.6;
+          scrolling = left !== columns.scrollLeft;
+        }
+      }
+      const list = updateTarget()?.querySelector<HTMLElement>(".session-board-cards");
       if (list) {
         const bounds = list.getBoundingClientRect();
         const step = point.y < bounds.top + 45 ? -8 : point.y > bounds.bottom - 45 ? 8 : 0;
-        if (step) { list.scrollTop += step; updateTarget(); }
+        const top = list.scrollTop;
+        if (step) list.scrollTop += step;
+        scrolling ||= top !== list.scrollTop;
       }
-      frame = window.requestAnimationFrame(autoScroll);
+      if (scrolling) frame = window.requestAnimationFrame(paint);
+    }
+
+    function activate(): void {
+      if (!source.isConnected) return cleanup();
+      active = true;
+      dragRef.current = sessionId;
+      source.setPointerCapture(pointerId);
+      setDragging({ id: sessionId, transform: previewTransform() });
     }
 
     function pointerMove(moveEvent: PointerEvent): void {
       if (moveEvent.pointerId !== pointerId) return;
       point = { x: moveEvent.clientX, y: moveEvent.clientY };
-      if (!active && Math.hypot(point.x - origin.x, point.y - origin.y) < 6) return;
-      if (!active) {
-        active = true;
-        dragRef.current = sessionId;
-        setDragging(sessionId);
-        source.setPointerCapture(pointerId);
-        frame = window.requestAnimationFrame(autoScroll);
-      }
+      if (!moved && Math.hypot(point.x - origin.x, point.y - origin.y) < 6) return;
+      if (!active && hold !== undefined) return cleanup();
+      moved = true;
+      if (!active) activate();
       moveEvent.preventDefault();
-      setPointer(point);
-      updateTarget();
+      if (frame === undefined) frame = window.requestAnimationFrame(paint);
     }
 
     function cleanup(): void {
+      if (hold !== undefined) window.clearTimeout(hold);
+      window.removeEventListener("pointerdown", secondTouch, true);
       window.removeEventListener("pointermove", pointerMove);
       window.removeEventListener("pointerup", pointerUp);
       window.removeEventListener("pointercancel", cancel);
@@ -184,20 +254,28 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
       if (frame !== undefined) window.cancelAnimationFrame(frame);
       if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
       cancelDragRef.current = undefined;
-      endDrag();
+      if (active) endDrag();
     }
+    function secondTouch(next: PointerEvent): void { if (next.pointerId !== pointerId) cleanup(); }
     function pointerUp(upEvent: PointerEvent): void {
       if (upEvent.pointerId !== pointerId) return;
-      if (active) {
+      if (active && moved) {
         point = { x: upEvent.clientX, y: upEvent.clientY };
-        updateTarget();
-        if (destination) void move(sessionId, destination.column, destination.beforeSessionId);
+        const column = updateTarget();
+        if (destination && column) {
+          if (touch) column.scrollIntoView({ block: "nearest", inline: "nearest" });
+          void move(sessionId, destination.column, destination.beforeSessionId);
+        }
       }
       cleanup();
     }
     function cancel(): void { cleanup(); }
     function keyDown(keyEvent: KeyboardEvent): void { if (keyEvent.key === "Escape") { keyEvent.preventDefault(); cleanup(); } }
     cancelDragRef.current = cancel;
+    if (touch) {
+      window.addEventListener("pointerdown", secondTouch, true);
+      if (!(event.target as HTMLElement).closest(".board-grip")) hold = window.setTimeout(activate, 300);
+    }
     window.addEventListener("pointermove", pointerMove, { passive: false });
     window.addEventListener("pointerup", pointerUp);
     window.addEventListener("pointercancel", cancel);
@@ -210,7 +288,7 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
       <header className="session-board-heading">
         <div><h2>Board</h2><p>{backendName} <span>·</span> {sessions.length} sessions</p></div>
         <div className="board-heading-controls"><SessionCardDetailsButton surface="board" expanded={sessions.length > 0 && sessions.every((session) => cardDetails.isExpanded(session.id))}
-          disabled={loading || !sessions.length} onToggle={() => cardDetails.setAll(!sessions.every((session) => cardDetails.isExpanded(session.id)))} /><TagFilter loaded={tagsLoaded} onChange={onTagsChange} onManage={onManageTags} selected={selectedTags} tags={tags} /><small aria-live="polite">{saving ? "Saving…" : loading || !loaded ? "Loading…" : "Drag cards to organize your sessions"}</small></div>
+          disabled={loading || !sessions.length} onToggle={() => cardDetails.setAll(!sessions.every((session) => cardDetails.isExpanded(session.id)))} /><TagFilter loaded={tagsLoaded} onChange={onTagsChange} onManage={onManageTags} selected={selectedTags} tags={tags} /><small aria-live="polite">{saving ? "Saving…" : loading || !loaded ? "Loading…" : mobile ? "Drag the grip or hold a card" : "Drag cards to organize your sessions"}</small></div>
       </header>
       {error ? <div className="error" role="alert">{error}</div> : null}
       <div className="session-board-columns">
@@ -222,10 +300,14 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
               <header><h3><span className={`board-column-dot ${column}`} />{labels[column]}</h3><span className="board-column-count">{cards.length}</span></header>
               <div className="session-board-cards">
                 {cards.map((session) => (
-                  <article className={`session-board-card ${dragging === session.id ? "dragging" : ""} ${over && target?.beforeSessionId === session.id ? "drop-before" : ""} ${cardDetails.isExpanded(session.id) ? "" : "is-collapsed"}`}
+                  <article className={`session-board-card ${dragging?.id === session.id ? "dragging" : ""} ${over && target?.beforeSessionId === session.id ? "drop-before" : ""} ${cardDetails.isExpanded(session.id) ? "" : "is-collapsed"}`}
                     data-session-id={session.id} key={session.id} onDragStart={(event) => event.preventDefault()}
-                    onContextMenu={(event) => { cancelDragRef.current?.(); onSessionMenu(session, event, "board"); }}
+                    onContextMenu={(event) => {
+                      if (mobile && dragRef.current) { event.preventDefault(); return; }
+                      cancelDragRef.current?.(); onSessionMenu(session, event, "board");
+                    }}
                     onPointerDown={(event) => startDrag(event, session.id)}>
+                    {mobile && <span aria-hidden="true" className="board-grip" />}
                     <SessionActionButton onMenu={onSessionMenu} session={session} surface="board" />
                     <button aria-label={`Open session: ${session.displayName}`} className="session-board-card-open" onClick={() => { if (!dragRef.current) { saveViewport(); onOpen(session); } }} type="button">
                       <span className="session-board-card-title"><SessionActivityIcon session={session} /><strong>{session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
@@ -247,8 +329,8 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
           );
         })}
       </div>
-      {dragging ? <div aria-hidden="true" className="board-drag-preview" style={{ left: pointer.x + 14, top: pointer.y + 14 }}>
-        {byId.get(dragging)?.displayName}
+      {dragging ? <div aria-hidden="true" className="board-drag-preview" ref={previewRef} style={{ left: 0, top: 0, transform: dragging.transform }}>
+        {byId.get(dragging.id)?.displayName}
       </div> : null}
     </section>
   );

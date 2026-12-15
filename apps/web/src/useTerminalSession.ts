@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal, type ILinkHandler, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { mobile } from "./mobile";
+import type { MobileTerminalKey } from "./MobileControls";
 import { PROMPT_CONTROL_PATTERN, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
 import type { ServerMessage, SessionQuestion, Task, UploadSessionImageResponse } from "@agent-workbench/protocol";
 import { locateTerminalQuestions, type TerminalQuestionEntry } from "./terminalQuestions";
 import { invalidateNativeQuestionNavigation, isPassiveTerminalInput, jumpToNativeQuestion, nativeFindEditing, nativeTranscriptReading } from "./nativeTranscriptNavigation";
 import { attachTerminalClipboard, type TerminalClipboardState } from "./terminalClipboard";
 import { attachTerminalWheel } from "./terminalWheel";
+import { createMenuController, type AgentMenu, type MenuAction } from "./terminalMenus";
+import { useActivityLookup } from "./SessionActivity";
 import { claudeTranscriptViewing, jumpToClaudeQuestion } from "./nativeClaudeNavigation";
 import { attachTerminalWebLinks } from "./terminalLinks";
 import { createTerminalImeGuard } from "./terminalIme";
@@ -15,6 +19,8 @@ import { attachTerminalSelection, type TerminalTextSelection, type TerminalSelec
 import "@xterm/xterm/css/xterm.css";
 
 interface TerminalConnection {
+  runCommand: (command: MenuAction) => Promise<string | undefined>;
+  sendKey: (key: MobileTerminalKey) => void;
   reconnect: () => void;
   clear: () => void;
   stop: () => void;
@@ -43,10 +49,12 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
   selectionActions?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const working = useActivityLookup();
   const connectionRef = useRef<TerminalConnection | undefined>(undefined);
   const updateRef = useRef(onTaskUpdated);
   const fontSizeRef = useRef(fontSize);
   const [status, setStatus] = useState("connecting");
+  const [agentMenu, setAgentMenu] = useState<AgentMenu>();
   const [cwd, setCwd] = useState(task.worktreePath);
   const [error, setError] = useState<string>();
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -78,6 +86,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     let questionSignature = "";
     let navigationVersion = 0;
     let navigation: AbortController | undefined;
+    let lastInput = -Infinity;
     let navigationFind = false;
     let restoreComposerOnConnect = false;
     let linkRequest: MouseEvent | undefined;
@@ -208,30 +217,34 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       scrollFrame = undefined;
       if (disposed) return;
       const buffer = terminal.buffer.active;
-      let atBottom = buffer.viewportY >= buffer.baseY;
-      if (nativeCodex && buffer.type === "alternate") {
-        atBottom = !nativeTranscriptReading(terminal);
-        // Most output is produced while following the latest response. Avoid a
-        // whole-screen text allocation for every parsed chunk in that case.
-        if (!atBottom) for (let row = terminal.rows - 1; row >= 0; row--) {
-          if (buffer.getLine(row)?.translateToString(true).includes("↓ Back to bottom")) { atBottom = true; break; }
-        }
-      }
-      if (nativeClaude && buffer.type === "alternate") atBottom = !claudeTranscriptViewing(terminal);
+      const atBottom = buffer.viewportY >= buffer.baseY;
       if (atBottom !== lastAtBottom) { lastAtBottom = atBottom; setIsAtBottom(atBottom); }
     }
     function scheduleScrollPosition(): void {
       if (!disposed && scrollFrame === undefined) scrollFrame = window.requestAnimationFrame(updateScrollPosition);
     }
-    const scroll = terminal.onScroll(scheduleScrollPosition);
+    // Only the project shell has an AW scroll button. Agent CLIs draw their own UI.
+    const scroll = channel === "shell" ? terminal.onScroll(scheduleScrollPosition) : undefined;
+    const menus = channel === "terminal" ? createMenuController(terminal, task.backendId, {
+      onChange: setAgentMenu,
+      input: data => send("input", { data }),
+      blocked: () => disposed || socket?.readyState !== WebSocket.OPEN || writes > 0 ||
+        !container.clientHeight || document.hidden || !!navigation || ime.hasPendingInput() ||
+        working({ id: task.agentSessionId ?? task.id, taskId: task.id }),
+    }) : undefined;
     const parsed = terminal.onWriteParsed(() => {
-      scheduleScrollPosition();
+      if (!writes) menus?.parsed();
+      if (scroll) scheduleScrollPosition();
       if (!latestQuestionLocated && questionRetries > 0 && questionTimer === undefined) {
         questionRetries--;
         scheduleQuestionIndex();
       }
     });
-    const bufferChange = terminal.buffer.onBufferChange(() => { scheduleScrollPosition(); scheduleQuestionIndex(); });
+    const bufferChange = terminal.buffer.onBufferChange(() => {
+      if (mobile) wheel.reset();
+      if (scroll) scheduleScrollPosition();
+      scheduleQuestionIndex();
+    });
 
     function send(action: string, fields: object = {}): void {
       if (!disposed && socket?.readyState === WebSocket.OPEN) {
@@ -240,6 +253,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     }
 
     function cancelNavigation(restoreComposer = false): void {
+      menus?.cancel();
       const closeFind = restoreComposer && navigation && navigationFind;
       if (restoreComposer && navigation && nativeClaude && claudeTranscriptViewing(terminal)) send("input", { data: "\x0f" });
       navigationVersion++;
@@ -253,9 +267,17 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       }
     }
 
-    function interactiveInput(data: string): void {
+    function interactiveInput(data: string, fromWheel = false): void {
+      if (menus && (data === "\r" || data.startsWith("\x1b"))) {
+        const key = data === "\r" ? menus.enterKey() : menus.navigationKey(data);
+        if (!key) return;
+        data = key;
+      }
+      // Scrolling doesn't edit the prompt or require the typing cooldown.
+      if (!fromWheel) lastInput = performance.now();
       cancelLinkRequest();
       wheel.flush();
+      if (mirror) followCursor();
       const restoreComposer = navigation && navigationFind;
       cancelNavigation(Boolean(nativeClaude && navigation));
       // A user can type while an automatic Find is still queued. Ctrl+End
@@ -264,9 +286,42 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       send("input", { data: restoreComposer ? `\x1b[1;5F${escape ? "" : data}` : data });
     }
 
+    let mirror = false;
+    // A phone sharing a desktop PTY cannot resize it. Pan just the phone's
+    // view to the cursor while typing, and yield to manual scrolling.
+    let following = false, cursorFrame = 0;
+    function revealCursor(): void {
+      cursorFrame = 0;
+      if (!mirror || !following || !container?.clientHeight) return;
+      const cursor = terminal.textarea?.getBoundingClientRect();
+      if (!cursor) return;
+      const bounds = container.getBoundingClientRect();
+      if (cursor.top < bounds.top) container.scrollTop -= bounds.top - cursor.top + cursor.height;
+      else if (cursor.bottom > bounds.bottom) container.scrollTop += cursor.bottom - bounds.bottom + cursor.height;
+      if (cursor.left < bounds.left) container.scrollLeft -= bounds.left - cursor.left + 16;
+      else if (cursor.right > bounds.right) container.scrollLeft += cursor.right - bounds.right + 16;
+    }
+    function followCursor(): void {
+      if (!mirror || document.activeElement !== terminal.textarea) return;
+      following = true;
+      if (!cursorFrame) cursorFrame = requestAnimationFrame(revealCursor);
+    }
+    const stopFollowing = () => { following = false; };
+    const cursorMove = mobile ? terminal.onCursorMove(() => { if (following) followCursor(); }) : undefined;
+    // Resizing the terminal can move the input row without a cursor-move event.
+    // Keep the browser's IME anchor on the newly fitted row as well.
+    const cursorResize = mobile ? terminal.onResize(() => {
+      if (document.activeElement === terminal.textarea) ime.syncInputPosition();
+    }) : undefined;
+    if (mobile) {
+      terminal.textarea?.addEventListener("focus", followCursor);
+      terminal.textarea?.addEventListener("blur", stopFollowing);
+      container.addEventListener("touchstart", stopFollowing, { passive: true });
+    }
     const wheel = attachTerminalWheel(terminal, {
       enabled: channel === "terminal",
-      onInput: interactiveInput,
+      mirroring: mobile ? () => mirror : undefined,
+      onInput: data => interactiveInput(data, true),
       onIntent: () => { if (navigation) cancelNavigation(nativeCodex); },
     });
     const input = terminal.onData((data) => {
@@ -277,6 +332,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       else send("input", { data });
     });
     terminal.attachCustomKeyEventHandler((event) => {
+      if (mobile && event.type === "keydown") wheel.reset();
       if (!ime.handleKey(event)) return false;
       if (!clipboard.handleKey(event)) return false;
       const buffer = terminal.buffer.active;
@@ -295,10 +351,14 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     });
 
     function resize(): void {
-      if (container!.clientWidth === 0 || container!.clientHeight === 0) return;
       wheel.reset();
+      if (mirror) { followCursor(); return; }
+      if (container!.clientWidth === 0 || container!.clientHeight === 0) return;
       const { cols, rows } = terminal;
+      const buffer = terminal.buffer.active;
+      const keepBottom = mobile && document.activeElement === terminal.textarea && buffer.type === "normal" && buffer.viewportY === buffer.baseY;
       fit.fit();
+      if (keepBottom && buffer.viewportY < buffer.baseY) terminal.scrollToBottom();
       if (terminal.cols !== cols || terminal.rows !== rows) cancelNavigation(true);
       send("resize", { cols: terminal.cols, rows: terminal.rows });
       questionRetries = 4;
@@ -313,11 +373,12 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       cancelNavigation(true);
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       setStatus(hasConnected ? "reconnecting" : "connecting");
+      menus?.reset();
       if (hasConnected) terminal.reset();
       questionRetries = 4;
       latestQuestionLocated = !questions.length;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const current = new WebSocket(`${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+      const current = new WebSocket(`${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}${mobile ? "&mobile=1" : ""}`);
       socket = current;
       current.addEventListener("open", () => {
         if (disposed || socket !== current) return;
@@ -328,7 +389,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
           restoreComposerOnConnect = false;
           send("input", { data: "\x1b[1;5F" });
         }
-        terminal.focus();
+        if (!mobile) terminal.focus();
       });
       current.addEventListener("message", (event) => {
         if (disposed || socket !== current) return;
@@ -341,7 +402,19 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         }
         if (message.type === `${channel}.status` && message.terminal) {
           const { cols, rows } = message.terminal;
-          if (cols && rows) {
+          const wasMirroring = mirror;
+          mirror = mobile && !!message.terminal.mirror;
+          if (mirror !== wasMirroring) {
+            wheel.reset();
+            container!.classList.toggle("terminal-mirror", mirror);
+          }
+          if (mirror && cols && rows) {
+            if (terminal.cols !== cols || terminal.rows !== rows) cancelNavigation(true);
+            terminal.resize(cols, rows);
+            followCursor();
+          } else if (wasMirroring) {
+            resize();
+          } else if (cols && rows) {
             // A delayed status or another viewer can report a wider PTY than
             // this pane. Keep it inside this viewport and resize the shared
             // process too, so native input wraps at the visible right edge.
@@ -350,9 +423,12 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
             const nextRows = Math.min(rows, capacity?.rows ?? rows);
             if (terminal.cols !== nextCols || terminal.rows !== nextRows) cancelNavigation(true);
             terminal.resize(nextCols, nextRows);
-            if (nextCols !== cols || nextRows !== rows) send("resize", { cols: nextCols, rows: nextRows });
+            // Phones only request dimensions on local resize or desktop detach.
+            // Another viewer may be in the process of attaching to this PTY.
+            if (!mobile && (nextCols !== cols || nextRows !== rows)) send("resize", { cols: nextCols, rows: nextRows });
           }
           setCwd(message.terminal.cwd);
+          if (message.terminal.status !== "running") menus?.reset();
           setStatus(message.terminal.status);
           setError(undefined);
         }
@@ -366,6 +442,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       });
       current.addEventListener("close", () => {
         if (disposed || socket !== current) return;
+        menus?.reset();
         setStatus("reconnecting");
         reconnectTimer = window.setTimeout(connect, reconnectDelay);
         reconnectDelay = Math.min(reconnectDelay * 2, 5000);
@@ -399,6 +476,30 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     const paste = (event: ClipboardEvent) => { void pasteImage(event); };
     container.addEventListener("paste", paste, true);
     connectionRef.current = {
+      async runCommand(command) {
+        if (!menus || (command !== "dismiss-models" && performance.now() - lastInput < 180)) return "Wait for the CLI to finish processing your input.";
+        if (command === "preview-models" || command === "dismiss-models") {
+          // Hover must not steal focus from an editor or the project Shell.
+          if (command === "preview-models" && document.activeElement !== terminal.textarea && document.activeElement !== document.body) return;
+          return menus.run(command);
+        }
+        wheel.reset();
+        if (!mobile) terminal.focus();
+        return menus.run(command);
+      },
+      sendKey: key => {
+        if (disposed || socket?.readyState !== WebSocket.OPEN) return;
+        wheel.reset();
+        // Match the hardware Escape key when reading local scrollback.
+        const buffer = terminal.buffer.active;
+        if (key === "Escape" && buffer.viewportY < buffer.baseY) {
+          terminal.scrollToBottom();
+          return;
+        }
+        const cursor = terminal.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[";
+        const arrow = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D" };
+        interactiveInput(key === "Enter" ? "\r" : key === "Escape" ? "\x1b" : cursor + arrow[key]);
+      },
       startCommandSelection: (x, y) => selectionReader?.start(x, y),
       moveCommandSelection: (x, y) => selectionReader?.move(x, y),
       finishCommandSelection: (x, y) => selectionReader?.finish(x, y) ?? false,
@@ -414,6 +515,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         // command or trigger completion instead of entering a literal draft.
         if (!terminal.modes.bracketedPasteMode) throw new Error("Safe multiline paste is not available. Try again when the terminal input is ready.");
         wheel.reset();
+        lastInput = performance.now();
         const restoringFind = Boolean(navigation && navigationFind);
         const restoringClaude = Boolean(nativeClaude && navigation);
         cancelNavigation(true);
@@ -430,9 +532,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       scrollToBottom: () => {
         wheel.reset();
         cancelNavigation();
-        if (nativeClaude && claudeTranscriptViewing(terminal)) send("input", { data: "\x0f" });
-        else if ((nativeCodex || nativeClaude) && terminal.buffer.active.type === "alternate") send("input", { data: "\x1b[1;5F" });
-        else terminal.scrollToBottom();
+        terminal.scrollToBottom();
         terminal.focus();
       },
       setFontSize: (size) => {
@@ -458,6 +558,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         rebuildQuestionIndex();
       },
       jumpToQuestion: (id) => {
+        menus?.cancel();
         wheel.reset();
         if (nativeClaude && (terminal.buffer.active.type === "alternate" || !questionMarkers.has(id) || questionMarkers.get(id)?.isDisposed)) {
           navigation?.abort();
@@ -505,6 +606,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     return () => {
       cancelLinkRequest();
       cancelNavigation(true);
+      menus?.reset();
       disposed = true;
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       if (fontFrame !== undefined) window.cancelAnimationFrame(fontFrame);
@@ -512,9 +614,16 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       if (questionTimer !== undefined) window.clearTimeout(questionTimer);
       for (const marker of questionMarkers.values()) marker.dispose();
       observer.disconnect();
+      cursorMove?.dispose();
+      cursorResize?.dispose();
+      if (cursorFrame) cancelAnimationFrame(cursorFrame);
+      terminal.textarea?.removeEventListener("focus", followCursor);
+      terminal.textarea?.removeEventListener("blur", stopFollowing);
+      container.removeEventListener("touchstart", stopFollowing);
+      if (mirror) container.classList.remove("terminal-mirror");
       socket?.close();
       input.dispose();
-      scroll.dispose();
+      scroll?.dispose();
       parsed.dispose();
       bufferChange.dispose();
       for (const handler of modeQueryHandlers) handler.dispose();
@@ -529,11 +638,11 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       terminal.dispose();
       connectionRef.current = undefined;
     };
-  }, [task.id, task.backendId, token, channel, linkHandler, selectionActions]);
+  }, [task.id, task.backendId, token, channel, linkHandler, selectionActions, working]);
 
   useEffect(() => { connectionRef.current?.setFontSize(fontSize); }, [fontSize]);
 
-  return { containerRef, connectionRef, status, cwd, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError };
+  return { containerRef, connectionRef, status, agentMenu, cwd, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError };
 }
 
 function isTerminalReply(data: string): boolean {

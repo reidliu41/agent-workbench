@@ -77,7 +77,10 @@ try {
   const resumed=await api('/api/native-sessions/open',{backendId:'opencode',sessionId:created.agentSessionId});assert.equal(resumed.id,created.id);assert.equal(resumed.agentSessionResumeMode,'resume');
   // Catalog discovery must mark a once-pending ID durable. External deletion
   // must not later turn it back into a brand-new conversation.
-  const external=await api('/api/native-sessions/open',{backendId:'opencode',cwd:second});await attach(external);
+  const external=await api('/api/native-sessions/open',{backendId:'opencode',cwd:second,launch:{network:'direct',model:'fixture/example'}});await attach(external);
+  const standalone=(await events()).find(e=>e.kind==='start' && e.id===external.agentSessionId);
+  assert.deepEqual(standalone.args,['--standalone','-s',external.agentSessionId]);
+  assert.equal(standalone.exampleModel,true);
   assert.ok((await api('/api/native-sessions?backendId=opencode')).sessions.some(s=>s.id===external.agentSessionId));
   db.prepare('DELETE FROM session_v2 WHERE id=?').run(external.agentSessionId);
   assert.equal((await api('/api/native-sessions?backendId=opencode')).sessions.some(s=>s.id===external.agentSessionId),false);

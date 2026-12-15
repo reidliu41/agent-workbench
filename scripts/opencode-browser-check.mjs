@@ -41,8 +41,8 @@ try {
   await page.click('[aria-label="Agent"]');await page.click('.native-session-browser h2');assert.equal(await page.$('.agent-selector-options'),null);
   phase='Settings matches the visible agents';
   await page.$$eval('.brand-actions button',els=>els.find(el=>el.textContent==='Settings').click());await page.waitForSelector('.settings-workspace .settings-list strong');
-  assert.deepEqual(await page.$$eval('.settings-list strong',els=>els.map(el=>el.textContent)),['Codex CLI terminal','Claude Code terminal','OpenCode terminal','Brainstorm Mix']);
-  assert.deepEqual(new Set(await page.$$eval('.backend-health-item strong',els=>els.map(el=>el.textContent))),new Set(['Codex CLI','Claude Code','OpenCode','Brainstorm Mix']));
+  assert.deepEqual(await page.$$eval('.settings-list strong',els=>els.map(el=>el.textContent)),['Codex CLI terminal','Claude Code terminal','OpenCode terminal','Mix']);
+  assert.deepEqual(new Set(await page.$$eval('.backend-health-item strong',els=>els.map(el=>el.textContent))),new Set(['Codex CLI','Claude Code','OpenCode','Mix']));
   const settings=await page.$eval('.settings-workspace',el=>el.textContent);
   assert.equal(/Gemini|Qwen|Copilot|Generic CLI fallback/.test(settings),false);
   assert.ok(settings.includes('Codex CLI is not available'));assert.ok(settings.includes('Claude Code is not available'),'supported missing agents retain diagnostics');

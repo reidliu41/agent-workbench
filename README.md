@@ -47,6 +47,17 @@ A sample Stack showing ordered steps and branching dependencies between sessions
 
 ![Session dependency Graph with fictional test steps](docs/assets/graph-preview.png)
 
+### Mobile
+
+Connect to your Workbench, browse sessions, choose a working folder, and use Agent CLI from your phone.
+
+<p align="center">
+  <img src="docs/assets/mobile-login.webp" alt="Connect to Agent Workbench" width="23%" />
+  <img src="docs/assets/mobile-sessions.webp" alt="Browse saved sessions" width="23%" />
+  <img src="docs/assets/mobile-new-session.webp" alt="Choose a folder for a new session" width="23%" />
+  <img src="docs/assets/mobile-agent-cli.webp" alt="Use Agent CLI with touch controls" width="23%" />
+</p>
+
 ## Requirements
 
 - Node.js 20.19 or newer, npm, and git.
@@ -64,6 +75,24 @@ aw url
 ```
 
 `aw` is the short command; `agent-workbench` provides the same commands if the short name is already used by another tool. Both run the packaged CLI directly.
+
+<details>
+<summary>Tab completion for Bash, Zsh, Fish and PowerShell</summary>
+
+Run the line for your current shell. In Zsh, initialize completion with `autoload -Uz compinit && compinit` first if needed.
+
+| Shell | Enable for this session |
+| --- | --- |
+| Bash | `source <(aw completion bash)` |
+| Zsh | `source <(aw completion zsh)` |
+| Fish | `aw completion fish \| source` |
+| PowerShell | `aw completion powershell \| Out-String \| Invoke-Expression` |
+
+Type `aw mob` and press Tab, or try `aw mobile on --duration ` followed by Tab. Both `aw` and `agent-workbench` use the same suggestions. Tab works locally without starting AW or contacting the gateway.
+
+To keep completions across sessions, save the generated script and source it from your shell profile. Regenerate it after CLI updates. In Fish, you can save it directly to `~/.config/fish/completions/aw.fish` for automatic loading.
+
+</details>
 
 <details>
 <summary>Service controls and foreground mode</summary>
@@ -130,9 +159,78 @@ The installer checks existing executable names, refuses to overwrite unrelated c
 ## Features
 
 <details>
+<summary>Phone access and home screen installation</summary>
+
+Open the private link from `aw url` in your phone browser. The phone layout opens at `/mobile/`. If the installed app has separate storage, paste the link or token into **Connect**. Keep the link private.
+
+- Tap a session to open Agent CLI. **Tools** opens prompts, skills, commands, zoom and the question index. Switch between **Shell** and **Agent CLI** without splitting the screen.
+- Use **← ↑ ↓ →** under Agent CLI or Shell to navigate a terminal menu without opening the phone keyboard. Check the highlighted option, then tap **Enter** to confirm or **Esc** to cancel. Workbench never selects a trust decision for you.
+- Use the bottom bar for Sessions, Board, Graph and Settings. Swipe to browse Board columns. To move a card, drag its six-dot grip or press and hold the card, then drag. Hold near either screen edge to scroll to another column. You can also change the status on an expanded card.
+- When a computer and phone share a terminal, the computer controls its dimensions. Pan the phone view to read the wider screen. Both devices send input to the same process.
+
+For PWA installation and offline connection notices, use a trusted HTTPS address. A plain HTTP LAN address still opens the mobile layout. The app needs a live connection to work with sessions. Its service worker is scoped to `/mobile/` and does not store terminal output or session data.
+
+</details>
+
+<details>
+<summary>Private phone access away from the LAN (optional, Linux)</summary>
+
+Use the same Tailscale account on the phone and the computer. Keep the computer online with its systemd user manager running. Start the managed Workbench with `aw start` if needed. The default loopback binding works.
+
+```bash
+aw mobile on
+aw mobile status
+aw mobile url
+```
+
+Only building a new gateway needs Go. AW uses Go 1.27.5 or newer from your PATH when available. Otherwise, on Linux x64 and arm64, AW uses curl and tar to set up a temporary [official Go toolchain](https://go.dev/dl/) after verifying its SHA-256 checksum. If automatic setup fails, [install Go manually](https://go.dev/doc/install) and retry. Normal AW use, local phone access and an existing gateway all work without Go.
+
+The first build uses the packaged Go source and downloads pinned modules. Allow several minutes and around 2 GB of temporary disk space. AW keeps the executable under `~/.local/opt/aw-tailscale` and removes the temporary compiler and build cache. Your system Go installation and PATH stay unchanged.
+
+1. Follow the sign-in link from `aw mobile on` to authorize the device. Keep the link private. If requested, enable MagicDNS and HTTPS certificates in [DNS settings](https://login.tailscale.com/admin/dns). Issuing a certificate makes the full device DNS name public in [certificate transparency logs](https://tailscale.com/docs/how-to/set-up-https-certificates).
+2. Run `aw mobile status` to check readiness. Open the full HTTPS address from `aw mobile url` on your connected phone. When offline, the command warns on stderr and prints the last known address if available.
+3. On the AW login page, paste the private link from `aw url` into **Connect**. Only enter it in a trusted browser on your own device. The mobile URL itself never includes this token.
+
+| Command | Effect |
+| --- | --- |
+| `aw mobile install` | Optional. Build the gateway without starting it. A working installation is reused. |
+| `aw mobile login` | Optional. Authorize the device in the foreground without opening a new listener. A running gateway reuses its current sign-in flow. Older standalone gateways use `aw mobile on` for sign-in. |
+| `aw mobile on --duration 2h` | Set a one-time stop using the systemd user timer. The countdown starts immediately, including any sign-in time. Use `off` before changing an existing timer. |
+| `aw mobile off` | Stop the private gateway and disable its login-time startup. The AW service and agent processes keep running. |
+| `aw mobile uninstall` | Confirm removal of the gateway and its service. Retain the local device identity for reinstallation. |
+| `aw mobile uninstall --purge` | Also delete the local gateway credentials, certificates and saved address. Remove the device in the [admin console](https://login.tailscale.com/admin/machines) to revoke its registration. |
+
+The gateway accepts untagged devices belonging to the same account. It forwards the entire AW site, including terminal WebSockets, over private HTTPS using [tsnet](https://tailscale.com/docs/features/tsnet). It leaves the existing LAN listener unchanged. Keep the private state under `~/.local/state/aw-tailscale` out of shared folders. Enable access before leaving the computer if this is your only way back in.
+
+Existing standalone gateways on loopback port 3031 are reused. To rebuild after a dependency update or migrate to a different port, run `aw mobile uninstall` without `--purge`, then `aw mobile on`. Updating the npm package alone leaves the installed gateway binary in place.
+
+</details>
+
+<details>
+<summary>Mix · discuss a project with multiple CLI agents</summary>
+
+Choose **Mix → +**, pick a folder and press **Next**. Give each member a unique name and an optional role, such as `Reviewer` or `Tester`. A group can have one to eight members, including several using the same CLI. **Members → Manage** lets you change the team between rounds.
+
+- Choose a **Connection** for each member. **Auto** uses the AW proxy when available. **Proxy** requires a configured proxy. **Direct** clears proxy variables for that member. Run `aw restart` from the intended shell to refresh the managed service's proxy settings when no sessions are busy.
+- For Codex CLI, choose a **Codex model** from the local CLI cache or enter a model ID. The list may be incomplete and access depends on your CLI account. A blank field leaves model selection to Codex.
+- Claude Code uses its own provider and model configuration. The connection choice controls proxy use.
+- Type `/model` or `@Reviewer /model` between turns to change a Codex member’s model. For a Claude Code member, the command opens model status. **CLI default** clears the override. Save changes to apply them on the next turn in the same session. Type `/status` or open **Members → Status** to compare the selection with the last model reported by each CLI. Both commands stay local to Workbench.
+- Tick **Save as default** next to a member's connection before creating the group or saving changes. New members inherit the saved connection and, for Codex, the optional model choice. Existing members keep their own settings.
+- Send a topic to hear from everyone in order. Each member can see earlier answers. Type `@Reviewer` to ask one person, mention several names, or use `@all`. Mentions select speakers. The conversation is shared, including with members added later.
+- **Reply** quotes a message. **+ Task** assigns a question to one member. Track it as **To do**, **Doing** or **Done**. Changing status alone does not start another turn.
+- **Let them talk** invites another round. Members can request a follow-up by mentioning a teammate. The default limit is four automatic replies per topic. Adjust the limit or disable follow-ups in **Manage**.
+- **Pause** lets the current answer finish and holds the queue. **Continue** resumes it. **Stop** interrupts the current member and clears queued replies. After a gateway restart, interrupted work waits for your decision.
+
+Mix uses the installed Codex CLI and Claude Code in discussion mode. Each member starts a separate native session on its first turn and resumes it on later turns. Members can inspect the project. Assignments are for analysis and discussion only. By default each CLI uses its own model, provider and authentication. Workbench does not contact a model API directly or require a subscription. Any usage charges depend on the CLI configuration available to the gateway. Opening a group or refreshing the page never sends a model prompt.
+
+Group history and tasks stay in a private local database beside the Workbench store. Existing discussion events are imported on first open. Deleting a group removes its Workbench conversation and tasks while retaining native CLI histories and older transcript files.
+
+</details>
+
+<details>
 <summary>OpenCode v2 native sessions and themed agent picker</summary>
 
-The Agent picker uses the Workbench theme. Hover to open, keep the pointer inside to choose, and move away to collapse; hovering preserves your current input focus. Click, touch, Arrow keys, Home/End, Enter and Escape remain available. It offers Codex CLI, Claude Code, OpenCode and Brainstorm Mix. Gemini, Qwen and GitHub Copilot entries are temporarily hidden; their existing integrations and saved data remain intact.
+The Agent picker uses the Workbench theme. Hover to open, keep the pointer inside to choose, and move away to collapse; hovering preserves your current input focus. Click, touch, Arrow keys, Home/End, Enter and Escape remain available. It offers Codex CLI, Claude Code, OpenCode and Mix. Gemini, Qwen and GitHub Copilot entries are temporarily hidden; their existing integrations and saved data remain intact.
 
 Settings uses the same visible-agent list for backend commands, health and diagnostic warnings. Hidden legacy terminal defaults and the generic fallback are omitted. Node, Git, storage and server diagnostics remain visible, as do missing-installation warnings for the supported agents.
 
@@ -151,7 +249,7 @@ The executable respects `OPENCODE_CLI_COMMAND`; the native database defaults to 
 
 `CODEX_CLI_COMMAND` can select a specific Codex executable. Workbench uses the same executable for session discovery and terminal resume.
 
-`CLAUDE_CODE_COMMAND` selects the Claude Code executable, and `CLAUDE_CONFIG_DIR` selects its native profile. Selecting Claude Code discovers conversations across its native project directories without launching agents. Opening a conversation resumes its original ID in its original working directory; creating one starts Claude with a stable new ID in the folder you choose. Project-local model and provider settings continue to apply, including a local Ollama configuration.
+`CLAUDE_CODE_COMMAND` selects the Claude Code executable, and `CLAUDE_CONFIG_DIR` selects its native profile. Selecting Claude Code discovers conversations across its native project directories without launching agents. Opening a conversation resumes its original ID in its original working directory; creating one starts Claude with a stable new ID in the folder you choose. Configure the provider and model in Claude Code. Workbench leaves the native settings in effect for new and resumed sessions.
 
 Claude sessions support the Board, Stacks, dependencies, tags, Workbench names/icons/pins, summaries, new tabs, reusable Prompts, and an independent Shell. Native slash commands, tool disclosures and permissions stay inside Claude Code. Question navigation supports its classic and fullscreen transcript viewers; Shift+Enter inserts a newline. Delete requires confirmation and removes the selected native transcript and recorded subagent history while preserving the project directory and other conversations.
 
@@ -167,6 +265,10 @@ An actively working Codex or Claude session's icon gently pulses in the sidebar 
 
 <details>
 <summary>Create and rename sessions</summary>
+
+Choose the connection in **New session** or the session menu under **Connection** for Claude Code and **Connection & model** for Codex and OpenCode. **Auto** uses the AW environment and keeps the CLI’s normal server behavior. **Proxy** requires a configured proxy. **Direct** clears proxy environment variables for the CLI. Explicit connection choices use separate Codex and OpenCode processes so an existing shared server cannot override the choice. The project Shell keeps its own environment.
+
+Claude Code always uses its native configuration. Codex accepts an optional model ID and OpenCode accepts an optional `provider/model` value. Leave those fields blank for CLI defaults. A saved OpenCode conversation can retain its own model. **Save as default** applies these settings to future sessions of that CLI. A native conversation linked to Mix inherits its member settings until you save a separate choice. Editing a running session takes effect on its next launch. Use **Stop** and **Resume** when it is safe to interrupt the current process.
 
 The New session folder picker filters folder names as you type, highlights matching prefixes, and narrows to an exact match. Add a trailing slash, press Enter on a single match, or click a folder to browse its children. Create session uses only a validated folder. Directory listings are cached briefly in the dialog; typing never creates a session or saves your search history.
 
@@ -222,7 +324,17 @@ The small triangle below the checkbox opens **Temporary content** for a changing
 </details>
 
 <details>
-<summary>Terminal links and independent zoom</summary>
+<summary>CLI shortcuts, terminal links and independent zoom</summary>
+
+With an empty, idle **Agent CLI** prompt, click **Status** to inspect the session. The button stays highlighted while the status view is open. Click it again or press **Esc** to close it. In fullscreen Codex, you can open Status while scrolling through earlier turns and return to the same place. An accepted Find result or local terminal scrollback returns to the live prompt first.
+
+Click **Model** to see the choices in the current CLI. **Current** marks the active model when the CLI identifies it. Clicking **Model** again acts like **Esc**. If the CLI displays an unrecognized menu or asks for additional confirmation, continue in the terminal.
+
+For **Codex** and **Claude Code**, hover over **Model** on desktop to preview the list. Move away to dismiss the preview or click **Model** to keep it open. On a phone, tap **Model**. Scroll or swipe to browse more models. Choose a model with a click, a tap, or ↑ and ↓ followed by **Enter**. **Esc** goes back one step.
+
+- **Codex** shows the reasoning levels for the selected model. Choose one to apply it to this session.
+- **Claude Code** shows the current effort when the CLI offers adjustment. Use **−** and **+** or the arrow keys, then **Apply** or **Enter**. Models without an effort control apply directly. Workbench uses the session-only option when offered.
+- **OpenCode** uses its preselected variant by default. Check **Choose variant** to pick one when prompted. OpenCode can reuse an existing variant without prompting.
 
 In both Agent CLI and Shell, HTTP(S) addresses and native hyperlinks open a small preview showing the actual destination. Select its link to open a new browser tab. Escape, the close button, or clicking outside dismisses it. Escape and the close button return focus to the source terminal. Previewing does not fetch the destination or interrupt the agent.
 
@@ -299,6 +411,7 @@ npm run smoke:skills
 npm run smoke:activity
 npm run smoke:native
 npm run smoke:questions
+npm run smoke:shortcuts
 npm run smoke:graph
 npm run smoke:claude
 npm run smoke:opencode
@@ -309,6 +422,10 @@ npm run smoke:handoffs:claude
 The Handoff checks use fictional temporary profiles and cover exact reviewed delivery, duplicate requests, native reply correlation, recovery without replay, provider isolation, and native hold/refuse rules. Run the shared browser suite with `AGENT_WORKBENCH_BROWSER_CHECK=scripts/handoff-browser-check.mjs` for either Handoff smoke command. For an opt-in real Claude CLI check using an already installed local Ollama model, run `AGENT_WORKBENCH_TEST_CLAUDE_MODEL=<local-model> npm run smoke:handoffs:claude:local`. Its sessions, provider settings and data remain in temporary directories and are removed afterward.
 
 The native smoke check uses a temporary mock Codex executable and temporary directories. It checks pagination, persistent board positions, Workbench names/icons/pins without native renames or agent startup, lazy attachment, native IDs and directories, PTY reuse, ANSI screen restoration, terminal query replies, durable new sessions, an independent project shell with resize and reattachment, summaries, and preservation of original directories and history.
+
+Run `npm run smoke:mobile` after building to exercise mobile CLI setup, authentication prompts, timers, private URL handling and removal with isolated user services. With Go installed, run `go test -tags=ts_omit_logtail,ts_omit_webclient ./...` from `apps/cli/mobile` to check proxy behavior. Set `TEST_AW` to a local AW address such as `127.0.0.1:3030` to include live unauthenticated checks.
+
+Run `AGENT_WORKBENCH_BROWSER_CHECK=scripts/mobile-browser-check.mjs npm run smoke:native` with the browser configuration below to test mobile login, installation metadata, touch navigation, terminal and Shell sharing with a desktop browser, and connection recovery.
 
 For folder picker browser checks, set `AGENT_WORKBENCH_BROWSER_CHECK=scripts/directory-browser-check.mjs` when running `npm run smoke:native`, using the browser configuration below. These checks use fictional temporary directories and cover live matching, cached filtering, exact folder selection, relative paths, hidden folders, Home, IME composition, stale responses and error recovery. Creation requests are intercepted without starting extra agents.
 

@@ -1,0 +1,182 @@
+import React from "react";
+
+type RichMessageBlock =
+  | { kind: "code"; language?: string; text: string }
+  | { kind: "heading"; level: number; text: string }
+  | { kind: "list"; items: string[] }
+  | { kind: "paragraph"; text: string };
+
+export function RichMessage({
+  className,
+  text,
+}: {
+  className?: string;
+  text: string;
+}): React.JSX.Element {
+  const blocks = parseRichMessage(text);
+  return (
+    <div className={["rich-message", className].filter(Boolean).join(" ")}>
+      {blocks.map((block, index) => {
+        if (block.kind === "code") {
+          return (
+            <pre className="rich-code" key={`code-${index}`}>
+              <code>{block.text}</code>
+            </pre>
+          );
+        }
+        if (block.kind === "list") {
+          return (
+            <ul className="rich-list" key={`list-${index}`}>
+              {block.items.map((item, itemIndex) => (
+                <li key={`${index}-${itemIndex}`}>{renderInlineText(item)}</li>
+              ))}
+            </ul>
+          );
+        }
+        if (block.kind === "heading") {
+          const HeadingTag = block.level <= 2 ? "h3" : "h4";
+          return (
+            <HeadingTag className="rich-heading" key={`heading-${index}`}>
+              {renderInlineText(block.text)}
+            </HeadingTag>
+          );
+        }
+        return <p key={`paragraph-${index}`}>{renderInlineText(block.text)}</p>;
+      })}
+    </div>
+  );
+}
+
+function parseRichMessage(text: string): RichMessageBlock[] {
+  const normalized = normalizeRichMessageText(text);
+  const blocks: RichMessageBlock[] = [];
+  const paragraph: string[] = [];
+  let listItems: string[] = [];
+  let code: string[] = [];
+  let codeLanguage: string | undefined;
+
+  const flushParagraph = () => {
+    if (paragraph.length > 0) {
+      blocks.push({ kind: "paragraph", text: paragraph.join(" ").replace(/\s+/g, " ").trim() });
+      paragraph.length = 0;
+    }
+  };
+  const flushList = () => {
+    if (listItems.length > 0) {
+      blocks.push({ kind: "list", items: listItems });
+      listItems = [];
+    }
+  };
+  const flushCode = () => {
+    blocks.push({ kind: "code", language: codeLanguage, text: code.join("\n") });
+    code = [];
+    codeLanguage = undefined;
+  };
+
+  for (const line of normalized.split(/\r?\n/)) {
+    const fence = line.match(/^```(\S*)\s*$/);
+    if (fence) {
+      if (codeLanguage !== undefined) {
+        flushCode();
+      } else {
+        flushParagraph();
+        flushList();
+        codeLanguage = fence[1] || "";
+      }
+      continue;
+    }
+
+    if (codeLanguage !== undefined) {
+      code.push(line);
+      continue;
+    }
+
+    if (!line.trim()) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      flushParagraph();
+      flushList();
+      blocks.push({ kind: "heading", level: headingMatch[1]?.length ?? 3, text: headingMatch[2]?.trim() ?? "" });
+      continue;
+    }
+
+    const listMatch = line.match(/^\s*(?:[-*]|\d+\.)\s+(.+)$/);
+    if (listMatch) {
+      flushParagraph();
+      listItems.push((listMatch[1] ?? "").trim());
+      continue;
+    }
+
+    if (listItems.length > 0 && /^\s{2,}\S/.test(line)) {
+      listItems[listItems.length - 1] = `${listItems[listItems.length - 1]} ${line.trim()}`;
+      continue;
+    }
+
+    flushList();
+    paragraph.push(line.trim());
+  }
+
+  if (codeLanguage !== undefined) {
+    flushCode();
+  }
+  flushParagraph();
+  flushList();
+
+  return blocks.length > 0 ? blocks : [{ kind: "paragraph", text }];
+}
+
+function normalizeRichMessageText(text: string): string {
+  return text
+    .trim()
+    .replace(/:\s+([-*]\s+)/g, ":\n$1")
+    .replace(/([.!?])\s+([-*]\s+)/g, "$1\n$2")
+    .replace(/(\S)\s+([-*]\s+`[^`]+`)/g, "$1\n$2")
+    .replace(/([.!?])\s+(\d+\.\s+)/g, "$1\n$2");
+}
+
+function renderInlineText(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const parts = text.split(/(`[^`]+`)/g);
+  for (const [partIndex, part] of parts.entries()) {
+    if (!part) {
+      continue;
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      nodes.push(<code key={`code-${partIndex}`}>{part.slice(1, -1)}</code>);
+      continue;
+    }
+    const linkParts = part.split(/(\[[^\]]+\]\((?:https?:\/\/|mailto:|#)[^)]+\))/g);
+    for (const [linkIndex, linkPart] of linkParts.entries()) {
+      if (!linkPart) {
+        continue;
+      }
+      const linkMatch = linkPart.match(/^\[([^\]]+)\]\(((?:https?:\/\/|mailto:|#)[^)]+)\)$/);
+      if (linkMatch) {
+        const href = linkMatch[2] ?? "#";
+        nodes.push(
+          <a className="rich-link" href={href} key={`link-${partIndex}-${linkIndex}`} rel="noreferrer" target={href.startsWith("#") ? undefined : "_blank"}>
+            {linkMatch[1]}
+          </a>,
+        );
+        continue;
+      }
+      const boldParts = linkPart.split(/(\*\*[^*]+\*\*)/g);
+      for (const [boldIndex, boldPart] of boldParts.entries()) {
+        if (!boldPart) {
+          continue;
+        }
+        if (boldPart.startsWith("**") && boldPart.endsWith("**")) {
+          nodes.push(<strong key={`bold-${partIndex}-${linkIndex}-${boldIndex}`}>{boldPart.slice(2, -2)}</strong>);
+        } else {
+          nodes.push(boldPart);
+        }
+      }
+    }
+  }
+  return nodes;
+}

@@ -16,6 +16,9 @@ const root = await mkdtemp(join(tmpdir(), "aw-cli-smoke-")), home = join(root, "
 const statePath = join(root, "systemctl-state.json"), envPath = join(home, ".agent-workbench/gateway-service.env"), unitPath = join(config, "systemd/user/agent-workbench.service");
 const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: config, PATH: bin + ":" + process.env.PATH, CLAUDE_CONFIG_DIR: join(root, "claude-profile"), CODEX_HOME: join(root, "codex-profile"), AGENT_WORKBENCH_STORE_PATH: join(root, "private-data/store.json"), AGENT_WORKBENCH_TEST_SYSTEMCTL_STATE: statePath };
 env.OPENCODE_DB = join(root, "opencode.db"); env.OPENCODE_CLI_COMMAND = join(bin, "unavailable-opencode");
+for (const key of Object.keys(env)) if (/^(http|https|all|no)_proxy$/i.test(key)) delete env[key];
+env.https_proxy = "http://proxy.invalid:7777";
+env.NO_PROXY = "localhost,127.0.0.1";
 delete env.AGENT_WORKBENCH_TOKEN; delete env.AGENT_WORKBENCH_HOST; delete env.AGENT_WORKBENCH_PORT;
 const command = async (args, success = true, name = "aw") => {
   try {
@@ -47,8 +50,9 @@ try {
     await symlink(entry, join(bin, name));
     assert.equal((await command(["--version"], true, name)).stdout.trim(), manifest.version);
     const help = (await command(["--help"], true, name)).stdout;
-    for (const sub of ["start", "stop", "restart", "status", "url", "serve", "doctor"]) assert.ok(help.includes(sub));
+    for (const sub of ["start", "stop", "restart", "status", "url", "serve", "doctor", "mobile", "completion"]) assert.ok(help.includes(sub));
   }
+  await checkCompletions();
   if (process.platform !== "linux") { console.log("CLI aliases passed; Linux user-service lifecycle skipped on this platform."); }
   else {
     assert.match((await command(["status"])).stdout, /not installed/);
@@ -57,6 +61,12 @@ try {
     const port = await freePort();
     assert.match((await command(["start", "--host", "127.0.0.1", "--port", String(port)])).stdout, /active/);
     const first = await state(), saved = await variables();
+    assert.equal(saved.AGENT_WORKBENCH_MIX_https_proxy, env.https_proxy);
+    assert.equal(saved.AGENT_WORKBENCH_MIX_NO_PROXY, env.NO_PROXY);
+    assert.equal(saved.https_proxy, undefined);
+    const runtime = await fetch(`http://127.0.0.1:${port}/api/runtime/config`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } });
+    assert.ok(runtime.ok);
+    assert.doesNotMatch(await runtime.text(), /proxy\.invalid/);
     const nativeCatalog = await fetch(`http://127.0.0.1:${port}/api/native-sessions?backendId=opencode`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } });
     assert.equal(nativeCatalog.status, 200, await nativeCatalog.clone().text());
     assert.equal((await nativeCatalog.json()).sessions[0].id, "ses_packagedsample");
@@ -67,6 +77,7 @@ try {
     const unit = await readFile(unitPath, "utf8");
     assert.ok(unit.includes("StandardOutput=null")); assert.equal(unit.includes("npm"), false); assert.equal(unit.includes(saved.AGENT_WORKBENCH_TOKEN), false);
     const status = (await command(["status"])).stdout;
+    assert.doesNotMatch(unit + status, /proxy\.invalid/);
     assert.ok(status.includes(String(first.pid))); assert.equal(status.includes(saved.AGENT_WORKBENCH_TOKEN), false);
     const urls = (await command(["url"])).stdout;
     assert.ok(urls.includes(`127.0.0.1:${port}`)); assert.ok(urls.includes(encodeURIComponent(saved.AGENT_WORKBENCH_TOKEN)));
@@ -77,7 +88,12 @@ try {
     assert.equal((await state()).pid, first.pid);
     const response = await fetch(`http://127.0.0.1:${port}/api/prompts`, { method: "POST", headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ title: "Fictional CLI test", content: "Keep this private test prompt across service restarts." }) });
     assert.equal(response.status, 200, await response.text());
+    env.https_proxy = "http://other-proxy.invalid:7778";
+    delete env.NO_PROXY;
     await command(["restart", "--port", String(otherPort)]);
+    const updated = await variables();
+    assert.equal(updated.AGENT_WORKBENCH_MIX_https_proxy, env.https_proxy);
+    assert.equal(updated.AGENT_WORKBENCH_MIX_NO_PROXY, undefined);
     const restarted = await state(); assert.notEqual(restarted.pid, first.pid); assert.equal((await variables()).AGENT_WORKBENCH_TOKEN, saved.AGENT_WORKBENCH_TOKEN);
     const prompts = await fetch(`http://127.0.0.1:${otherPort}/api/prompts`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } }).then((r) => r.json());
     assert.ok(JSON.stringify(prompts).includes("Fictional CLI test"));
@@ -154,4 +170,47 @@ try {
   await command(["stop"]).catch(() => undefined);
   if (foreign) await new Promise((done) => foreign.close(done));
   await rm(root, { recursive: true, force: true });
+}
+
+async function checkCompletions() {
+  const cases = [
+    ["aw mob", "mobile"], ["agent-workbench mobile stat", "status"],
+    ["aw mobile on --d", "--duration"], ["aw mobile on --duration 2", "2h"],
+    ["aw mobile uninstall --purge --y", "--yes"], ["aw start --host localhost --p", "--port"],
+    ["aw completion f", "fish"], ["aw mobile help log", "login"],
+  ];
+  const probes = {
+    bash: ["bash", "--noprofile", "--norc", "-c", `
+      source "$AW_SCRIPT"
+      read -ra COMP_WORDS <<< "$AW_LINE"
+      COMP_CWORD=$(( \${#COMP_WORDS[@]} - 1 ))
+      _agent_workbench_complete
+      printf '%s\\n' "\${COMPREPLY[@]}"`],
+    zsh: ["zsh", "-fc", `
+      compdef() { : }
+      source "$AW_SCRIPT"
+      words=(\${=AW_LINE})
+      CURRENT=$#words
+      compadd() { shift; for item in "$@"; do [[ $item = "$words[CURRENT]"* ]] && print -r -- "$item"; done; return 0 }
+      _agent_workbench_complete`],
+    fish: ["fish", "-c", 'source "$AW_SCRIPT"; complete -C "$AW_LINE"'],
+    powershell: ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+      '. $env:AW_SCRIPT; $s = $env:AW_LINE; (TabExpansion2 $s $s.Length).CompletionMatches.CompletionText'],
+  };
+  for (const [shell, [exe, ...args]] of Object.entries(probes)) {
+    const file = join(root, "complete." + (shell === "powershell" ? "ps1" : shell));
+    const script = (await command(["completion", shell])).stdout;
+    assert.match(script, /agent-workbench/);
+    assert.match(script, shell === "fish" ? /-l duration/ : /--duration/);
+    assert.doesNotMatch(script, /proxy\.invalid|AGENT_WORKBENCH_TOKEN/);
+    await writeFile(file, script);
+    for (const [line, expected] of cases) {
+      const result = await exec(exe, args, { cwd: root, env: { ...env, AW_SCRIPT: file, AW_LINE: line,
+        XDG_CONFIG_HOME: config, POWERSHELL_TELEMETRY_OPTOUT: "1" } })
+        .catch(error => { if (error.code !== "ENOENT") throw error; });
+      if (!result) { console.log("Skipping unavailable shell:", exe); break; }
+      assert.equal(result.stdout.trim(), expected, shell + " completion for " + line);
+    }
+  }
+  assert.match((await command(["completion", "invalid"], false)).stderr, /invalid/);
 }

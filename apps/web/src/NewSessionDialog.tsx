@@ -1,19 +1,33 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { DirectoryBrowserResponse } from "@agent-workbench/protocol";
+import { defaultMixSettings, type MixMemberOptions, type MixSettings, type DirectoryBrowserResponse } from "@agent-workbench/protocol";
 import { directorySearch, matchingDirectories, sameDirectoryPath } from "./directorySearch";
+import { useLaunchFields, type LaunchPatch, type LoadLaunchOptions } from "./SessionLaunchFields";
 import { FavoriteFolders } from "./FavoriteFolders";
+import { mobile } from "./mobile";
 
-export function NewSessionDialog({ backendName, creating, onBrowse, onCreate, onClose }: {
+const MixMembers = React.lazy(() => import("./MixMembers").then(module => ({ default: module.MixMembers })));
+
+export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions, backendName, creating, onBrowse, onCreate, onClose }: {
+  backendId: string;
+  loadLaunchOptions: LoadLaunchOptions;
+  loadMixOptions?: () => Promise<MixMemberOptions>;
   backendName: string;
   creating: boolean;
   onBrowse: (path?: string, signal?: AbortSignal) => Promise<DirectoryBrowserResponse>;
-  onCreate: (cwd: string, name?: string) => Promise<void>;
+  onCreate: (cwd: string, name?: string, settings?: MixSettings, launch?: LaunchPatch) => Promise<void>;
   onClose: () => void;
 }): React.JSX.Element {
+  const mix = !!loadMixOptions;
+  const launch = useLaunchFields(loadLaunchOptions, mix ? undefined : backendId, creating);
+  const [showLaunch, setShowLaunch] = useState(false);
+  const connection = mobile ? launch.patch?.launch : undefined;
   const [directory, setDirectory] = useState<DirectoryBrowserResponse>();
+  const [options, setOptions] = useState<MixMemberOptions>();
   const [path, setPath] = useState("");
-  const [name, setName] = useState("New session");
+  const [name, setName] = useState(mix ? "New Mix" : "New session");
+  const [settings, setSettings] = useState<MixSettings>();
+  const [choosingMembers, setChoosingMembers] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [hidden, setHidden] = useState(false);
@@ -89,9 +103,14 @@ export function NewSessionDialog({ backendName, creating, onBrowse, onCreate, on
     }, 150);
   }
 
-  useEffect(() => { void browse(); return () => { cancelPending(); }; }, []);
   useEffect(() => {
-    if (!loading && !focused.current) { focused.current = true; inputRef.current?.focus(); }
+    // Let touch users browse before bringing up the software keyboard.
+    if (mobile) dialogRef.current?.focus({ preventScroll: true });
+    void browse();
+    return () => { cancelPending(); };
+  }, []);
+  useEffect(() => {
+    if (!mobile && !loading && !focused.current) { focused.current = true; inputRef.current?.focus(); }
   }, [loading]);
 
   const matches = directory ? matchingDirectories(directory.entries, query?.prefix ?? "", hidden) : [];
@@ -109,28 +128,56 @@ export function NewSessionDialog({ backendName, creating, onBrowse, onCreate, on
   }
 
   async function create(): Promise<void> {
-    if (!selected || loading || creating || composing.current) return;
+    if (!selected || loading || creating || composing.current || launch.blocked) return;
+    if (loadMixOptions && !choosingMembers) {
+      if (!settings) {
+        const request = cancelPending();
+        setLoading(true);
+        setError(undefined);
+        try {
+          const saved = await loadMixOptions();
+          if (request !== version.current) return;
+          setOptions(saved);
+          setSettings(defaultMixSettings(saved.defaults));
+        } catch (failure) {
+          if (request === version.current) setError(failure instanceof Error ? failure.message : String(failure));
+          return;
+        } finally { if (request === version.current) setLoading(false); }
+      }
+      setChoosingMembers(true);
+      return;
+    }
     const customName = name.trim();
-    try { await onCreate(selected, customName && customName !== "New session" ? customName : undefined); }
+    try { await onCreate(selected, customName && customName !== "New session" ? customName : undefined, settings, launch.patch); }
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
   }
 
   return createPortal(
     <div className="modal-backdrop" onMouseDown={() => !creating && onClose()}>
-      <div aria-labelledby="new-native-session-title" aria-modal="true" className="modal new-native-session-dialog" onMouseDown={(event) => event.stopPropagation()} ref={dialogRef} role="dialog"
+      <div aria-labelledby="new-native-session-title" aria-modal="true" className="modal new-native-session-dialog" onMouseDown={(event) => event.stopPropagation()} ref={dialogRef} role="dialog" tabIndex={mobile ? -1 : undefined}
         onKeyDown={(event) => {
           if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Escape" && !creating) { event.preventDefault(); onClose(); }
           if (event.key !== "Tab") return;
           const controls = [...dialogRef.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')];
-          const first = controls[0], last = controls.at(-1);
-          if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+          const first = controls.find(control => !mobile || control.getClientRects().length), last = controls.at(-1);
+          if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last?.focus(); }
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }}>
-        <header><div><h2 id="new-native-session-title">New session</h2><p>Choose a folder for {backendName}.</p></div><button aria-label="Close" className="secondary compact-button" disabled={creating} onClick={onClose} type="button">×</button></header>
+        <header><div><h2 id="new-native-session-title">{mix ? "New Mix" : "New session"}</h2><p>{choosingMembers ? "Choose who joins the discussion." : mobile ? backendName : `Choose a folder for ${backendName}.`}</p></div><button aria-label="Close" className="secondary compact-button" disabled={creating} onClick={onClose} type="button">×</button></header>
         <label className="new-session-name"><span>Session name</span><input aria-label="Session name" autoComplete="off" disabled={creating} maxLength={200} onChange={(event) => setName(event.target.value)} placeholder="New session" value={name} /></label>
+        {connection ? <>
+          <button type="button" className="secondary new-session-connection" aria-expanded={showLaunch}
+            disabled={creating} onClick={() => setShowLaunch(!showLaunch)}>
+            {backendId === "claude" ? "Connection" : "Connection & model"}
+            <span>{launch.blocked ? "Proxy unavailable" : connection.network + (connection.model ? ` · ${connection.model}` : "")}</span>
+            <svg aria-hidden="true" fill="none" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" /></svg>
+          </button>
+          {showLaunch && launch.fields}
+        </> : launch.fields}
+        {choosingMembers && settings && options ? <React.Suspense fallback={<p>Loading members…</p>}><MixMembers value={settings} options={options} change={setSettings} /></React.Suspense> : <>
         <form className="new-session-path" onSubmit={(event) => { event.preventDefault(); go(); }}>
-          <label><span>Folder</span><input aria-label="Folder path" autoComplete="off" autoFocus disabled={creating || !initialized.current} ref={inputRef}
+          <label><span>Folder</span><input aria-label="Folder path" autoComplete="off" autoFocus={!mobile} autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={creating || !initialized.current} ref={inputRef}
             onChange={(event) => edit(event.target.value)} onCompositionStart={() => { composing.current = true; cancelPending(); setLoading(true); }}
             onCompositionEnd={(event) => { composing.current = false; edit(event.currentTarget.value); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); go(); } }}
@@ -152,8 +199,10 @@ export function NewSessionDialog({ backendName, creating, onBrowse, onCreate, on
             </button>)}
           {!loading && directory && !matches.length ? <p className="empty" role="status">{query?.prefix ? "No matching folders." : "No subfolders. You can use this folder."}</p> : null}
         </div>
-        <footer><small title={selected ?? directory?.path}>{selected ?? directory?.path ?? "Choose a folder"}</small><button className="secondary" disabled={creating} onClick={onClose} type="button">Cancel</button>
-          <button disabled={creating || loading || !selected} onClick={() => void create()} type="button">{creating ? "Starting…" : "Create session"}</button></footer>
+        </>}
+        {choosingMembers && error ? <p className="error" role="alert">{error}</p> : null}
+        <footer><small title={selected ?? directory?.path}>{selected ?? directory?.path ?? "Choose a folder"}</small><button className="secondary" disabled={creating} onClick={choosingMembers ? () => { setChoosingMembers(false); setError(undefined); } : onClose} type="button">{choosingMembers ? "Back" : "Cancel"}</button>
+          <button disabled={creating || loading || !selected || launch.blocked} onClick={() => void create()} type="button">{creating ? "Starting…" : choosingMembers ? "Create Mix" : mix ? "Next" : "Create session"}</button></footer>
       </div>
     </div>, document.body,
   );

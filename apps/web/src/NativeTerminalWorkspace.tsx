@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
 import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
@@ -13,9 +14,195 @@ import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
 import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalCommandSelector } from "./TerminalCommandSelector";
 import { ShellCommandLibrary } from "./ShellCommandLibrary";
+import { mobile } from "./mobile";
+import { MobileTerminalKeys } from "./MobileControls";
+import { agentCommands } from "./terminalShortcuts";
+import { supportsModelPreview, type AgentMenu, type MenuAction, type ModelMenu } from "./terminalMenus";
 
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
+
+function ModelPicker({ backend, menu, disabled, run, close }: {
+  backend: string; menu: ModelMenu; disabled: boolean; run: (action: MenuAction) => void; close: () => void;
+}) {
+  const [chooseVariant, setChooseVariant] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const touchStart = useRef<{ y: number; top: number } | undefined>(undefined);
+  const lastWheel = useRef(-Infinity);
+  useEffect(() => {
+    list.current?.children[menu.selected]?.scrollIntoView({ block: "nearest" });
+  }, [menu]);
+  const models = menu.kind === "model";
+  const preview = supportsModelPreview(backend);
+  const adjusting = menu.kind === "effort" && menu.inlineEffort;
+  const title = models ? "Select model" : menu.title.replace(/^Select Reasoning Level for /, "Select effort for ");
+  // Scroll the visible list normally. At its edge, ask the CLI for the
+  // next screen only on a fresh gesture so momentum can't skip pages.
+  function browse(delta: number, startTop?: number) {
+    const el = list.current;
+    if (!preview || !el || disabled || !delta) return;
+    const top = startTop ?? el.scrollTop;
+    if (delta > 0 && menu.below && top + el.clientHeight >= el.scrollHeight - 1) run({ menu, page: 1 });
+    if (delta < 0 && menu.above && top <= 1) run({ menu, page: -1 });
+  }
+  return <div className="model-picker-shade" data-backend={backend} onMouseDown={event => event.preventDefault()}
+    onClick={event => { if (event.target === event.currentTarget && !disabled) close(); }}>
+    <section className="model-picker" role="dialog" aria-label="Model picker" aria-busy={disabled}>
+      <header>
+        <div>
+          <strong>{title}</strong>
+          {models && (backend === "codex" || menu.inlineEffort) && <small>Step 1 of 2{(menu.above || menu.below) && " · Scroll for more models"}</small>}
+          {menu.kind === "effort" && <small>Step 2 of 2 · {menu.sessionOnly ? "This session only" : "Use CLI settings"}</small>}
+          {menu.kind === "advanced" && <small>These levels consume usage limits faster.</small>}
+        </div>
+        <button className="secondary compact-button" type="button" disabled={disabled} onClick={close}
+          aria-label="Back or close model picker" title="Esc">{models ? "×" : "←"}</button>
+      </header>
+      {adjusting ? <div className="model-effort">
+        <button type="button" className="secondary" aria-label="Decrease effort" disabled={disabled}
+          onClick={() => run({ menu, adjust: -1 })}>−</button>
+        <strong aria-live="polite">{menu.inlineEffort}</strong>
+        <button type="button" className="secondary" aria-label="Increase effort" disabled={disabled}
+          onClick={() => run({ menu, adjust: 1 })}>+</button>
+        <button type="button" disabled={disabled} onClick={() => run({ menu, index: menu.selected })}>Apply</button>
+      </div> : <div className="model-picker-list" ref={list}
+        onWheel={event => {
+          if (event.ctrlKey || !event.deltaY) return;
+          if (event.timeStamp - lastWheel.current > 160) browse(event.deltaY);
+          lastWheel.current = event.timeStamp;
+        }}
+        onTouchStart={event => {
+          touchStart.current = event.touches.length === 1 ? { y: event.touches[0]!.clientY, top: event.currentTarget.scrollTop } : undefined;
+        }}
+        onTouchEnd={event => {
+          const start = touchStart.current;
+          touchStart.current = undefined;
+          if (start === undefined || !event.changedTouches.length) return;
+          const delta = start.y - event.changedTouches[0]!.clientY;
+          if (Math.abs(delta) > 36) browse(delta, start.top);
+        }}>
+        {menu.options.map((option, index) => <button type="button" key={index} disabled={disabled}
+          className="model-option" aria-label={option.name} aria-current={option.current}
+          data-highlighted={index === menu.selected} onClick={() => run({ menu, index, chooseVariant })}>
+          <span>{option.name}{option.detail && <small>{option.detail}</small>}</span>
+          {option.current ? <b>Current</b> : <span aria-hidden="true">›</span>}
+        </button>)}
+      </div>}
+      {!adjusting && backend !== "codex" && <footer>
+        {models && backend === "opencode" ?
+          <label><input type="checkbox" checked={chooseVariant} disabled={disabled}
+            onChange={event => setChooseVariant(event.target.checked)} /> Choose variant</label> :
+          <span>{menu.sessionOnly ? "This session only" : "Use CLI settings"}</span>}
+        {(menu.above || menu.below) && <div>
+          <button type="button" className="secondary compact-button" aria-label="Previous models" title="Previous models"
+            onClick={() => run({ menu, page: -1 })} disabled={disabled || !menu.above}>↑</button>
+          <button type="button" className="secondary compact-button" aria-label="More models" title="More models"
+            onClick={() => run({ menu, page: 1 })} disabled={disabled || !menu.below}>↓</button>
+        </div>}
+      </footer>}
+    </section>
+  </div>;
+}
+
+function AgentShortcuts({ backend, disabled, run, menu, container }: {
+  backend: string; disabled: boolean; run: (command: MenuAction) => Promise<string | undefined> | undefined;
+  menu?: AgentMenu; container: React.RefObject<HTMLDivElement | null>;
+}) {
+  const [pending, setPending] = useState<MenuAction>();
+  const [notice, setNotice] = useState<string>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const openTimer = useRef<number | undefined>(undefined);
+  const [preview, setPreview] = useState<"inside" | "outside">();
+  const hovering = !!preview;
+  function cancelOpen() {
+    window.clearTimeout(openTimer.current);
+    openTimer.current = undefined;
+  }
+  useEffect(() => cancelOpen, [disabled, menu, pending]);
+  useEffect(() => {
+    if (!hovering) return;
+    // A shorter effort list can move out from under a stationary pointer.
+    // Only actual mouse movement out of the picker should dismiss it.
+    let inside = true;
+    const track = (next: boolean) => {
+      if (inside === next) return;
+      inside = next;
+      setPreview(inside ? "inside" : "outside");
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return;
+      const el = event.target;
+      track(el instanceof Element && !!(trigger.current?.contains(el) || el.closest(".model-picker")));
+    };
+    const exit = (event: PointerEvent) => { if (!event.relatedTarget) track(false); };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerout", exit);
+    return () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerout", exit);
+    };
+  }, [hovering]);
+  useEffect(() => {
+    if (!preview || pending || disabled) return;
+    if (!menu || menu.kind === "status") { setPreview(undefined); return; }
+    if (preview === "inside") return;
+    const timer = window.setTimeout(() => {
+      setPreview(undefined);
+      void act("dismiss-models");
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [preview, pending, disabled, menu]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 3200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  const commands = agentCommands(backend);
+  if (!commands.length) return null;
+  async function act(action: MenuAction) {
+    setNotice(undefined);
+    setPending(action);
+    try {
+      const message = await run(action);
+      if (action !== "preview-models" && action !== "dismiss-models") setNotice(message);
+    }
+    finally { setPending(undefined); }
+  }
+  return <div className="agent-shortcuts" role="group" aria-label="CLI shortcuts">
+    {commands.map(command => {
+      const status = command === "/status";
+      const active = !!menu && (menu.kind === "status") === status;
+      const keepOpen = !status && preview && active;
+      return <button className="secondary compact-button" type="button" key={command} ref={status ? undefined : trigger}
+        disabled={disabled || !!pending} aria-busy={pending === command} aria-pressed={active}
+        onPointerEnter={event => {
+          if (mobile || status || !supportsModelPreview(backend) || event.pointerType !== "mouse" || event.buttons || disabled || pending || menu) return;
+          cancelOpen();
+          openTimer.current = window.setTimeout(() => {
+            setPreview("inside");
+            void act("preview-models");
+          }, 320);
+        }}
+        onPointerLeave={cancelOpen}
+        title={keepOpen ? "Click to keep open" : active ? "Back or close (Esc)" : `${status ? "View status" : "Switch model"} (${command})`}
+        onMouseDown={event => event.preventDefault()} onClick={() => {
+          cancelOpen();
+          setPreview(undefined);
+          if (keepOpen) return;
+          void act(command);
+        }}>
+        {!mobile && <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          {status ? <><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5m0-8v.2" /></> : <path d="m10 2 8 4.5-8 4.5-8-4.5L10 2Zm-8 8 8 4.5 8-4.5M2 13.5l8 4.5 8-4.5" />}
+        </svg>}
+        {status ? "Status" : "Model"}
+      </button>;
+    })}
+    {menu && menu.kind !== "status" && menu.selected >= 0 && container.current?.parentElement && createPortal(
+      <ModelPicker backend={backend} menu={menu} disabled={disabled || !!pending} run={act}
+        close={() => act(commands[1]!)} />, container.current.parentElement)}
+    {notice && <span className="agent-shortcut-notice" role="status">{notice}</span>}
+  </div>;
+}
 
 export default function NativeTerminalWorkspace({ task, token, onSaveSummary, onTaskUpdated }: {
   task: Task;
@@ -25,8 +212,9 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
 }): React.JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
-  const [zoom, setZoom] = useTerminalZoom(terminalZoomKey);
+  const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
   const [shellOpen, setShellOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
     const saved = Number(window.localStorage.getItem(shellWidthKey));
@@ -38,20 +226,20 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
-  const { containerRef, connectionRef, status, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const { containerRef, connectionRef, status, agentMenu, error, questionEntries, clipboardState, selection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
   const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
 
   useEffect(() => {
     const workspace = workspaceRef.current;
-    if (!workspace) return;
+    if (mobile || !workspace) return;
     const observer = new ResizeObserver(() => setWorkspaceWidth(workspace.clientWidth));
     observer.observe(workspace);
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(shellWidthKey, String(shellWidth));
+    if (!mobile) window.localStorage.setItem(shellWidthKey, String(shellWidth));
   }, [shellWidth]);
 
   useEffect(() => {
@@ -98,8 +286,8 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
 
   return (
     <div className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
-      ref={workspaceRef} style={{ gridTemplateColumns: `minmax(0, 1fr) 12px ${shellOpen ? visibleShellWidth : 0}px` }}>
-      <section className="native-session-output">
+      ref={workspaceRef} style={{ gridTemplateColumns: mobile ? "minmax(0, 1fr)" : `minmax(0, 1fr) 12px ${shellOpen ? visibleShellWidth : 0}px` }}>
+      <section className="native-session-output" hidden={mobile && shellOpen} data-tools-open={mobile ? toolsOpen : undefined}>
         <header className="native-session-heading">
           <div>
             <h2>{task.title}</h2>
@@ -109,7 +297,13 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
         </header>
         <SessionSummary onSave={onSaveSummary} task={task} />
         <nav className="session-tabs native-session-controls" aria-label="Session tabs">
-          <button aria-current="page" className="selected" onClick={() => connectionRef.current?.focus()} type="button">Agent CLI</button>
+          <button aria-current="page" className="selected" onClick={() => connectionRef.current?.focus()} type="button">
+            {mobile && <span className={`terminal-status ${status}`} role="img" aria-label={status} title={status} />}
+            Agent CLI
+          </button>
+          <AgentShortcuts key={task.id} backend={task.backendId} disabled={status !== "running" || selectingCommands}
+            menu={agentMenu} container={containerRef}
+            run={command => connectionRef.current?.runCommand(command)} />
           <div className="native-agent-controls">
             <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
             <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={() => setShellOpen(true)} onSelect={() => {
@@ -120,10 +314,16 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
               if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
               connectionRef.current.insertPrompt(content, submit);
             }} />
-            <span className={`terminal-status ${status}`}>{status}</span>
+            {!mobile && <span className={`terminal-status ${status}`}>{status}</span>}
             <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Resume" : "Reconnect"}</button>
             <button className="danger compact-button" disabled={status !== "running"} onClick={() => connectionRef.current?.stop()} type="button">Stop</button>
             <button aria-label="Toggle shell" aria-expanded={shellOpen} className="secondary compact-button" onClick={() => setShellOpen((open) => !open)} type="button">Shell</button>
+            {mobile && <button className="secondary mobile-tools" aria-expanded={toolsOpen} type="button" onClick={() => {
+              setQuestionsOpen(false);
+              setSelectingCommands(false);
+              connectionRef.current?.cancelCommandSelection();
+              setToolsOpen(open => !open);
+            }}>Tools {toolsOpen ? "▴" : "▾"}</button>}
           </div>
         </nav>
         {error ? <div className="error" role="alert">{error}</div> : null}
@@ -141,9 +341,9 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
           <TerminalQuestionNavigator enabled={["codex", "claude", "opencode"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
             actions={<TerminalZoomControls zoom={zoom} setZoom={setZoom} />} />
-          {!isAtBottom ? <button aria-label="Back to bottom" className="native-terminal-scroll-bottom" onClick={() => connectionRef.current?.scrollToBottom()} type="button">↓ Back to bottom <kbd>Esc</kbd></button> : null}
           </div>
         </div>
+        {mobile && <MobileTerminalKeys disabled={status !== "running"} send={key => connectionRef.current?.sendKey(key)} />}
       </section>
       <div aria-label="Resize shell" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
         aria-valuenow={shellOpen ? Math.round(visibleShellWidth) : 0} className="native-terminal-divider" role="separator" tabIndex={0}
@@ -171,7 +371,10 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
         <button aria-label={shellOpen ? "Collapse shell" : "Expand shell"} aria-expanded={shellOpen}
           onClick={() => setShellOpen((open) => !open)} title={shellOpen ? "Collapse shell" : "Expand shell"} type="button">{shellOpen ? "›" : "‹"}</button>
       </div>
-      {shellOpen ? <aside aria-label="Shell" className="native-project-terminal"><ProjectShellPanel task={task} token={token} /></aside> : null}
+      {shellOpen ? <aside aria-label="Shell" className="native-project-terminal">
+        {mobile && <button type="button" className="secondary mobile-close-shell" onClick={() => setShellOpen(false)}>‹ Agent CLI</button>}
+        <ProjectShellPanel task={task} token={token} />
+      </aside> : null}
     </div>
   );
 }

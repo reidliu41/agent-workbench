@@ -157,13 +157,15 @@ try {
     assert.equal(promptInputs.some((data) => /\x1b\[<6[45];/.test(data)), false, "stale wheel motion must not run after inserting a prompt");
     await fetch(`${base}/api/prompts/${promptId}?token=${token}`, { method: "DELETE" }); promptId = undefined;
 
-    phase = "queued wheel followed by back-to-bottom";
+    phase = "native Escape returns to the latest response without an AW overlay";
     await reset();
+    assert.equal(await page.$('.native-session-output [aria-label="Back to bottom"]'), null);
+    await page.focus(".native-session-output .xterm-helper-textarea");
     await page.evaluate(() => {
       const screen = document.querySelector(".native-session-output .xterm-screen"), box = screen.getBoundingClientRect();
       screen.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -600, clientX: box.x + 100, clientY: box.y + 100 }));
-      document.querySelector('.native-session-output [aria-label="Back to bottom"]')?.click();
     });
+    await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector(".native-session-output .xterm-rows")?.textContent.includes("SCROLL_OFFSET=9000"));
     await delay(100);
     assert.ok(await page.$eval(".native-session-output .xterm-rows", (el) => el.textContent.includes("SCROLL_OFFSET=9000")));
@@ -187,8 +189,9 @@ try {
     const ordinary = await gesture([-300], { trusted: true });
     assert.equal(ordinary.packets, 0, "normal scrollback must not send native input");
     assert.notEqual(await page.$eval('.native-session-output .xterm-rows > div:first-child', (el) => el.textContent), before);
-    await page.waitForSelector('.native-session-output [aria-label="Back to bottom"]');
-    await page.click('.native-session-output [aria-label="Back to bottom"]');
+    assert.equal(await page.$('.native-session-output [aria-label="Back to bottom"]'), null);
+    await page.focus(".native-session-output .xterm-helper-textarea");
+    await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector('.native-session-output .xterm-rows')?.textContent.includes("HISTORY_299"));
 
     phase = "large local scrollback";

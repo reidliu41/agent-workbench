@@ -1,15 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
-  AgentEvent,
+  LaunchOptions,
+  MixSettings,
+  MixMemberOptions,
   BackendStatus,
-  BrainstormParticipant,
-  BrainstormParticipantId,
   NativeCliBackendId,
   NativeCliSession,
   NativeCliSessionListResponse,
   RuntimeConfigResponse,
-  ServerMessage,
   SystemDoctorResponse,
   Task,
   MoveSessionBoardRequest,
@@ -19,6 +18,7 @@ import type {
   DirectoryBrowserResponse,
 } from "@agent-workbench/protocol";
 import { SessionBoard } from "./SessionBoard";
+import { RichMessage } from "./RichMessage";
 import { AgentSelector, isVisibleAgent } from "./AgentSelector";
 import { matchesSessionTags, SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { useSessionSearch } from "./useSessionSearch";
@@ -29,26 +29,29 @@ import { SessionTagBadges } from "./SessionTags";
 import { SessionCardDetailsButton, useSessionCardDetails } from "./SessionCardDetails";
 import { SessionTimestamp } from "./SessionTimestamp";
 import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
+import type { LaunchPatch } from "./SessionLaunchFields";
 import { NewSessionDialog } from "./NewSessionDialog";
 import { HandoffCenter } from "./HandoffCenter";
 import { PinIcon, SessionActionButton, SessionActionsMenu, type SessionMenuAnchor, type SessionMenuHandler } from "./SessionActions";
 import "./styles.css";
 import "./theme.css";
+import { mobile, mobileTokenKey, prepareMobile } from "./mobile";
+import { MobileLogin, MobileNavigation } from "./MobileControls";
+import "./mobile.css";
 const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
 const SessionGraph = React.lazy(() => import("./SessionGraph"));
 
 const token = getToken();
-const brainstormParticipantOptions: Array<{ id: BrainstormParticipantId; label: string; role: string }> = [
-  { id: "claude", label: "Claude Code", role: "architecture and product tradeoffs" },
-  { id: "codex", label: "OpenAI Codex", role: "implementation risk and tests" },
-  { id: "gemini", label: "Gemini CLI", role: "broad repo analysis and alternatives" },
-  { id: "qwen", label: "Qwen Code", role: "second-opinion engineering review" },
-  { id: "copilot", label: "GitHub Copilot CLI", role: "GitHub workflow and delivery ergonomics" },
-];
+if (mobile) prepareMobile();
+const MixWorkspace = React.lazy(() => import("./MixWorkspace"));
 
 function getToken(): string {
   const url = new URL(window.location.href);
   const fromUrl = url.searchParams.get("token");
+  if (mobile) {
+    if (fromUrl) window.localStorage.setItem(mobileTokenKey, fromUrl);
+    return fromUrl || window.localStorage.getItem(mobileTokenKey) || window.localStorage.getItem("agent-workbench-token") || "";
+  }
   if (fromUrl) {
     window.localStorage.setItem("agent-workbench-token", fromUrl);
     return fromUrl;
@@ -58,7 +61,7 @@ function getToken(): string {
 
 function sessionPageUrl(session: NativeCliSession): string {
   const url = new URL(window.location.pathname, window.location.origin);
-  url.searchParams.set("token", token);
+  if (!mobile) url.searchParams.set("token", token);
   url.searchParams.set("backend", session.backendId);
   url.searchParams.set("session", session.id);
   return url.href;
@@ -80,6 +83,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(networkErrorMessage(error));
   }
 
+  if (mobile && path === "/api/backends" && response.status === 401) {
+    root.render(<MobileLogin />);
+    throw new Error("Check the Workbench token.");
+  }
   if (!response.ok) {
     const text = await response.text();
     throw new Error(errorMessageFromResponse(text, response.statusText));
@@ -89,6 +96,12 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     return undefined as T;
   }
   return response.json() as Promise<T>;
+}
+
+function loadLaunchOptions(backendId: string, sessionId?: string) {
+  const params = new URLSearchParams({ backendId });
+  if (sessionId) params.set("sessionId", sessionId);
+  return api<LaunchOptions>(`/api/native-sessions/launch-options?${params}`);
 }
 
 function networkErrorMessage(error: unknown): string {
@@ -159,10 +172,8 @@ function App(): React.JSX.Element {
   const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfigResponse>();
   const [doctor, setDoctor] = useState<SystemDoctorResponse>();
   const [doctorRunning, setDoctorRunning] = useState(false);
-  const [brainstormEvents, setBrainstormEvents] = useState<AgentEvent[]>([]);
-  const [brainstormParticipants, setBrainstormParticipants] = useState<BrainstormParticipantId[]>([]);
-  const [brainstormNotes, setBrainstormNotes] = useState(false);
-  const brainstormListRef = useRef<HTMLDivElement>(null);
+  const mix = backendId === "brainstorm-mix";
+  const mixReady = backends.some(item => item.id === "brainstorm-mix" && item.capabilities.includes("cancel"));
   const selectionVersion = useRef(0);
   const listVersion = useRef(0);
   const openingRef = useRef<string | undefined>(undefined);
@@ -228,23 +239,6 @@ function App(): React.JSX.Element {
     };
   }, [backendId]);
 
-  useEffect(() => {
-    if (selectedTask?.backendId !== "brainstorm-mix") return;
-    let disposed = false;
-    setBrainstormEvents([]);
-    setBrainstormNotes(false);
-    setBrainstormParticipants(selectedTask.brainstorm?.participants.filter((participant) => participant.enabled).map((participant) => participant.id) ?? []);
-    void api<AgentEvent[]>(`/api/tasks/${selectedTask.id}/events`).then((events) => { if (!disposed) setBrainstormEvents(events); });
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data)) as ServerMessage;
-      if (message.type === "event" && message.event?.taskId === selectedTask.id) setBrainstormEvents((current) => [...current, message.event!]);
-      if (message.type === "task.updated" && message.task?.id === selectedTask.id) updateSelectedTask(message.task);
-    });
-    return () => { disposed = true; socket.close(); };
-  }, [selectedTask?.id]);
-
   async function refreshSessions(force = false, quiet = false): Promise<void> {
     const version = ++listVersion.current;
     if (!quiet) setLoading(true);
@@ -294,7 +288,7 @@ function App(): React.JSX.Element {
     }
   }
 
-  async function createSession(cwd: string, name?: string): Promise<void> {
+  async function createSession(cwd: string, name?: string, settings?: MixSettings, launch?: LaunchPatch): Promise<void> {
     if (creatingRef.current) return;
     creatingRef.current = true;
     const version = ++selectionVersion.current;
@@ -303,11 +297,11 @@ function App(): React.JSX.Element {
     setError(undefined);
     try {
       const task = await api<Task>("/api/native-sessions/open", {
-        method: "POST", body: JSON.stringify({ backendId, cwd }),
+        method: "POST", body: JSON.stringify({ backendId, cwd, ...(mix ? { title: name, mix: settings } : launch) }),
       });
-      let customization: SessionCustomization | undefined;
+      let customization: SessionCustomization | undefined = launch && { launch: launch.launch };
       let nameError: string | undefined;
-      if (name) {
+      if (name && !mix) {
         try {
           customization = await api<SessionCustomization>("/api/native-sessions/customization", {
             method: "PATCH", body: JSON.stringify({ backendId: task.backendId, sessionId: task.agentSessionId ?? task.id, name }),
@@ -427,13 +421,13 @@ function App(): React.JSX.Element {
 
   return (
     <SessionActivityProvider backendId={backendId} token={token}>
-    <main className="app-shell native-shell">
+    <main className="app-shell native-shell" data-mobile-view={mobile ? view === "session" && sessionId ? "detail" : view : undefined}>
       <aside className="sidebar native-sidebar">
         <div className="brand">
           <span className="brand-mark">AW</span>
           <div className="brand-copy">
             <h1>Agent <span>Workbench</span></h1>
-            <nav aria-label="Workspace views" className="brand-actions">
+            {!mobile && <nav aria-label="Workspace views" className="brand-actions">
               <button aria-pressed={view === "settings"} className="secondary compact-button" onClick={() => setView(view === "settings" ? "session" : "settings")} type="button">Settings</button>
               <button aria-label="Graph" aria-pressed={view === "graph"} className="secondary compact-button" onClick={() => {
                 if (view === "graph") setView(viewBeforeGraph.current);
@@ -443,7 +437,7 @@ function App(): React.JSX.Element {
                 if (view === "board") setView(viewBeforeBoard.current);
                 else { viewBeforeBoard.current = view; setView("board"); }
               }} type="button">Board</button>
-            </nav>
+            </nav>}
           </div>
         </div>
         <section className="native-session-browser">
@@ -457,8 +451,9 @@ function App(): React.JSX.Element {
             <button aria-label="Refresh sessions" className="secondary icon-button session-refresh-button" disabled={loading} onClick={() => { setError(undefined); void refreshSessions(true); }} title="Refresh" type="button">
               <svg aria-hidden="true" fill="none" viewBox="0 0 20 20"><path d="M16.5 9a6.5 6.5 0 1 0-1.8 5.5M16.5 4.5V9H12" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7" /></svg>
             </button>
-            <button aria-label="New session" className="icon-button" disabled={creating || Boolean(openingId)} onClick={() => setFolderDialog(true)} title="Choose a folder for a new session" type="button">+</button>
+            <button aria-label={mix ? "New Mix" : "New session"} className="icon-button" disabled={creating || Boolean(openingId) || (mix && !mixReady)} onClick={() => setFolderDialog(true)} title={mix ? "New Mix" : "Choose a folder for a new session"} type="button">+</button>
           </div>
+          {mobile && error && view === "session" && !sessionId && <div className="error" role="alert">{error}</div>}
           <div className="native-session-list">
             {visibleSessions.map((session) => {
               const selected = Boolean(sessionId && (session.id === sessionId || session.taskId === sessionId));
@@ -480,6 +475,12 @@ function App(): React.JSX.Element {
         </section>
       </aside>
       <section className="native-main-panel">
+        {mobile && view === "session" && sessionId && <header className="mobile-back">
+          <button type="button" className="secondary" onClick={() => navigation.navigate({ view: "session", sessionId: undefined, returnView: undefined })}>
+            <span aria-hidden="true">‹</span> Sessions
+          </button>
+          <strong>{backends.find(item => item.id === backendId)?.name ?? backendId}</strong>
+        </header>}
         {error ? <div className="error" role="alert">{error}</div> : null}
         {view === "session" && creationWarning?.backendId === backendId && creationWarning.sessionId === sessionId ? <div className="error" role="alert">{creationWarning.message}</div> : null}
         {view === "settings" ? (
@@ -495,19 +496,12 @@ function App(): React.JSX.Element {
           onOpen={(session) => void openSession(session)} onSessionMenu={showSessionMenu} sessions={sessions} token={token} organization={organization} selectedTags={selectedTags} onTagsChange={setSelectedTags} onManageTags={() => { organization.clearError(); setTagEditor({}); }}
           stackId={navigation.route.stackId} onStackChange={(stackId, replace = false) => { if (navigation.getRoute().view === "graph") navigation.navigate({ stackId }, { replace }); }} /></React.Suspense> : null}
         <div className="native-session-view" hidden={view !== "session"}>
-        {activeTask?.backendId === "brainstorm-mix" ? (
-          <div className="native-terminal-workspace">
-            <section className="native-session-output">
-              <header className="native-session-heading"><h2>{selectedSession?.displayName ?? activeTask.title}</h2></header>
-              <nav className="session-tabs"><button className={!brainstormNotes ? "selected" : ""} onClick={() => setBrainstormNotes(false)} type="button">Discussion</button><button className={brainstormNotes ? "selected" : ""} onClick={() => setBrainstormNotes(true)} type="button">Notes</button></nav>
-              {brainstormNotes ? notes : <BrainstormPanel events={brainstormEvents} onSelectedParticipantsChange={setBrainstormParticipants}
-                onSend={async (prompt, participants) => {
-                  const updated = await api<Task>(`/api/sessions/${activeTask.id}/messages`, { method: "POST", body: JSON.stringify({ prompt, brainstormParticipants: participants }) });
-                  updateSelectedTask(updated); return updated;
-                }} panelRef={brainstormListRef} selectedParticipantIds={brainstormParticipants} task={activeTask} />}
-            </section>
-            <aside className="native-session-input"><BrainstormInspector events={brainstormEvents} selectedParticipantIds={brainstormParticipants} task={activeTask} /></aside>
-          </div>
+        {mix && !mixReady ? <p className="empty">{backends.length ? "Restart the Workbench gateway to enable Mix." : "Loading Mix…"}</p>
+        : activeTask?.backendId === "brainstorm-mix" ? (
+          <React.Suspense fallback={<p className="empty">Opening Mix…</p>}>
+            <MixWorkspace key={activeTask.id} id={activeTask.id} visible={view === "session"} title={selectedSession?.displayName ?? activeTask.title} notes={notes} token={token} api={api}
+              onDeleted={() => { void refreshSessions(true); navigation.navigate({ sessionId: undefined }, { replace: true }); }} />
+          </React.Suspense>
         ) : activeTask ? (
           <React.Suspense fallback={<p className="empty">Opening terminal…</p>}>
             <NativeTerminalWorkspace key={activeTask.id} onSaveSummary={saveNotes} onTaskUpdated={updateSelectedTask}
@@ -515,17 +509,19 @@ function App(): React.JSX.Element {
           </React.Suspense>
         ) : (
           <section className="native-session-empty">
-            <h2>{openingId ? "Opening session…" : restoringSession ? "Restoring session…" : "Choose a session"}</h2>
+            <h2>{openingId ? "Opening session…" : restoringSession ? "Restoring session…" : mix ? "Start a group discussion" : "Choose a session"}</h2>
             {openingId || restoringSession ? <p>Reconnecting to the selected session.</p> : <>
-              <p>Select a saved session on the left to resume it, or start a new one.</p>
-              <button disabled={creating} onClick={() => setFolderDialog(true)} type="button">New session</button>
+              <p>{mix ? "Bring Codex and Claude together in one conversation." : "Select a saved session on the left to resume it, or start a new one."}</p>
+              <button disabled={creating} onClick={() => setFolderDialog(true)} type="button">{mix ? "New Mix" : "New session"}</button>
               <small>Choose a working directory before starting.</small>
             </>}
           </section>
         )}
         </div>
       </section>
-      {sessionMenu && menuSession ? <SessionActionsMenu anchor={sessionMenu} key={`${sessionMenu.backendId}:${sessionMenu.sessionId}:${sessionMenu.surface ?? "graph"}`} newTabUrl={sessionPageUrl(menuSession)}
+      {mobile && !(view === "session" && sessionId) && <MobileNavigation view={view}
+        onChange={next => next === "session" ? navigation.navigate({ view: next, sessionId: undefined, returnView: undefined }) : setView(next)} />}
+      {sessionMenu && menuSession ? <SessionActionsMenu loadLaunchOptions={loadLaunchOptions} anchor={sessionMenu} key={`${sessionMenu.backendId}:${sessionMenu.sessionId}:${sessionMenu.surface ?? "graph"}`} newTabUrl={sessionPageUrl(menuSession)}
         detailsExpanded={sessionMenu.surface ? (sessionMenu.surface === "sidebar" ? sidebarCards : boardCards).isExpanded(menuSession.id) : undefined}
         onToggleDetails={sessionMenu.surface ? () => (sessionMenu.surface === "sidebar" ? sidebarCards : boardCards).toggle(menuSession.id) : undefined}
         onClose={() => setSessionMenu(undefined)} onDelete={deleteNativeSession} onSave={saveSessionCustomization} onAddToStack={(session) => {
@@ -533,7 +529,7 @@ function App(): React.JSX.Element {
           setGraphSessionToAdd(session.id); setView("graph"); setSessionMenu(undefined);
         }} onEditTags={(session) => { setSessionMenu(undefined); organization.clearError(); setTagEditor({ session }); }} session={menuSession} /> : null}
       {tagEditor ? <TagEditor key={tagEditor.session?.id ?? "library"} onClose={() => { setTagEditor(undefined); organization.clearError(); }} organization={organization} session={tagEditor.session} /> : null}
-      {folderDialog ? <NewSessionDialog backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId} creating={creating}
+      {folderDialog ? <NewSessionDialog key={backendId} backendId={backendId} loadLaunchOptions={loadLaunchOptions} loadMixOptions={mix ? () => api<MixMemberOptions>("/api/mix/member-options") : undefined} backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId} creating={creating}
         onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
       <HandoffCenter backendId={backendId} token={token} />
     </main>
@@ -681,370 +677,6 @@ function SystemDoctorPanel({ doctor }: { doctor: SystemDoctorResponse }): React.
   );
 }
 
-function compactOneLine(value: string): string {
-  return value.replace(/\s+/g, " ").trim().slice(0, 180);
-}
-
-function BrainstormPanel({
-  events,
-  onSend,
-  onSelectedParticipantsChange,
-  panelRef,
-  selectedParticipantIds,
-  task,
-}: {
-  events: AgentEvent[];
-  onSend: (message: string, participants: BrainstormParticipantId[]) => Promise<Task>;
-  onSelectedParticipantsChange: (participants: BrainstormParticipantId[]) => void;
-  panelRef: React.RefObject<HTMLDivElement | null>;
-  selectedParticipantIds: BrainstormParticipantId[];
-  task: Task;
-}): React.JSX.Element {
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string>();
-  const participants = task.brainstorm?.participants ?? [];
-  const brainstormEvents = events.filter((event) =>
-    event.type === "user.message" ||
-    event.type === "brainstorm.round.started" ||
-    event.type === "brainstorm.agent.started" ||
-    event.type === "brainstorm.agent.response" ||
-    event.type === "brainstorm.round.finished" ||
-    (event.type === "turn.finished" && event.status === "failed"),
-  );
-  const visibleEvents = visibleBrainstormEvents(brainstormEvents);
-  const selectedSet = new Set(selectedParticipantIds);
-  const mentionIds = mentionedBrainstormParticipants(draft, selectedParticipantIds);
-  const effectiveParticipantIds = mentionIds.length > 0 ? mentionIds : selectedParticipantIds;
-
-  useEffect(() => {
-    setDraft("");
-    setError(undefined);
-  }, [task.id]);
-
-  async function submit(event: React.FormEvent): Promise<void> {
-    event.preventDefault();
-    const message = draft.trim();
-    if (!message || sending || effectiveParticipantIds.length === 0) {
-      return;
-    }
-    setSending(true);
-    setError(undefined);
-    try {
-      await onSend(message, effectiveParticipantIds);
-      setDraft("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSending(false);
-    }
-  }
-
-  return (
-    <div className="brainstorm-panel">
-      <div className="brainstorm-timeline" ref={panelRef}>
-        {visibleEvents.map((event, index) => (
-          <BrainstormEventCard event={event} key={`${event.type}-${index}`} />
-        ))}
-        {visibleEvents.length === 0 ? <p className="empty">No brainstorm rounds yet.</p> : null}
-      </div>
-
-      <form className="brainstorm-composer" onSubmit={(event) => void submit(event)}>
-        <div className="brainstorm-round-participants">
-          {participants.map((participant) => (
-            <label className={`brainstorm-round-participant ${selectedSet.has(participant.id) ? "selected" : ""}`} key={participant.id}>
-              <input
-                checked={selectedSet.has(participant.id)}
-                disabled={sending}
-                onChange={() => {
-                  const next = new Set(selectedParticipantIds);
-                  if (next.has(participant.id)) {
-                    next.delete(participant.id);
-                  } else {
-                    next.add(participant.id);
-                  }
-                  onSelectedParticipantsChange(participants.map((option) => option.id).filter((id) => next.has(id)));
-                }}
-                type="checkbox"
-              />
-              <span>{participant.label}</span>
-            </label>
-          ))}
-        </div>
-        <textarea
-          disabled={sending}
-          onChange={(event) => setDraft(event.currentTarget.value)}
-          placeholder="Ask the agents to compare approaches, review a plan, analyze the repo, or challenge an architecture decision."
-          value={draft}
-        />
-        <BrainstormMentionHints
-          draft={draft}
-          onPick={(participantId) => setDraft((current) => insertBrainstormMention(current, participantId))}
-          participants={participants.filter((participant) => selectedSet.has(participant.id))}
-        />
-        <div>
-          {error ? (
-            <span className="error-text">{error}</span>
-          ) : mentionIds.length > 0 ? (
-            <small>Only mentioned agents will respond: {mentionIds.map((id) => participantLabelById(id)).join(", ")}.</small>
-          ) : effectiveParticipantIds.length > 0 ? (
-            <small>Selected agents respond in a fixed order.</small>
-          ) : (
-            <small>Select at least one agent for this round.</small>
-          )}
-          <button disabled={sending || !draft.trim() || effectiveParticipantIds.length === 0} type="submit">
-            {sending ? "Running round" : "Run brainstorm"}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-function BrainstormMentionHints({
-  draft,
-  onPick,
-  participants,
-}: {
-  draft: string;
-  onPick: (participantId: BrainstormParticipantId) => void;
-  participants: BrainstormParticipant[];
-}): React.JSX.Element | null {
-  const query = currentMentionQuery(draft);
-  if (query === undefined) {
-    return null;
-  }
-  const matches = participants
-    .filter((participant) => brainstormParticipantAliases(participant.id).some((alias) => alias.startsWith(query.toLowerCase())))
-    .slice(0, 5);
-  if (matches.length === 0) {
-    return null;
-  }
-  return (
-    <div className="brainstorm-mention-hints">
-      {matches.map((participant) => (
-        <button className="secondary compact-button" key={participant.id} onClick={() => onPick(participant.id)} type="button">
-          @{participant.id}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function visibleBrainstormEvents(events: AgentEvent[]): AgentEvent[] {
-  const completed = new Set<string>();
-  for (const event of events) {
-    if (event.type === "brainstorm.agent.response") {
-      completed.add(`${event.roundId}:${event.participant.id}`);
-    }
-  }
-  return events.filter((event) => {
-    if (event.type !== "brainstorm.agent.started") {
-      return true;
-    }
-    return !completed.has(`${event.roundId}:${event.participant.id}`);
-  });
-}
-
-function mentionedBrainstormParticipants(text: string, selectedParticipantIds: BrainstormParticipantId[]): BrainstormParticipantId[] {
-  const selected = new Set(selectedParticipantIds);
-  const lower = text.toLowerCase();
-  return brainstormParticipantOptions
-    .map((participant) => participant.id)
-    .filter((id) => selected.has(id) && brainstormParticipantAliases(id).some((alias) => lower.includes(`@${alias}`)));
-}
-
-function currentMentionQuery(text: string): string | undefined {
-  const match = text.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
-  return match ? match[1]?.toLowerCase() ?? "" : undefined;
-}
-
-function insertBrainstormMention(text: string, participantId: BrainstormParticipantId): string {
-  if (/(?:^|\s)@[a-z0-9_-]*$/i.test(text)) {
-    return text.replace(/(?:^|\s)@[a-z0-9_-]*$/i, (match) => `${match.startsWith(" ") ? " " : ""}@${participantId} `);
-  }
-  return `${text}${text.endsWith(" ") || text.length === 0 ? "" : " "}@${participantId} `;
-}
-
-function brainstormParticipantAliases(id: BrainstormParticipantId): string[] {
-  if (id === "gemini") {
-    return ["gemini", "gemini-cli"];
-  }
-  if (id === "codex") {
-    return ["codex", "openai", "openai-codex"];
-  }
-  if (id === "claude") {
-    return ["claude", "claude-code"];
-  }
-  if (id === "qwen") {
-    return ["qwen", "qwen-code"];
-  }
-  return ["copilot", "github-copilot"];
-}
-
-function participantLabelById(id: BrainstormParticipantId): string {
-  return brainstormParticipantOptions.find((participant) => participant.id === id)?.label ?? id;
-}
-
-function BrainstormEventCard({ event }: { event: AgentEvent }): React.JSX.Element | null {
-  if (event.type === "user.message") {
-    return (
-      <article className="brainstorm-card user">
-        <span>User</span>
-        <RichMessage text={event.text} />
-      </article>
-    );
-  }
-  if (event.type === "brainstorm.round.started") {
-    return (
-      <article className="brainstorm-card round">
-        <span>Round started</span>
-        <p>{event.participants.map((participant) => participant.label).join(", ")}</p>
-        <details>
-          <summary>Context summary</summary>
-          <pre>{event.contextSummary}</pre>
-        </details>
-      </article>
-    );
-  }
-  if (event.type === "brainstorm.agent.started") {
-    return (
-      <article className="brainstorm-card thinking">
-        <span>{event.participant.label}</span>
-        <div className="brainstorm-thinking">
-          <span aria-hidden="true" />
-          <strong>Thinking...</strong>
-        </div>
-      </article>
-    );
-  }
-  if (event.type === "brainstorm.agent.response") {
-    return (
-      <article className={`brainstorm-card response ${event.status}`}>
-        <span>{event.participant.label}</span>
-        {event.status === "failed" ? <pre>{event.error}</pre> : <RichMessage text={event.content ?? ""} />}
-        {event.durationMs !== undefined ? <small>{Math.round(event.durationMs / 1000)}s</small> : null}
-      </article>
-    );
-  }
-  if (event.type === "brainstorm.round.finished") {
-    return (
-      <article className="brainstorm-card summary">
-        <span>Workbench summary</span>
-        <RichMessage text={event.summary} />
-      </article>
-    );
-  }
-  if (event.type === "turn.finished" && event.status === "failed") {
-    return (
-      <article className="brainstorm-card response failed">
-        <span>Round failed</span>
-        <pre>{event.error ?? "Unknown error"}</pre>
-      </article>
-    );
-  }
-  return null;
-}
-
-function BrainstormInspector({
-  events,
-  selectedParticipantIds,
-  task,
-}: {
-  events: AgentEvent[];
-  selectedParticipantIds: BrainstormParticipantId[];
-  task?: Task;
-}): React.JSX.Element {
-  const selected = new Set(selectedParticipantIds);
-  const participants = (task?.brainstorm?.participants ?? []).filter((participant) => selected.has(participant.id));
-  const participantStates = brainstormParticipantStates(events, participants);
-  const latestResponses = [...events]
-    .reverse()
-    .filter((event) => event.type === "brainstorm.agent.response")
-    .slice(0, participants.length);
-  return (
-    <div className="brainstorm-inspector">
-      <div className="session-terminal-header">
-        <div>
-          <h3>Brainstorm Mix</h3>
-          <small>Read-only multi-CLI discussion. Workbench owns the shared context and transcript.</small>
-        </div>
-      </div>
-      <section>
-        <h4>Participants</h4>
-        {participants.length > 0 ? participants.map((participant) => {
-          const state = participantStates.get(participant.id) ?? "idle";
-          return (
-            <div className="brainstorm-inspector-agent" key={participant.id}>
-              <div className="brainstorm-agent-title">
-                <strong>{participant.label}</strong>
-                <span className={`brainstorm-agent-state ${state}`}>{brainstormParticipantStateLabel(state)}</span>
-              </div>
-              <small>{participant.role}</small>
-            </div>
-          );
-        }) : <p className="empty">Select agents in Run brainstorm.</p>}
-      </section>
-      <section>
-        <h4>Transcript</h4>
-        <code>{task?.brainstorm?.transcriptPath ?? "Not created yet."}</code>
-      </section>
-      <section>
-        <h4>Latest round</h4>
-        {latestResponses.length > 0 ? (
-          latestResponses.map((event) => event.type === "brainstorm.agent.response" ? (
-            <div className={`brainstorm-inspector-response ${event.status}`} key={`${event.participant.id}-${event.timestamp}`}>
-              <strong>{event.participant.label}</strong>
-              <small>{event.status === "failed" ? event.error : compactOneLine(event.content ?? "")}</small>
-            </div>
-          ) : null)
-        ) : (
-          <p className="empty">No agent responses yet.</p>
-        )}
-      </section>
-    </div>
-  );
-}
-
-type BrainstormParticipantState = "idle" | "queued" | "running" | "done" | "failed";
-
-function brainstormParticipantStates(events: AgentEvent[], participants: BrainstormParticipant[]): Map<string, BrainstormParticipantState> {
-  const states = new Map<string, BrainstormParticipantState>();
-  for (const participant of participants) {
-    states.set(participant.id, "idle");
-  }
-  for (const event of events) {
-    if (event.type === "brainstorm.round.started") {
-      for (const participant of event.participants) {
-        states.set(participant.id, "queued");
-      }
-    }
-    if (event.type === "brainstorm.agent.started") {
-      states.set(event.participant.id, "running");
-    }
-    if (event.type === "brainstorm.agent.response") {
-      states.set(event.participant.id, event.status === "failed" ? "failed" : "done");
-    }
-  }
-  return states;
-}
-
-function brainstormParticipantStateLabel(state: BrainstormParticipantState): string {
-  if (state === "queued") {
-    return "queued";
-  }
-  if (state === "running") {
-    return "running";
-  }
-  if (state === "done") {
-    return "done";
-  }
-  if (state === "failed") {
-    return "failed";
-  }
-  return "ready";
-}
-
 function SessionNotesPanel({
   onSave,
   task,
@@ -1126,189 +758,9 @@ function SessionNotesPanel({
   );
 }
 
-type RichMessageBlock =
-  | { kind: "code"; language?: string; text: string }
-  | { kind: "heading"; level: number; text: string }
-  | { kind: "list"; items: string[] }
-  | { kind: "paragraph"; text: string };
-
-function RichMessage({
-  className,
-  text,
-}: {
-  className?: string;
-  text: string;
-}): React.JSX.Element {
-  const blocks = parseRichMessage(text);
-  return (
-    <div className={["rich-message", className].filter(Boolean).join(" ")}>
-      {blocks.map((block, index) => {
-        if (block.kind === "code") {
-          return (
-            <pre className="rich-code" key={`code-${index}`}>
-              <code>{block.text}</code>
-            </pre>
-          );
-        }
-        if (block.kind === "list") {
-          return (
-            <ul className="rich-list" key={`list-${index}`}>
-              {block.items.map((item, itemIndex) => (
-                <li key={`${index}-${itemIndex}`}>{renderInlineText(item)}</li>
-              ))}
-            </ul>
-          );
-        }
-        if (block.kind === "heading") {
-          const HeadingTag = block.level <= 2 ? "h3" : "h4";
-          return (
-            <HeadingTag className="rich-heading" key={`heading-${index}`}>
-              {renderInlineText(block.text)}
-            </HeadingTag>
-          );
-        }
-        return <p key={`paragraph-${index}`}>{renderInlineText(block.text)}</p>;
-      })}
-    </div>
-  );
-}
-
-function parseRichMessage(text: string): RichMessageBlock[] {
-  const normalized = normalizeRichMessageText(text);
-  const blocks: RichMessageBlock[] = [];
-  const paragraph: string[] = [];
-  let listItems: string[] = [];
-  let code: string[] = [];
-  let codeLanguage: string | undefined;
-
-  const flushParagraph = () => {
-    if (paragraph.length > 0) {
-      blocks.push({ kind: "paragraph", text: paragraph.join(" ").replace(/\s+/g, " ").trim() });
-      paragraph.length = 0;
-    }
-  };
-  const flushList = () => {
-    if (listItems.length > 0) {
-      blocks.push({ kind: "list", items: listItems });
-      listItems = [];
-    }
-  };
-  const flushCode = () => {
-    blocks.push({ kind: "code", language: codeLanguage, text: code.join("\n") });
-    code = [];
-    codeLanguage = undefined;
-  };
-
-  for (const line of normalized.split(/\r?\n/)) {
-    const fence = line.match(/^```(\S*)\s*$/);
-    if (fence) {
-      if (codeLanguage !== undefined) {
-        flushCode();
-      } else {
-        flushParagraph();
-        flushList();
-        codeLanguage = fence[1] || "";
-      }
-      continue;
-    }
-
-    if (codeLanguage !== undefined) {
-      code.push(line);
-      continue;
-    }
-
-    if (!line.trim()) {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-
-    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
-    if (headingMatch) {
-      flushParagraph();
-      flushList();
-      blocks.push({ kind: "heading", level: headingMatch[1]?.length ?? 3, text: headingMatch[2]?.trim() ?? "" });
-      continue;
-    }
-
-    const listMatch = line.match(/^\s*(?:[-*]|\d+\.)\s+(.+)$/);
-    if (listMatch) {
-      flushParagraph();
-      listItems.push((listMatch[1] ?? "").trim());
-      continue;
-    }
-
-    if (listItems.length > 0 && /^\s{2,}\S/.test(line)) {
-      listItems[listItems.length - 1] = `${listItems[listItems.length - 1]} ${line.trim()}`;
-      continue;
-    }
-
-    flushList();
-    paragraph.push(line.trim());
-  }
-
-  if (codeLanguage !== undefined) {
-    flushCode();
-  }
-  flushParagraph();
-  flushList();
-
-  return blocks.length > 0 ? blocks : [{ kind: "paragraph", text }];
-}
-
-function normalizeRichMessageText(text: string): string {
-  return text
-    .trim()
-    .replace(/:\s+([-*]\s+)/g, ":\n$1")
-    .replace(/([.!?])\s+([-*]\s+)/g, "$1\n$2")
-    .replace(/(\S)\s+([-*]\s+`[^`]+`)/g, "$1\n$2")
-    .replace(/([.!?])\s+(\d+\.\s+)/g, "$1\n$2");
-}
-
-function renderInlineText(text: string): React.ReactNode[] {
-  const nodes: React.ReactNode[] = [];
-  const parts = text.split(/(`[^`]+`)/g);
-  for (const [partIndex, part] of parts.entries()) {
-    if (!part) {
-      continue;
-    }
-    if (part.startsWith("`") && part.endsWith("`")) {
-      nodes.push(<code key={`code-${partIndex}`}>{part.slice(1, -1)}</code>);
-      continue;
-    }
-    const linkParts = part.split(/(\[[^\]]+\]\((?:https?:\/\/|mailto:|#)[^)]+\))/g);
-    for (const [linkIndex, linkPart] of linkParts.entries()) {
-      if (!linkPart) {
-        continue;
-      }
-      const linkMatch = linkPart.match(/^\[([^\]]+)\]\(((?:https?:\/\/|mailto:|#)[^)]+)\)$/);
-      if (linkMatch) {
-        const href = linkMatch[2] ?? "#";
-        nodes.push(
-          <a className="rich-link" href={href} key={`link-${partIndex}-${linkIndex}`} rel="noreferrer" target={href.startsWith("#") ? undefined : "_blank"}>
-            {linkMatch[1]}
-          </a>,
-        );
-        continue;
-      }
-      const boldParts = linkPart.split(/(\*\*[^*]+\*\*)/g);
-      for (const [boldIndex, boldPart] of boldParts.entries()) {
-        if (!boldPart) {
-          continue;
-        }
-        if (boldPart.startsWith("**") && boldPart.endsWith("**")) {
-          nodes.push(<strong key={`bold-${partIndex}-${linkIndex}-${boldIndex}`}>{boldPart.slice(2, -2)}</strong>);
-        } else {
-          nodes.push(boldPart);
-        }
-      }
-    }
-  }
-  return nodes;
-}
-
-createRoot(document.getElementById("root")!).render(
+const root = createRoot(document.getElementById("root")!);
+root.render(
   <React.StrictMode>
-    <App />
+    {mobile && !token ? <MobileLogin /> : <App />}
   </React.StrictMode>,
 );

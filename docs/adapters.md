@@ -6,7 +6,7 @@ Gemini CLI remains the first structured backend, but Workbench now also supports
 
 Current adapter paths:
 
-1. Brainstorm Mix through Workbench-controlled read-only CLI calls.
+1. Mix discussions through local Codex CLI and Claude Code sessions.
 2. Gemini ACP through `gemini --acp`.
 3. Native Gemini terminal attach.
 4. Native Codex CLI terminal attach.
@@ -33,38 +33,28 @@ Important capabilities:
 - delivery support,
 - screenshot/path input support.
 
-## Brainstorm Mix
+## Mix
 
-Brainstorm Mix is not a terminal adapter. It is a Workbench orchestration mode.
+Mix coordinates a separate native session per member. It invokes local executables directly, supplies prompts on standard input, and reads structured output. It never attaches to an existing terminal or sends keystrokes to another session.
 
-Workbench owns:
+- Codex CLI uses `codex exec --json` with the read-only sandbox and resumes the returned thread ID. A member's optional Codex model is passed as `--model` on both new and resumed turns. Clearing the field removes that argument.
+- Claude Code uses print mode with streaming JSON, plan permissions, the Read, Glob and Grep tools, and a dedicated session UUID. It resumes that UUID for later turns.
 
-- per-round participant selection,
-- `@agent` targeting,
-- project context assembly,
-- shared transcript storage,
-- sequential round execution,
-- live participant state,
-- summary events.
+Mix sends each turn directly to the CLI without checking subscription status or reading provider settings. CLI processes inherit the gateway environment and run in the group folder. Shell-only aliases and variables may differ from the gateway environment. Raw tool results and diagnostic output stay out of the group chat. CLI usage and local session retention follow the native clients.
 
-Participants own:
+Claude Code uses its native provider and model settings for new and resumed turns. Workbench ignores model overrides saved by previous versions for Claude Code. If Claude Code reports an HTTP 401 retry, Mix ends that turn with an authentication error so the next member can speak.
 
-- model execution,
-- auth,
-- local CLI availability,
-- their own reasoning style.
+Each member has an independent connection setting. Auto uses available proxy variables. Proxy requires one and reports a missing setting before starting the CLI. Direct removes the standard proxy variables for that child. Mix preserves proxy exclusions and adds loopback addresses to keep local traffic on the host.
 
-The first implementation uses each CLI's non-interactive or planning mode where available:
+Mix handles `/model` and `/status` in the browser without starting either CLI. The model chooser reads visible IDs from the local Codex cache on demand. Status looks up only the group's Codex thread IDs in the local state database and uses the model reported in Claude Code's assistant events. Missing records appear as **Unavailable**. The selection for the next turn is displayed separately.
 
-- Gemini: `gemini --prompt ... --approval-mode plan --output-format text`
-- Codex: `codex exec --cd <project> --sandbox read-only ...`
-- Claude: `claude --print --permission-mode plan ...`
-- Qwen: `qwen --prompt ... --approval-mode plan --output-format text`
-- Copilot: `copilot --prompt ... --mode plan`
+**Save as default** stores the selected network mode and optional model for that CLI on this gateway. Each new member receives a copy and can override it. Changes to the defaults leave existing groups intact. Group deletion preserves saved defaults.
 
-Participant selection is not fixed at session creation. The UI lets the user choose participants before every round, and `@codex`, `@gemini`, `@claude`, `@qwen`, or `@copilot` narrows that round to the mentioned selected agents.
+When starting a stopped service or running `aw restart`, AW saves the launching shell's HTTP, HTTPS, ALL and NO proxy variables (uppercase and lowercase) in the private `~/.agent-workbench/gateway-service.env` file for Mix only. A restart refreshes these values, including removals. Only the choice of mode is stored with the group. The gateway reports elapsed time and CLI progress while a member speaks. A timed-out member yields to the next member in the queue.
 
-Brainstorm Mix is intentionally read-only. It does not create worktree branches, attach terminals, apply patches, run delivery, or open PRs.
+A group runs one member at a time so later speakers can react to earlier answers. Each turn uses a bounded window of recent messages plus its specific request, quote and assignment. Only explicit teammate mentions can start automatic follow-ups. A reply limit bounds the discussion. A failed member produces an error in the chat and does not block the next speaker.
+
+Set `AGENT_WORKBENCH_MIX_TIMEOUT_MS` to change the per-turn timeout (default 180,000 ms). The older `AGENT_WORKBENCH_BRAINSTORM_TIMEOUT_MS` remains a fallback.
 
 ## Gemini ACP
 

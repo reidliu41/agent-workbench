@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { BackendStatus } from "@agent-workbench/protocol";
 
-const agents = [{ id: "codex", name: "Codex CLI" }, { id: "claude", name: "Claude Code" }, { id: "opencode", name: "OpenCode" }, { id: "brainstorm-mix", name: "Brainstorm Mix" }];
+const agents = [{ id: "codex", name: "Codex CLI" }, { id: "claude", name: "Claude Code" }, { id: "opencode", name: "OpenCode" }, { id: "brainstorm-mix", name: "Mix" }];
 export function isVisibleAgent(id: string): boolean { return agents.some((agent) => agent.id === id); }
 
 export function AgentSelector({ backends, value, onChange }: { backends: BackendStatus[]; value: string; onChange: (id: string) => void }): React.JSX.Element {

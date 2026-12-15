@@ -18,9 +18,9 @@ class CodexRpc {
   private nextId = 0;
   private stderr = "";
 
-  constructor() {
+  constructor(env?: NodeJS.ProcessEnv) {
     this.child = spawn(process.env.CODEX_CLI_COMMAND ?? "codex", ["app-server", "--listen", "stdio://"], {
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"], env,
     });
     const lines = createInterface({ input: this.child.stdout });
     this.child.stderr.on("data", (chunk: Buffer) => { this.stderr = (this.stderr + chunk.toString()).slice(-2000); });
@@ -82,8 +82,8 @@ class CodexRpc {
   }
 }
 
-async function withCodexRpc<T>(operation: (rpc: CodexRpc) => Promise<T>): Promise<T> {
-  const rpc = new CodexRpc();
+async function withCodexRpc<T>(operation: (rpc: CodexRpc) => Promise<T>, env?: NodeJS.ProcessEnv): Promise<T> {
+  const rpc = new CodexRpc(env);
   try {
     await rpc.initialize();
     return await operation(rpc);
@@ -161,15 +161,15 @@ export async function deleteNativeCodexThread(id: string): Promise<void> {
   }
 }
 
-export async function startNativeCodexThread(cwd: string): Promise<CodexThread> {
+export async function startNativeCodexThread(cwd: string, env?: NodeJS.ProcessEnv, model?: string): Promise<CodexThread> {
   const thread = await withCodexRpc(async (rpc) => {
-    const { thread } = await rpc.request<{ thread: CodexThread }>("thread/start", { cwd, ephemeral: false });
+    const { thread } = await rpc.request<{ thread: CodexThread }>("thread/start", { cwd, ephemeral: false, model });
     // Codex keeps a brand-new empty thread in memory until it has durable metadata.
     // Naming and unloading it flushes that metadata before the native TUI resumes it.
     await rpc.request("thread/name/set", { threadId: thread.id, name: "New session" });
     await rpc.request("thread/unsubscribe", { threadId: thread.id });
     return { ...thread, name: "New session" };
-  });
+  }, env);
   catalog = undefined;
   return thread;
 }

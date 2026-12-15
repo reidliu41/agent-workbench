@@ -1,3 +1,4 @@
+export * from "./mix.js";
 export { TERMINAL_SCROLLBACK, TERMINAL_THEME } from "./terminal.js";
 export { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, stackUsesStepOrder, matchesSessionTags, SessionGraphError } from "./sessionGraph.js";
 export type { SessionStack, SessionDependency, SessionGraphPosition, SessionGraphState, SessionGraphOperation, UpdateSessionGraphRequest, SessionTag } from "./sessionGraph.js";
@@ -10,7 +11,7 @@ export { SEARCH_QUERY_LIMIT, searchTerms, matchesSearch } from "./search.js";
 export { SESSION_BOARD_COLUMNS, populateSessionBoard, moveSessionOnBoard } from "./sessionBoard.js";
 export type { SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";
 export { SESSION_ICONS, mergeSessionCustomization } from "./sessionCustomization.js";
-export type { SessionCustomization, UpdateSessionCustomizationRequest } from "./sessionCustomization.js";
+export type { SessionCustomization, UpdateSessionCustomizationRequest, SessionLaunch, LaunchOptions } from "./sessionCustomization.js";
 export { SHELL_SELECTION_LIMIT } from "./shellSelection.js";
 export type { ShellSelectionTarget, RunShellSelectionRequest, SavedShellCommand, SaveShellCommandRequest } from "./shellSelection.js";
 import type { SessionCustomization } from "./sessionCustomization.js";
@@ -305,6 +306,10 @@ export interface NativeCliSessionListResponse {
 }
 
 export interface OpenNativeCliSessionRequest {
+  launch?: import("./sessionCustomization.js").SessionLaunch;
+  saveDefault?: boolean;
+  mix?: import("./mix.js").MixSettings;
+  title?: string;
   backendId: NativeCliBackendId | "brainstorm-mix";
   sessionId?: string;
   taskId?: string;
@@ -922,6 +927,7 @@ export interface SessionQuestionListResponse {
 }
 
 export interface TerminalStatusMessage {
+  mirror?: boolean;
   cols?: number;
   command?: string;
   cwd?: string;

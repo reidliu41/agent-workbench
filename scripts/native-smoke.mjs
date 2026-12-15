@@ -39,7 +39,7 @@ const skillHome = join(root, "skills-home");
 await mkdir(skillHome);
 const server = spawn("npm", ["run", "serve", "--", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: repository, detached: true,
-  env: { ...process.env, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, "claude-home"), CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_SKILLS_HOME: skillHome, AGENT_WORKBENCH_TEST_CODEX_STATE: statePath, AGENT_WORKBENCH_STORE_PATH: storePath, AGENT_WORKBENCH_TOKEN: token },
+  env: { ...process.env, AGENT_WORKBENCH_MIX_https_proxy: "http://proxy.invalid:1234", CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, "claude-home"), CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_SKILLS_HOME: skillHome, AGENT_WORKBENCH_TEST_CODEX_STATE: statePath, AGENT_WORKBENCH_STORE_PATH: storePath, AGENT_WORKBENCH_TOKEN: token },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let logs = "";
@@ -178,9 +178,18 @@ try {
   assert.equal((await events()).filter((event) => event.kind === "tty.start").length, 2);
   await request(`/api/sessions/${task.id}`, { notes: "Keep native notes" }, "PATCH");
   assert.equal((await request("/api/native-sessions/open", { backendId: "codex", sessionId: threads[0].id })).notes, "Keep native notes");
-  const created = await request("/api/native-sessions/open", { backendId: "codex", cwd: project });
+  const options = await request("/api/native-sessions/launch-options?backendId=codex");
+  assert.equal(options.proxyAvailable, true);
+  assert.equal(JSON.stringify(options).includes("proxy.invalid"), false);
+  const created = await request("/api/native-sessions/open", { backendId: "codex", cwd: project, launch: { network: "proxy", model: "example-mini" } });
   assert.ok(created.agentSessionId);
   await attach(created);
+  const launches = await events();
+  const isolated = launches.find(e => e.kind === "tty.start" && e.id === created.agentSessionId);
+  assert.equal(isolated.args[0], "--no-daemon");
+  assert.equal(isolated.args[isolated.args.indexOf("--model") + 1], "example-mini");
+  assert.equal(isolated.proxy, true);
+  assert.equal(launches.find(e => e.method === "thread/start").params.model, "example-mini");
   assert.equal((await request("/api/native-sessions?backendId=codex&refresh=1")).sessions.length, 6);
   const shell = await attach(task, "shell", 70, 25);
   assert.equal(shell.terminal.cwd, project);

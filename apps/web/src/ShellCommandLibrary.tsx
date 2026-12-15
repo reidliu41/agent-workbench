@@ -5,6 +5,7 @@ import { LibraryContentPreview } from "./LibraryContentPreview";
 import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
 import { ShellSelectionDialog } from "./TerminalShellAction";
 import { LibraryPinButton } from "./LibraryPinButton";
+import { mobile } from "./mobile";
 
 type Draft = SaveShellCommandRequest & { id?: string };
 
@@ -99,6 +100,8 @@ export function ShellCommandLibrary({ task, token, selecting, onSelect, onOpenSh
   const index = useMemo(() => pinnedFirst(commands).map((command) => ({ command, text: `${command.title}\n${command.content}`.toLowerCase() })), [commands]);
   const filtered = index.filter((entry) => matchesSearch(entry.text, deferredTerms)).map((entry) => entry.command);
   return <>
+    {mobile && <button className="secondary compact-button" type="button" aria-haspopup="dialog" aria-expanded={open}
+      onClick={() => { if (open) close(); else setOpen(true); }}>Commands</button>}
     <button aria-label="Select commands for Shell" aria-pressed={selecting} aria-expanded={open} aria-controls={open ? id : undefined} aria-haspopup="dialog"
       className="secondary compact-button terminal-command-select-toggle" ref={trigger} disabled={busy}
       title="Click to select commands · Hover for saved Shell commands" onPointerEnter={(event) => {

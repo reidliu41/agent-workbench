@@ -112,6 +112,9 @@ store.json
 store.json.*
 codex-state.json
 codex-state.json.*
+models_cache.json
+models_cache.json.*
+agent-workbench.sqlite.*
 *.sqlite
 *.sqlite3
 *.sqlite-*
@@ -176,6 +179,10 @@ prompts.json.*
 prompts.private.*
 prompts.local.*
 prompt-exports/
+shell-commands.json
+shell-commands.json.*
+favorite-folders.json
+favorite-folders.json.*
 session-exports/
 session-board.json
 session-board.json.*
@@ -198,6 +205,12 @@ handoffs.json.*
 handoff-exports/
 handoff-drafts.json
 handoff-drafts.json.*
+
+# Local Mix exports and dated copies of the per-store conversation database.
+mix-exports/
+mix-rooms.json
+mix-rooms.json.*
+*.mix.sqlite.*
 
 # Custom local CLI profiles and copied live-session/inbox metadata.
 claude-profile/
@@ -241,6 +254,16 @@ codex-clipboard-*
 /agent-workbench.png
 /agent-workbench-*.png
 /aw-*.png
+/aw-*.webp
+# Keep raw mobile captures and local exports separate from docs/assets/mobile-*.webp.
+mobile-screenshots/
+aw-phone-*.png
+aw-phone-*.webp
+aw-iphone-*/
+# Mix browser checks can write screenshots into the checkout.
+/mix-*.png
+/mix-*.webp
+mix-screenshots/
 # Manually saved terminal diagnostics may describe private input activity.
 terminal-input-trace*.json
 terminal-input-trace*.txt
@@ -254,7 +277,33 @@ aw-composition-*.json
 *.cpuprofile
 
 # Copied local service units contain machine-specific launch paths.
-/agent-workbench.service
+agent-workbench.service
+agent-workbench.service.d/
+aw-tailscale.service
+aw-tailscale.service.*
+
+# Private mobile gateway binaries, device credentials, sign-in links and local copies.
+aw-tailscale
+aw-tailscale.lock
+tailscaled.state*
+tailscaled.log*
+*.ts.net.crt
+*.ts.net.crt.*
+*.ts.net.key.*
+acme-account.key.pem.*
+.mobile-*
+login.url
+login.url.*
+last-url
+last-url.*
+/apps/cli/mobile/aw-private
+/apps/cli/mobile/mobile
+# Running the standalone gateway from its source directory writes state here.
+/apps/cli/mobile/node/
+/apps/cli/mobile/url
+/apps/cli/mobile/target
+/apps/cli/mobile/status
+/apps/cli/mobile/deadline
 
 # Personal editor settings, OS files, and temporary tool environments.
 .idea/

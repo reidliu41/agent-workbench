@@ -1,13 +1,25 @@
-/** Display preferences belong to Workbench, keyed by CLI and original session ID. */
+import type { MixNetwork } from "./mix.js";
+
+export interface SessionLaunch { network: MixNetwork; model?: string }
+export interface LaunchOptions {
+  launch: SessionLaunch;
+  proxyAvailable: boolean;
+  codexModels: string[];
+  fromMix?: boolean;
+}
+
+/** Preferences belong to Workbench, keyed by CLI and original session ID. */
 export interface SessionCustomization {
   name?: string;
   icon?: string;
   pinned?: boolean;
+  launch?: SessionLaunch;
 }
 
 export interface UpdateSessionCustomizationRequest extends SessionCustomization {
   backendId: string;
   sessionId: string;
+  saveDefault?: boolean;
 }
 
 export const SESSION_ICONS = [
@@ -29,6 +41,7 @@ export const SESSION_ICONS = [
 
 export function mergeSessionCustomization(current: SessionCustomization, patch: SessionCustomization): SessionCustomization {
   const next = { ...current };
+  if (patch.launch !== undefined) next.launch = patch.launch;
   if (patch.name !== undefined) {
     if (patch.name.trim()) next.name = patch.name.trim(); else delete next.name;
   }

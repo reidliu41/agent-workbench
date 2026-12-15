@@ -4,10 +4,11 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Command } from "commander";
+import { Argument, Command } from "commander";
 import { defaultStorePath } from "@agent-workbench/core";
 import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
-import { WorkbenchService, servicePort, type ServiceOptions, type ServiceStatus } from "./service.js";
+import { WorkbenchService, servicePort, takeMixProxy, type ServiceOptions, type ServiceStatus } from "./service.js";
+import { completionScript, shells } from "./completion.js";
 
 const program = new Command();
 
@@ -27,6 +28,7 @@ program
     const port = Number.parseInt(options.port, 10);
     try {
       const started = await createWorkbenchServer({
+        mixProxy: takeMixProxy(),
         host: options.host,
         port,
         logger: false,
@@ -65,6 +67,25 @@ program.command("url").description("Show the running service's private, tokenize
   for (const url of await service.urls()) console.log(url);
 });
 
+const mobile = program.command("mobile").description("Manage optional private phone access (Linux/systemd).");
+mobile.command("on").description("Install if needed, sign in and start private HTTPS access.")
+  .option("--duration <time>", "Automatically disconnect after a duration such as 30m or 2h")
+  .action(async options => (await import("./mobile.js")).mobileCommand("on", service, options));
+for (const [name, description] of [
+  ["install", "Prepare the mobile gateway without starting it."],
+  ["login", "Authorize the mobile device without starting a new HTTPS listener."],
+  ["off", "Disconnect mobile access and disable its automatic startup."],
+  ["status", "Check the gateway, sign-in and HTTPS status."],
+  ["url", "Print the mobile HTTPS address without a Workbench token."],
+] as const) {
+  mobile.command(name).description(description)
+    .action(async () => (await import("./mobile.js")).mobileCommand(name, service));
+}
+mobile.command("uninstall").description("Remove the mobile gateway. Keep device credentials by default.")
+  .option("--purge", "Also remove the local mobile device identity and address")
+  .option("--yes", "Confirm removal without prompting")
+  .action(async options => (await import("./mobile.js")).mobileCommand("uninstall", service, options));
+
 program.command("doctor").description("Check local prerequisites.").action(async () => {
   const host = process.env.AGENT_WORKBENCH_HOST ?? "127.0.0.1";
   const port = process.env.AGENT_WORKBENCH_PORT ?? "3030";
@@ -90,6 +111,11 @@ program.command("doctor").description("Check local prerequisites.").action(async
     console.log("warning  network  listening on all interfaces requires a private token and network controls");
   }
 });
+
+program.command("completion")
+  .description("Print the Tab completion script for your shell.")
+  .addArgument(new Argument("<shell>").choices(shells))
+  .action((shell: typeof shells[number]) => console.log(completionScript(program, shell)));
 
 program.parseAsync(process.argv).catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : "The Workbench command failed.");

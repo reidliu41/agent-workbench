@@ -30,6 +30,7 @@ import { EventBus, GitClient, WorkbenchOrchestrator, createLocalToken, createWor
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, QwenTerminalBackend, OpenCodeTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
+  MixAction,
   SavePromptRequest,
   SaveShellCommandRequest,
   UpdateSessionGraphRequest,
@@ -86,6 +87,7 @@ export interface ServerOptions {
   worktreeRoot?: string;
   logger?: boolean;
   skillHome?: string;
+  mixProxy?: NodeJS.ProcessEnv;
 }
 
 export interface StartedServer {
@@ -110,6 +112,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   const eventBus = new EventBus();
   const store = createWorkbenchStore(storePath);
   const orchestrator = new WorkbenchOrchestrator({
+    mixProxy: options.mixProxy,
     store,
     git: new GitClient(),
     eventBus,
@@ -125,6 +128,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   const app = Fastify({ logger: options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1" });
   await app.register(websocket);
   app.addHook("onClose", () => terminals.close());
+  app.addHook("onClose", () => orchestrator.mix.close());
   const handoffTimer = setInterval(() => { void handoffs.observeReplies().catch(() => undefined); }, 5000);
   handoffTimer.unref();
   app.addHook("onClose", async () => { clearInterval(handoffTimer); });
@@ -150,7 +154,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1 },
+    features: { mix: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1 },
     storagePath: store.path,
   }));
 
@@ -199,9 +203,9 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
       },
       {
         command: "workbench",
-        envVar: "AGENT_WORKBENCH_BRAINSTORM_TIMEOUT_MS",
+        envVar: "AGENT_WORKBENCH_MIX_TIMEOUT_MS",
         id: "brainstorm-mix",
-        label: "Brainstorm Mix",
+        label: "Mix",
       },
       {
         command: process.env.AGENT_WORKBENCH_FALLBACK_COMMAND ?? "bash",
@@ -262,6 +266,20 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
       ].filter((warning): warning is string => Boolean(warning)),
     };
   });
+
+  // Only the mobile entry point is inside the installed app's service-worker scope.
+  app.get("/mobile/", async (_request, reply) => {
+    const index = await findWebAsset("mobile/index.html");
+    if (!index) return reply.code(404).send({ error: "Web build not found." });
+    return reply.type("text/html").header("Cache-Control", "no-store").send(createReadStream(index));
+  });
+  for (const file of ["app.webmanifest", "sw.js", "aw-192.png", "aw-512.png"]) {
+    app.get("/mobile/" + file, async (_request, reply) => {
+      const path = await findWebAsset(join("mobile", file));
+      if (!path) return reply.code(404).send({ error: "Asset not found." });
+      return reply.type(contentType(path)).header("Cache-Control", "no-cache").send(createReadStream(path));
+    });
+  }
 
   app.get("/", async (request, reply) => {
     const indexPath = await findWebAsset("index.html");
@@ -572,6 +590,15 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
       throw error;
     }
   });
+  app.get("/api/native-sessions/launch-options", {
+    schema: { querystring: { type: "object", required: ["backendId"], properties: {
+      backendId: { type: "string", enum: ["codex", "claude", "opencode"] },
+      sessionId: { type: "string", minLength: 1, maxLength: 512 },
+    } } },
+  }, async request => {
+    const { backendId, sessionId } = request.query as { backendId: string; sessionId?: string };
+    return orchestrator.launchOptions(backendId, sessionId);
+  });
   app.patch("/api/native-sessions/customization", {
     schema: { body: {
       type: "object", required: ["backendId", "sessionId"], minProperties: 3, additionalProperties: false,
@@ -581,6 +608,10 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         name: { type: "string", maxLength: 200 },
         icon: { type: "string", enum: ["", ...SESSION_ICONS.map((icon) => icon.id)] },
         pinned: { type: "boolean" },
+        launch: { type: "object", required: ["network"], additionalProperties: false, properties: {
+          network: { type: "string", enum: ["auto", "proxy", "direct"] }, model: { type: "string", maxLength: 128 },
+        } },
+        saveDefault: { type: "boolean" },
       },
     } },
   }, async (request) => orchestrator.updateNativeSessionCustomization(request.body as UpdateSessionCustomizationRequest));
@@ -633,10 +664,58 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.post("/api/native-sessions/open", async (request) => {
     const input = request.body as OpenNativeCliSessionRequest;
     if (!input || typeof input.backendId !== "string") throw new Error("Missing required field: backendId");
+    if (input.title !== undefined && typeof input.title !== "string") throw new Error("Invalid title.");
     if (input.cwd !== undefined && typeof input.cwd !== "string") throw new Error("Invalid cwd.");
     if (input.sessionId !== undefined && typeof input.sessionId !== "string") throw new Error("Invalid sessionId.");
     if (input.taskId !== undefined && typeof input.taskId !== "string") throw new Error("Invalid taskId.");
     return orchestrator.openNativeSession(input);
+  });
+
+  app.get("/api/mix/defaults", async () => orchestrator.mix.defaults());
+  app.get("/api/mix/member-options", async () => orchestrator.mix.memberOptions());
+  app.get("/api/mix/:id/status", async request => {
+    const { id } = request.params as { id: string };
+    await orchestrator.mix.open(id);
+    return orchestrator.mix.status(id);
+  });
+
+  app.get("/api/mix/:id", async request => {
+    const { id } = request.params as { id: string };
+    const { before } = request.query as { before?: string };
+    await orchestrator.mix.open(id);
+    return before === undefined ? orchestrator.mix.snapshot(id) : orchestrator.mix.history(id, Number(before));
+  });
+
+  app.post("/api/mix/:id", { bodyLimit: 100_000 }, async request => {
+    const { id } = request.params as { id: string };
+    await orchestrator.mix.open(id);
+    orchestrator.mix.action(id, request.body as MixAction);
+    return { ok: true };
+  });
+
+  app.delete("/api/native-sessions/brainstorm-mix/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if ((request.body as { confirmedSessionId?: string })?.confirmedSessionId !== id) {
+      return reply.code(400).send({ message: "Confirm the exact Mix ID before deleting." });
+    }
+    await orchestrator.mix.open(id);
+    return orchestrator.mix.remove(id);
+  });
+
+  // High-frequency output stays on the selected room's authenticated connection.
+  app.get("/ws/mix/:id", { websocket: true }, (socket, request) => {
+    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
+    if (provided !== token) return socket.close(1008, "Unauthorized");
+    const { id } = request.params as { id: string };
+    void orchestrator.mix.open(id).then(() => {
+      if (socket.readyState !== socket.OPEN) return;
+      const unsubscribe = orchestrator.mix.subscribe(id, update => {
+        if (socket.readyState !== socket.OPEN) return;
+        if (socket.bufferedAmount > 2_000_000) { socket.close(1013); return; }
+        socket.send(JSON.stringify(update));
+      });
+      socket.once("close", unsubscribe);
+    }).catch(() => socket.close(1008, "Mix unavailable"));
   });
 
   app.get("/api/sessions/overview", async () => orchestrator.listSessionOverviews());
@@ -1005,7 +1084,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
 
   app.get("/ws", { websocket: true }, (connection, request) => {
-    const query = request.query as { token?: string; activity?: string };
+    const query = request.query as { token?: string; activity?: string; mobile?: string };
     const provided = extractToken({
       authorization: request.headers.authorization,
       queryToken: query.token,
@@ -1016,6 +1095,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
       return;
     }
 
+    if (query.mobile === "1") terminals.markMobile(connection);
     const unsubscribe = query.activity === "1" ? () => undefined : eventBus.onMessage((message: ServerMessage) => {
       connection.send(JSON.stringify(message));
     });
@@ -1061,7 +1141,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
           terminals.write(message.taskId, message.data);
         }
         if (message.type === "terminal.resize" && message.taskId) {
-          terminals.resize(message.taskId, message.cols, message.rows);
+          terminals.resize(message.taskId, message.cols, message.rows, connection);
         }
         if (message.type === "terminal.stop" && message.taskId) {
           terminals.stop(message.taskId);
@@ -1089,7 +1169,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
           terminals.writeProjectShell(message.taskId, message.data);
         }
         if (message.type === "shell.resize" && message.taskId) {
-          terminals.resizeProjectShell(message.taskId, message.cols, message.rows);
+          terminals.resizeProjectShell(message.taskId, message.cols, message.rows, connection);
         }
         if (message.type === "shell.stop" && message.taskId) {
           terminals.stopProjectShell(message.taskId);
@@ -1119,6 +1199,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
 }
 
 interface TerminalSocket {
+  readonly readyState: number;
   send(data: string): void;
 }
 
@@ -1150,6 +1231,10 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
   }
   if (rawMessage.includes("not found") || rawMessage.includes("Not found")) {
     return apiError(404, "NOT_FOUND", rawMessage, "Refresh the page and verify the project or session still exists.");
+  }
+  if (code === "MIX_INPUT") return apiError(400, code, rawMessage);
+  if (/^(Invalid (?:session |launch |model ID|OpenCode model|OPENCODE_CONFIG_CONTENT)|No proxy is configured)/.test(rawMessage)) {
+    return apiError(400, "BAD_REQUEST", rawMessage);
   }
   if (rawMessage.includes("already running")) {
     return apiError(409, "SESSION_BUSY", rawMessage, "Wait for the current turn to finish, or stop it before sending another message.");
@@ -1213,7 +1298,6 @@ interface TerminalHandle {
     exitCode: number;
   };
   obsolete?: boolean;
-  recordedStart?: boolean;
   reportedCodexSessionId?: string;
   reportedClaudeSessionId?: string;
   reportedCopilotSessionId?: string;
@@ -1228,6 +1312,23 @@ interface TerminalHandle {
 
 class TerminalManager {
   private readonly sessions = new Map<string, TerminalHandle>();
+  private readonly phones = new WeakSet<TerminalSocket>();
+
+  markMobile(socket: TerminalSocket): void { this.phones.add(socket); }
+
+  // A PTY has one physical size. Desktop subscribers keep control of it
+  // while phones mirror the screen at the same character dimensions.
+  private mirrorsDesktop(handle: TerminalHandle, socket?: TerminalSocket): boolean {
+    if (!socket || !this.phones.has(socket)) return false;
+    for (const subscriber of handle.subscribers) if (!this.phones.has(subscriber)) return true;
+    return false;
+  }
+
+  private updatePhones(handle: TerminalHandle): void {
+    for (const socket of handle.subscribers) {
+      if (this.phones.has(socket)) this.sendStatus(socket, handle.task.id, handle);
+    }
+  }
   private readonly activitySubscribers = new Map<TerminalSocket, string>();
   private readonly codexHistory = new CodexHistoryBridge();
   private readonly shellInputrc = new ShellInputrc();
@@ -1267,38 +1368,44 @@ class TerminalManager {
   async ensureClaudeHandoffTarget(sessionId: string): Promise<number> {
     const task = await this.orchestrator.openNativeSession({ backendId: "claude", sessionId });
     const context = await this.orchestrator.sessionTerminalContext(task.id);
-    const key = terminalKey(task.id, "agent"), existing = this.sessions.get(key);
-    if (existing && !existing.exited) return existing.process.pid;
-    if (existing?.exited) existing.screen.dispose();
-    const executable = process.env.CLAUDE_CODE_COMMAND ?? "claude", args = ["--resume", sessionId];
-    const handle = this.start(key, "agent", task.id, context.task, context.worktreePath, 120, 32, [executable, ...args].map(shellQuote).join(" "), args);
-    handle.recordedStart = true;
-    void this.orchestrator.recordTerminalStarted(task.id, handle.command, handle.cwd).catch(() => undefined);
+    const handle = await this.agentTerminal(context.task, context.worktreePath, 120, 32);
     return handle.process.pid;
+  }
+
+  private async agentTerminal(task: Task, cwd: string, cols: number, rows: number, customCommand?: string): Promise<TerminalHandle> {
+    const key = terminalKey(task.id, "agent");
+    const current = this.sessions.get(key);
+    if (current && !current.exited) return current;
+    const { backendId, agentSessionId } = task;
+    const native = task.workspaceKind === "native" && agentSessionId && ["codex", "claude", "opencode"].includes(backendId);
+    let args: string[] | undefined, env: NodeJS.ProcessEnv | undefined, command: string;
+    if (native && agentSessionId) {
+      const launch = await this.orchestrator.nativeLaunch(backendId, agentSessionId);
+      env = launch.env;
+      args = backendId === "codex"
+        ? await codexResumeArgs(cwd, agentSessionId, undefined, socket => this.codexHistory.socket(socket), launch)
+        : backendId === "claude" ? [...launch.args, task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", agentSessionId]
+        : [...launch.args, "-s", agentSessionId];
+      const executable = agentExecutable(backendId);
+      command = [executable, ...args].map((value, index, all) => shellQuote(all[index - 1] === "--settings" ? "<local settings>" : value)).join(" ");
+    } else {
+      command = normalizeTerminalCommand(customCommand, task, cwd);
+    }
+    // Another client may have started this terminal while we resolved its CLI settings.
+    const existing = this.sessions.get(key);
+    if (existing && !existing.exited) return existing;
+    existing?.screen.dispose();
+    const handle = this.start(key, "agent", task.id, task, cwd, cols, rows, command, args, env);
+    void this.orchestrator.recordTerminalStarted(task.id, handle.command, handle.cwd).catch(() => undefined);
+    return handle;
   }
 
   async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
-    const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
-      ? context.task.backendId === "codex"
-        ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, (socket) => this.codexHistory.socket(socket))
-        : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId]
-        : context.task.backendId === "opencode" ? ["-s", context.task.agentSessionId] : undefined
-      : undefined;
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
-    const key = terminalKey(taskId, "agent");
-    const existing = this.sessions.get(key);
-    const executable = context.task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
-    const command = nativeArgs ? [executable, ...nativeArgs].map(shellQuote).join(" ")
-      : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
-    if (existing?.exited) existing.screen.dispose();
-    const handle = existing && !existing.exited ? existing : this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
-    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resize(taskId, cols, rows);
-    if (!handle.recordedStart) {
-      handle.recordedStart = true;
-      void this.orchestrator.recordTerminalStarted(taskId, handle.command, handle.cwd).catch(() => undefined);
-    }
+    const handle = await this.agentTerminal(context.task, context.worktreePath, cols, rows, size.command);
+    if (handle.cols !== cols || handle.rows !== rows) this.resize(taskId, cols, rows, socket);
     await this.attachSocket(taskId, handle, socket);
   }
 
@@ -1338,9 +1445,9 @@ class TerminalManager {
     handle.process.write(data);
   }
 
-  resize(taskId: string, cols?: number, rows?: number): void {
+  resize(taskId: string, cols?: number, rows?: number, socket?: TerminalSocket): void {
     const handle = this.sessions.get(terminalKey(taskId, "agent"));
-    if (!handle || handle.exited) {
+    if (!handle || handle.exited || this.mirrorsDesktop(handle, socket)) {
       return;
     }
     handle.cols = clampTerminalSize(cols, 2, 240, handle.cols);
@@ -1361,7 +1468,7 @@ class TerminalManager {
   detach(socket: TerminalSocket): void {
     this.activitySubscribers.delete(socket);
     for (const handle of this.sessions.values()) {
-      handle.subscribers.delete(socket);
+      if (handle.subscribers.delete(socket) && !this.phones.has(socket)) this.updatePhones(handle);
     }
   }
 
@@ -1380,11 +1487,11 @@ class TerminalManager {
   }
 
   async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
-    const handle = await this.projectShell(taskId, size);
+    const handle = await this.projectShell(taskId, size, socket);
     await this.attachSocket(taskId, handle, socket);
   }
 
-  private async projectShell(taskId: string, size: { cols?: number; rows?: number } = {}): Promise<TerminalHandle> {
+  private async projectShell(taskId: string, size: { cols?: number; rows?: number } = {}, socket?: TerminalSocket): Promise<TerminalHandle> {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
@@ -1397,7 +1504,7 @@ class TerminalManager {
     existing = this.sessions.get(key);
     if (existing?.exited) existing.screen.dispose();
     const handle = existing && !existing.exited ? existing : this.start(key, "project-shell", taskId, context.task, context.worktreePath, cols, rows, command, undefined, { INPUTRC: inputrc! });
-    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows);
+    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows, socket);
     return handle;
   }
 
@@ -1486,9 +1593,9 @@ class TerminalManager {
     handle.process.write(data);
   }
 
-  resizeProjectShell(taskId: string, cols?: number, rows?: number): void {
+  resizeProjectShell(taskId: string, cols?: number, rows?: number, socket?: TerminalSocket): void {
     const handle = this.sessions.get(terminalKey(taskId, "project-shell"));
-    if (!handle || handle.exited) {
+    if (!handle || handle.exited || this.mirrorsDesktop(handle, socket)) {
       return;
     }
     handle.cols = clampTerminalSize(cols, 2, 240, handle.cols);
@@ -1506,17 +1613,18 @@ class TerminalManager {
     handle.process.kill();
   }
 
-  private start(key: string, channel: "agent" | "project-shell", taskId: string, task: Task, cwd: string, cols: number, rows: number, command: string, nativeArgs?: string[], extraEnv: Record<string, string> = {}): TerminalHandle {
+  private start(key: string, channel: "agent" | "project-shell", taskId: string, task: Task, cwd: string, cols: number, rows: number, command: string, nativeArgs?: string[], extraEnv: NodeJS.ProcessEnv = {}): TerminalHandle {
     const shell = process.env.SHELL || "/bin/bash";
     const nativeWorkspace = task.workspaceKind === "native";
     const guardedCommand = terminalWorktreeCommand(command, cwd, channel === "project-shell" ? "session worktree" : "isolated worktree", nativeWorkspace);
-    let env = { ...process.env, ...extraEnv };
+    // Native launches supply the entire environment, including intentional removals.
+    let env = nativeArgs ? { ...extraEnv } : { ...process.env, ...extraEnv };
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
     const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode"].includes(task.backendId);
     if (nativeAgent && task.backendId === "codex") env = codexBrowserEnvironment(env);
     if (nativeAgent && !task.agentSessionId) throw new Error("The agent session has no native session ID.");
-    const executable = nativeAgent ? task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
+    const executable = nativeAgent ? agentExecutable(task.backendId) : shell;
     const args = nativeAgent ? nativeArgs! : ["-lc", guardedCommand];
     const processHandle = pty.spawn(executable, args, {
       cols,
@@ -1624,6 +1732,8 @@ class TerminalManager {
 
   private attachSocket(taskId: string, handle: TerminalHandle, socket: TerminalSocket): Promise<void> {
     return new Promise((resolve) => handle.screen.write("", () => {
+      // A closed connection cannot own the terminal size after detach.
+      if (socket.readyState !== 1) return resolve();
       this.sendStatus(socket, taskId, handle);
       this.send(socket, {
         type: handle.channel === "project-shell" ? "shell.output" : "terminal.output",
@@ -1631,6 +1741,7 @@ class TerminalManager {
         data: handle.serializer.serialize({ scrollback: TERMINAL_SCROLLBACK }) + handle.mouseEncoding(),
       });
       handle.subscribers.add(socket);
+      if (!this.phones.has(socket)) this.updatePhones(handle);
       resolve();
     }));
   }
@@ -1723,6 +1834,7 @@ class TerminalManager {
       type: handle.channel === "project-shell" ? "shell.status" : "terminal.status",
       taskId,
       terminal: {
+        mirror: this.mirrorsDesktop(handle, socket) || undefined,
         cols: handle.cols,
         command: handle.command,
         cwd: handle.cwd,
@@ -1823,6 +1935,12 @@ function defaultTerminalCommand(task?: Task): string {
     return "copilot";
   }
   return "gemini";
+}
+
+function agentExecutable(backendId: string): string {
+  if (backendId === "opencode") return process.env.OPENCODE_CLI_COMMAND ?? "opencode";
+  if (backendId === "claude") return process.env.CLAUDE_CODE_COMMAND ?? "claude";
+  return process.env.CODEX_CLI_COMMAND ?? "codex";
 }
 
 function terminalKey(taskId: string, channel: "agent" | "project-shell"): string {
@@ -2123,6 +2241,8 @@ async function isGitRepositoryDirectory(path: string): Promise<boolean> {
 
 function contentType(path: string): string {
   switch (extname(path)) {
+    case ".webmanifest":
+      return "application/manifest+json";
     case ".css":
       return "text/css";
     case ".js":

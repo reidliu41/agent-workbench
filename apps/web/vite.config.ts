@@ -5,6 +5,7 @@ const apiPort = process.env.AGENT_WORKBENCH_PORT ?? "3030";
 
 export default defineConfig({
   plugins: [react()],
+  build: { rollupOptions: { input: ["index.html", "mobile/index.html"] } },
   server: {
     allowedHosts: true,
     proxy: {

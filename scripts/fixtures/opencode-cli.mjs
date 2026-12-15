@@ -20,7 +20,8 @@ if (args[0] === 'session' && args[1] === 'delete') {
 const id = args[args.indexOf('-s') + 1];
 if (!/^ses_[a-zA-Z0-9]+$/.test(id) || !args.includes('-s')) process.exit(2);
 if (!db.prepare('SELECT id FROM session_v2 WHERE id=?').get(id)) db.prepare('INSERT INTO session_v2(id,directory,title,time_created,time_updated) VALUES(?,?,?,?,?)').run(id, process.cwd(), 'New OpenCode session', Date.now(), Date.now());
-log({ kind: 'start', id, args, cwd: process.cwd(), cols: process.stdout.columns, rows: process.stdout.rows });
+log({ kind: 'start', id, args, cwd: process.cwd(), cols: process.stdout.columns, rows: process.stdout.rows,
+  exampleModel: process.env.OPENCODE_CONFIG_CONTENT?.includes('"model":"fixture/example"') });
 process.stdout.write(`\x1b[?2004h\x1b[32mOPENCODE SESSION ${id}\x1b[0m\r\nCWD ${process.cwd()}\r\n> `);
 process.stdin.setRawMode?.(true); process.stdin.resume();
 let sequence = 10;

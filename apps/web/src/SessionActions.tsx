@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SESSION_ICONS } from "@agent-workbench/protocol";
 import type { NativeCliSession, SessionCustomization } from "@agent-workbench/protocol";
+import { useLaunchFields, type LoadLaunchOptions } from "./SessionLaunchFields";
 import { CardDetailsIcon, type SessionCardSurface } from "./SessionCardDetails";
 
 export type SessionMenuHandler = (session: NativeCliSession, event: React.MouseEvent<HTMLElement>, surface?: SessionCardSurface) => void;
@@ -31,11 +32,12 @@ export function SessionActionButton({ session, onMenu, surface }: { session: Nat
   </button>;
 }
 
-export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
+export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabUrl, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
+  loadLaunchOptions: LoadLaunchOptions;
   session: NativeCliSession;
   anchor: SessionMenuAnchor;
   newTabUrl: string;
-  onSave: (session: NativeCliSession, patch: SessionCustomization) => Promise<void>;
+  onSave: (session: NativeCliSession, patch: SessionCustomization & { saveDefault?: boolean }) => Promise<void>;
   onDelete: (session: NativeCliSession) => Promise<void>;
   onClose: () => void;
   onAddToStack?: (session: NativeCliSession) => void;
@@ -43,11 +45,13 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
   detailsExpanded?: boolean;
   onToggleDetails?: () => void;
 }): React.JSX.Element {
-  const [mode, setMode] = useState<"menu" | "rename" | "icon" | "delete">("menu");
+  const [mode, setMode] = useState<"menu" | "rename" | "icon" | "delete" | "launch">("menu");
   const [name, setName] = useState(session.displayName);
   const [icon, setIcon] = useState(session.customization?.icon ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const launchLabel = session.backendId === "claude" ? "Connection" : "Connection & model";
+  const launch = useLaunchFields(loadLaunchOptions, mode === "launch" ? session.backendId : undefined, busy, session.id);
   const menuRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
@@ -87,7 +91,7 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
     };
   }, [mode, anchor]);
 
-  async function save(patch: SessionCustomization): Promise<void> {
+  async function save(patch: SessionCustomization & { saveDefault?: boolean }): Promise<void> {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
@@ -141,22 +145,34 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
         title={session.customization?.pinned ? "Unpin this session" : "Pin to the top of Sessions and its Board column"} type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
       <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>
       <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
+      {["codex", "claude", "opencode"].includes(session.backendId) && <button disabled={busy} onClick={() => setMode("launch")} role="menuitem" type="button">
+        <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>{launchLabel}
+      </button>}
       {onAddToStack ? <button disabled={busy} onClick={() => onAddToStack(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>Add to Stack…</button> : null}
       {onEditTags ? <button disabled={busy} onClick={() => onEditTags(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11Z" /><circle cx="7" cy="7" r="1" /></svg>Edit tags…</button> : null}
       {onToggleDetails ? <button disabled={busy} onClick={() => { onToggleDetails(); close(); }} role="menuitem" type="button"><CardDetailsIcon expanded={Boolean(detailsExpanded)} />{detailsExpanded ? "Collapse card" : "Expand card"}</button> : null}
-      {["codex", "claude", "opencode"].includes(session.backendId) ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
+      {["codex", "claude", "opencode", "brainstorm-mix"].includes(session.backendId) ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
       {error ? <p className="session-action-error" role="alert">{error}</p> : null}
     </div>
   ) : (
     <div className="modal-backdrop session-action-backdrop" onMouseDown={() => close()}>
       <div aria-labelledby="session-action-title" aria-modal="true" className="modal session-action-dialog" onKeyDown={dialogKeys} onMouseDown={(event) => event.stopPropagation()} ref={dialogRef} role="dialog">
-        <header><h2 id="session-action-title">{mode === "delete" ? `Delete ${session.backendId === "opencode" ? "OpenCode" : session.backendId === "claude" ? "Claude" : "Codex"} session?` : mode === "rename" ? "Rename session" : "Edit session icon"}</h2><button aria-label="Close" className="secondary compact-button" disabled={busy} onClick={() => close()} type="button">×</button></header>
-        <form onSubmit={(event) => { event.preventDefault(); if (mode === "delete") void deleteSession(); else void save(mode === "rename" ? { name } : { icon }); }}>
+        <header><h2 id="session-action-title">{mode === "launch" ? launchLabel : mode === "delete" ? session.backendId === "brainstorm-mix" ? "Delete Mix?" : `Delete ${session.backendId === "opencode" ? "OpenCode" : session.backendId === "claude" ? "Claude" : "Codex"} session?` : mode === "rename" ? "Rename session" : "Edit session icon"}</h2><button aria-label="Close" className="secondary compact-button" disabled={busy} onClick={() => close()} type="button">×</button></header>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (mode === "launch") {
+            if (!launch.blocked && launch.patch) void save(launch.patch);
+          } else if (mode === "delete") void deleteSession();
+          else void save(mode === "rename" ? { name } : { icon });
+        }}>
           <div className="modal-body">
-            {mode === "delete" ? <div className="session-delete-details">
+            {mode === "launch" ? <>
+              <strong className="session-original-name">{session.displayName}</strong>
+              {launch.fields}
+            </> : mode === "delete" ? <div className="session-delete-details">
               <strong>{session.displayName}</strong><code>{session.id}</code>
               {session.originalDisplayName && session.originalDisplayName !== session.displayName ? <small>Original: {session.originalDisplayName}</small> : null}
-              <p>This permanently deletes the original {session.backendId === "opencode" ? "OpenCode" : session.backendId === "claude" ? "Claude" : "Codex"} conversation and its recorded subagent history. This cannot be undone.</p>
+              {session.backendId === "brainstorm-mix" ? <p>Delete this group, its messages and tasks from Workbench? Running replies will stop. Native CLI histories and earlier transcript files are kept.</p> : <p>This permanently deletes the original {session.backendId === "opencode" ? "OpenCode" : session.backendId === "claude" ? "Claude" : "Codex"} conversation and its recorded subagent history. This cannot be undone.</p>}
             </div> : mode === "rename" ? <>
               <label className="field"><span>Name in Workbench</span><input autoFocus disabled={busy} maxLength={200} onChange={(event) => setName(event.target.value)} onFocus={(event) => event.target.select()} value={name} /></label>
               <p className="session-original-name">Original: {session.originalDisplayName ?? session.displayName}</p>
@@ -168,9 +184,9 @@ export function SessionActionsMenu({ session, anchor, newTabUrl, onSave, onDelet
             {error ? <p className="session-action-error" role="alert">{error}</p> : null}
           </div>
           <footer>
-            {mode !== "delete" ? <button className="secondary session-reset-button" disabled={busy} onClick={() => void save(mode === "rename" ? { name: "" } : { icon: "" })} type="button">{mode === "rename" ? "Use original name" : "Default icon"}</button> : null}
-            <button autoFocus={mode === "delete"} className="secondary" disabled={busy} onClick={() => close()} type="button">Cancel</button>
-            <button className={mode === "delete" ? "danger" : undefined} disabled={busy} type="submit">{mode === "delete" ? busy ? "Deleting…" : "Delete permanently" : busy ? "Saving…" : "Save"}</button>
+            {mode !== "delete" && mode !== "launch" ? <button className="secondary session-reset-button" disabled={busy} onClick={() => void save(mode === "rename" ? { name: "" } : { icon: "" })} type="button">{mode === "rename" ? "Use original name" : "Default icon"}</button> : null}
+            <button autoFocus={mode === "delete" || mode === "launch"} className="secondary" disabled={busy} onClick={() => close()} type="button">Cancel</button>
+            <button className={mode === "delete" ? "danger" : undefined} disabled={busy || launch.blocked} type="submit">{mode === "delete" ? busy ? "Deleting…" : "Delete permanently" : busy ? "Saving…" : "Save"}</button>
           </footer>
         </form>
       </div>

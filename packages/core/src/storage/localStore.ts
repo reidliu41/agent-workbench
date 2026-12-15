@@ -13,6 +13,7 @@ import type {
   SessionBoardState,
   MoveSessionBoardRequest,
   SessionCustomization,
+  SessionLaunch,
   UpdateSessionCustomizationRequest,
   Task,
   SavedPrompt,
@@ -33,6 +34,7 @@ export interface StoreData {
   snapshots: SessionSnapshot[];
   sessionBoards: Record<string, SessionBoardState>;
   sessionCustomizations: Record<string, Record<string, SessionCustomization>>;
+  launchDefaults: Record<string, SessionLaunch>;
   prompts: SavedPrompt[];
   shellCommands: SavedShellCommand[];
   sessionGraphs: Record<string, SessionGraphState>;
@@ -76,6 +78,7 @@ export interface WorkbenchStore {
   getSessionBoard(backendId: string): Promise<SessionBoardState>;
   moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState>;
   getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>>;
+  getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined>;
   updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization>;
   deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]>;
   appendEvent(taskId: string, event: AgentEvent): Promise<void>;
@@ -101,6 +104,7 @@ export function emptyStore(): StoreData {
     snapshots: [],
     sessionBoards: {},
     sessionCustomizations: {},
+    launchDefaults: {},
     prompts: [],
     shellCommands: [],
     sessionGraphs: {},
@@ -282,8 +286,14 @@ export class LocalStore implements WorkbenchStore {
     return (await this.read()).sessionCustomizations[backendId] ?? {};
   }
 
+  async getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined> {
+    await this.writeQueue;
+    return (await this.read()).launchDefaults[backendId];
+  }
+
   async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
     return this.mutate((data) => {
+      if (input.launch && input.saveDefault) data.launchDefaults[input.backendId] = input.launch;
       const entries = data.sessionCustomizations[input.backendId] ??= {};
       const next = mergeSessionCustomization(entries[input.sessionId] ?? {}, input);
       if (Object.keys(next).length) entries[input.sessionId] = next;
@@ -507,6 +517,7 @@ export function normalizeStore(data: Partial<StoreData>): StoreData {
     tasks: Array.isArray(data.tasks) ? data.tasks : [],
     sessionBoards: data.sessionBoards && typeof data.sessionBoards === "object" && !Array.isArray(data.sessionBoards) ? data.sessionBoards : {},
     sessionCustomizations: data.sessionCustomizations && typeof data.sessionCustomizations === "object" && !Array.isArray(data.sessionCustomizations) ? data.sessionCustomizations : {},
+    launchDefaults: data.launchDefaults && typeof data.launchDefaults === "object" && !Array.isArray(data.launchDefaults) ? data.launchDefaults : {},
     prompts: Array.isArray(data.prompts) ? data.prompts : [],
     shellCommands: Array.isArray(data.shellCommands) ? data.shellCommands : [],
     sessionGraphs: data.sessionGraphs && typeof data.sessionGraphs === "object" && !Array.isArray(data.sessionGraphs) ? data.sessionGraphs : {},

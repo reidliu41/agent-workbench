@@ -16,7 +16,7 @@ Included:
 - native Claude Code terminal attach,
 - native Qwen Code terminal attach,
 - native GitHub Copilot CLI terminal attach,
-- Brainstorm Mix with per-round participant selection and `@agent` targeting,
+- Mix with shared chat, member roles, targeted replies and discussion tasks,
 - Changes review/edit workspace,
 - snapshots,
 - one session -> one branch -> one isolated worktree,

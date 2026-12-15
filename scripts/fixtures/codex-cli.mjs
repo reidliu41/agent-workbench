@@ -88,11 +88,12 @@ if (args.includes("--version")) {
 } else {
   const id = args.at(-1);
   const thread = read().threads.find((thread) => thread.id === id && thread.persisted !== false);
-  const operation = args[0] === "--remote" ? args[2] : args[0];
+  const operation = args[0] === "--remote" ? args[2] : args[0] === "--no-daemon" ? args[1] : args[0];
   if (operation !== "resume" || !thread || process.cwd() !== thread.cwd) {
     console.error("WRONG SESSION OR WORKING DIRECTORY"); process.exit(1);
   }
-  log({ kind: "tty.start", id, cwd: process.cwd(), args, forceColor: process.env.FORCE_COLOR, colorTerm: process.env.COLORTERM });
+  log({ kind: "tty.start", id, cwd: process.cwd(), args, forceColor: process.env.FORCE_COLOR, colorTerm: process.env.COLORTERM,
+    proxy: process.env.HTTPS_PROXY === "http://proxy.invalid:1234" });
   process.stdin.setRawMode?.(true);
   // Legacy stream fixtures exercise normal-buffer history independently of the
   // real fullscreen Codex UI, which is checked against the installed CLI.

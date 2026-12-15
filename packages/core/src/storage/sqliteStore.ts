@@ -14,6 +14,7 @@ import type {
   SessionBoardState,
   MoveSessionBoardRequest,
   SessionCustomization,
+  SessionLaunch,
   UpdateSessionCustomizationRequest,
   Task,
   SavedPrompt,
@@ -285,8 +286,14 @@ export class SqliteStore implements WorkbenchStore {
     })();
   }
 
+  async getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined> {
+    const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(`launch_default:${backendId}`) as { value: string } | undefined;
+    return row ? parseJson<SessionLaunch>(row.value) : undefined;
+  }
+
   async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
     return this.open().transaction(() => {
+      if (input.launch && input.saveDefault) this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(`launch_default:${input.backendId}`, JSON.stringify(input.launch));
       const key = `session_customizations:${input.backendId}`;
       const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
       const entries = row ? parseJson<Record<string, SessionCustomization>>(row.value) : {};
@@ -405,6 +412,9 @@ export class SqliteStore implements WorkbenchStore {
         }
         for (const [backendId, entries] of Object.entries(data.sessionCustomizations)) {
           db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_customizations:${backendId}`, JSON.stringify(entries));
+        }
+        for (const [backendId, launch] of Object.entries(data.launchDefaults)) {
+          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`launch_default:${backendId}`, JSON.stringify(launch));
         }
         for (const prompt of data.prompts) {
           db.prepare("INSERT OR IGNORE INTO prompts (id, created_at, json) VALUES (?, ?, ?)").run(prompt.id, prompt.createdAt, JSON.stringify(prompt));

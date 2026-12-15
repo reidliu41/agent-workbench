@@ -204,6 +204,8 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
   document.addEventListener("visibilitychange", visibility);
 
   return {
+    syncInputPosition,
+    hasPendingInput: () => Boolean(composition || pending || imeDiff),
     handleKey(event: KeyboardEvent): boolean {
       if (disposed) return false;
       if (terminal.options.screenReaderMode) return true;

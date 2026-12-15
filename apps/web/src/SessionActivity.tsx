@@ -7,7 +7,7 @@ function activityStore() {
   const listeners = new Set<() => void>();
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    working(session: NativeCliSession) { return active.has(session.id) || Boolean(session.taskId && active.has(session.taskId)); },
+    working(session: Pick<NativeCliSession, "id" | "taskId">) { return active.has(session.id) || Boolean(session.taskId && active.has(session.taskId)); },
     replace(items: SessionActivity[]) {
       const next = new Set(items.flatMap((item) => [item.sessionId, item.taskId]));
       if (next.size === active.size && [...next].every((id) => active.has(id))) return;
@@ -18,6 +18,11 @@ function activityStore() {
 }
 const inactive = activityStore();
 const ActivityContext = createContext(inactive);
+
+// Read the existing activity snapshot on demand without subscribing a terminal to repaints.
+export function useActivityLookup() {
+  return useContext(ActivityContext).working;
+}
 
 /** A single metadata-only subscription. Only icons whose boolean changes render;
  * no terminal streams, catalog refreshes or animation timers reach React. */
