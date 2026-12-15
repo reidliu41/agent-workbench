@@ -1,4 +1,4 @@
-import type { Terminal } from "@xterm/headless";
+import type { IDisposable, Terminal } from "@xterm/headless";
 
 // Use the native live status line, not terminal traffic: typing, repainting,
 // scrolling and an idle CLI process do not mean that an agent is working.
@@ -15,11 +15,27 @@ export class AgentActivity {
   private timer?: NodeJS.Timeout;
   private working = false;
   private disposed = false;
+  private codexEvents?: IDisposable;
+  private hasCodexState = false;
 
   constructor(private readonly screen: Terminal, private readonly changed: (working: boolean) => void, private readonly nativeWorking?: () => boolean) {}
 
+  // Codex emits OSC 7501 on state transitions, even when a menu or scrollback
+  // hides its progress line. The PTY's parser handles split escape sequences.
+  watchCodex(): void {
+    this.codexEvents = this.screen.parser.registerOscHandler(7501, data => {
+      const state = /^state=(working|idle|done|blocked|error):app=codex(?::|$)/.exec(data)?.[1];
+      if (!state) return false;
+      this.hasCodexState = true;
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = undefined;
+      this.update(state === "working");
+      return true;
+    });
+  }
+
   output(): void {
-    if (this.disposed || this.timer) return;
+    if (this.disposed || this.hasCodexState || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       if (this.disposed) return;
@@ -39,6 +55,8 @@ export class AgentActivity {
 
   dispose(): void {
     this.disposed = true;
+    this.codexEvents?.dispose();
+    this.codexEvents = undefined;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     this.update(false);

@@ -4,6 +4,8 @@ import type { SessionQuestionListResponse, Task } from "@agent-workbench/protoco
 import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
+import { CaptureButton } from "./CaptureButton";
+import { useGatewayFeatures } from "./useGatewayFeatures";
 import { SessionSummary } from "./SessionSummary";
 import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
@@ -211,6 +213,8 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   onTaskUpdated: (task: Task) => void;
 }): React.JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const supportsSkills = ["codex", "claude", "opencode"].includes(task.backendId);
+  const features = useGatewayFeatures(supportsSkills);
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
   const [shellOpen, setShellOpen] = useState(false);
@@ -226,7 +230,7 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
-  const { containerRef, connectionRef, status, agentMenu, error, questionEntries, clipboardState, selection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const { containerRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
   const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
 
@@ -306,10 +310,15 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
             run={command => connectionRef.current?.runCommand(command)} />
           <div className="native-agent-controls">
             <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
+            {supportsSkills && features.capture === 1 && <CaptureButton task={task} token={token}
+              version={captureVersion} insert={content => {
+                if (status !== "running" || !connectionRef.current) throw new Error("Reconnect the agent before inserting a request.");
+                connectionRef.current.insertPrompt(content, false, true);
+              }} />}
             <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={() => setShellOpen(true)} onSelect={() => {
                 connectionRef.current?.cancelCommandSelection(); setSelectingCommands((value) => !value);
               }} />
-            {["codex", "claude", "opencode"].includes(task.backendId) ? <SkillLibrary task={task} token={token} /> : null}
+            {supportsSkills ? <SkillLibrary task={task} token={token} features={features} /> : null}
             <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content, submit) => {
               if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
               connectionRef.current.insertPrompt(content, submit);

@@ -5,17 +5,18 @@ import { matchesSearch, SEARCH_QUERY_LIMIT, searchTerms } from "@agent-workbench
 import type { NativeSkill, SkillDeletionPreview, SkillLibraryResponse, Task } from "@agent-workbench/protocol";
 import { LibraryContentPreview } from "./LibraryContentPreview";
 import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
+import type { GatewayFeatures } from "./useGatewayFeatures";
 
 interface Draft { locationId: string; name: string; title: string; description: string; instructions: string; source: string; advanced: boolean; revision?: string }
 
-export function SkillLibrary({ task, token }: { task: Task; token: string }): React.JSX.Element {
+export function SkillLibrary({ task, token, features }: { task: Task; token: string; features: GatewayFeatures }): React.JSX.Element {
   const id = useId(), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const previewId = useId(), previewRef = useRef<HTMLDivElement>(null), previewTimer = useRef<number | undefined>(undefined);
   const hoverOpened = useRef(false), closeTimer = useRef<number | undefined>(undefined), busyRef = useRef(false), alive = useRef(true), version = useRef(0);
   const [open, setOpen] = useState(false), [catalog, setCatalog] = useState<SkillLibraryResponse>(), [draft, setDraft] = useState<Draft>();
   const [query, setQuery] = useState(""), [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-  const [available, setAvailable] = useState(false);
-  const [canDelete, setCanDelete] = useState(false), [deleting, setDeleting] = useState<NativeSkill>();
+  const available = features.nativeSkills === 1, canDelete = features.nativeSkillDeletion === 1;
+  const [deleting, setDeleting] = useState<NativeSkill>();
   const [deletion, setDeletion] = useState<SkillDeletionPreview>(), [checkingDeletion, setCheckingDeletion] = useState(false);
   const deletionController = useRef<AbortController | undefined>(undefined);
   const [preview, setPreview] = useState<{ skill: NativeSkill; anchor: HTMLElement }>();
@@ -51,13 +52,6 @@ export function SkillLibrary({ task, token }: { task: Task; token: string }): Re
   useEffect(() => { keepPreview(); setPreview(undefined); }, [open, Boolean(draft), query, catalog, deleting]);
   useEffect(() => () => keepPreview(), []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; version.current++; keepOpen(); deletionController.current?.abort(); }; }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch('/api/health', { signal: controller.signal, cache: 'no-store' }).then((response) => response.json()).then((health: { features?: { nativeSkills?: number; nativeSkillDeletion?: number } }) => {
-      if (!controller.signal.aborted) { setAvailable(health.features?.nativeSkills === 1); setCanDelete(health.features?.nativeSkillDeletion === 1); }
-    }).catch(() => undefined);
-    return () => controller.abort();
-  }, []);
   useEffect(() => { if (!open) return; const controller = new AbortController(); void load(controller.signal); return () => { controller.abort(); version.current++; }; }, [open, load]);
   useLayoutEffect(() => {
     if (!open) return;

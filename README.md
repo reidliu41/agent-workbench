@@ -259,7 +259,7 @@ Sidebar and Board cards start collapsed to their titles. The compact button besi
 
 Use **Pin / Unpin** in a session card's three-dot or right-click menu in either Sessions or Board. A pinned session appears at the top of the sidebar and at the top of its current Board column, with a pin marker. The two views share this private Workbench preference and retain it after reload. Pinning does not change the Board column, its saved card order, or the native CLI session; unpinning restores the normal order.
 
-An actively working Codex or Claude session's icon gently pulses in the sidebar and in the currently open Board or Graph; hover it for **AI working**. Board uses the existing card icon; Graph shows it beside the step number. Leaving either view removes its activity indicators and subscriptions; returning immediately shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. It does not monitor separate external terminals. Detection reads only the existing terminal screen, coalesces output bursts and pushes metadata only on state changes. It never scans conversation history, polls processes or calls a model. Custom icons are preserved; reduced-motion preferences show a static marker instead.
+When Codex or Claude is working, its icon pulses in the sidebar and in the open Board or Graph. Hover over the icon for **AI working**. Board uses the card icon. Graph shows it beside the step number. Leaving either view removes its activity indicators. Returning shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. It does not monitor separate external terminals. Workbench uses each Codex terminal’s native activity signals when available, so opening Status or reading earlier messages keeps the indicator in sync. Older Codex versions and Claude use the visible working line. Only state changes trigger updates. It never scans conversation history, polls processes or calls a model. Custom icons are preserved. Reduced-motion preferences show a static marker.
 
 </details>
 
@@ -324,9 +324,38 @@ The small triangle below the checkbox opens **Temporary content** for a changing
 </details>
 
 <details>
+<summary>Capture a local preview · screenshots, comparisons and video</summary>
+
+Open **Capture** next to **Model** in a native session, or choose **Tools → Capture** on a phone. **Screenshot** and **Record video** insert an editable request for the session's agent. Add the local preview URL and the behavior to verify, then send it. Capture itself makes no model calls. Sending a request uses the current CLI's usual configuration and permissions.
+
+For a direct test, run these commands in the session's **Shell**. Replace the example URL and selectors with your own local development page. The first run downloads the headless browser and recorder if needed. Use `aw capture install` to prepare them in advance.
+
+```sh
+aw capture screenshot http://127.0.0.1:5173/
+aw capture screenshot http://127.0.0.1:5173/ --selector main --hover 'button' --wait 500
+aw capture compare BEFORE_ID AFTER_ID
+aw capture record http://127.0.0.1:5173/ --seconds 6 --hover 'button'
+aw capture list
+aw capture storage
+aw capture clean --older-than 30d --dry-run
+```
+
+Each run opens a fresh browser with an empty profile. Use a local HTTP or HTTPS page on `localhost`, `127.0.0.1` or `[::1]` with sample data and local assets. The browser cannot see your desktop or reuse a signed-in tab. Use a unique selector for `--hover` or `--click`. Only click controls that are safe to activate. Compare two screenshot IDs from this session to put the earlier image on the left.
+
+Open **Capture** to preview, download originals, pin or delete files. The badge updates when a new file arrives. Media stays beside the private Workbench store under `captures/<backend>/<session>/`. The default store directory is `~/.agent-workbench`. A standalone shell uses `local/manual` unless you supply both `--backend` and `--session` after `aw capture`. A shared Codex process can use its native thread ID.
+
+**Settings → Capture** controls PNG scale (2× by default), WebM quality (1080p at 30 FPS by default), recording length and the 5 GB storage limit. A warning appears at 80%. Automatic cleanup starts off. If enabled, the next capture removes expired, unpinned files across sessions. Review a cleanup before confirming it in the UI or running the same CLI filter with `--yes`. To remove one unpinned file use `aw capture delete ID --yes`.
+
+Starting an updated gateway installs or refreshes the bundled `aw-capture` skill in existing personal Codex, Claude Code and OpenCode profiles. New profiles get the skill on first launch through Workbench. **Repair** restores missing copies. Switching Capture off removes unchanged managed copies. Your own files and customized skills are preserved. Reopen the CLI if it has cached its skill list.
+
+After building the package and preparing the browser, run `npm run smoke:capture` to verify the CLI and gallery with temporary sessions.
+
+</details>
+
+<details>
 <summary>CLI shortcuts, terminal links and independent zoom</summary>
 
-With an empty, idle **Agent CLI** prompt, click **Status** to inspect the session. The button stays highlighted while the status view is open. Click it again or press **Esc** to close it. In fullscreen Codex, you can open Status while scrolling through earlier turns and return to the same place. An accepted Find result or local terminal scrollback returns to the live prompt first.
+With an empty **Agent CLI** prompt, click **Status** to inspect the session. Codex supports this during a running turn, including while you read earlier messages. For other CLIs, wait for the current turn to finish. The button stays highlighted while the status view is open. Click it again or press **Esc** to close it. Fullscreen Codex normally keeps your reading position. If a history overlay obscures the prompt, a Find result is active or the terminal has local scrollback, Workbench returns to the live prompt and checks it before sending the command.
 
 Click **Model** to see the choices in the current CLI. **Current** marks the active model when the CLI identifies it. Clicking **Model** again acts like **Esc**. If the CLI displays an unrecognized menu or asks for additional confirmation, continue in the terminal.
 

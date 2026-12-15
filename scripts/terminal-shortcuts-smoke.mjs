@@ -66,9 +66,9 @@ try {
     }
   }
   const sent = [];
-  let menu;
+  let menu, working = false;
   const controller = createMenuController(terminal, "codex", {
-    input: data => sent.push(data), blocked: () => false, onChange: next => { menu = next; },
+    input: data => sent.push(data), blocked: allowWorking => working && !allowWorking, onChange: next => { menu = next; },
   });
   const frame = async screen => {
     await write(reset + screen);
@@ -121,12 +121,74 @@ try {
   assert.equal(await fromFind, undefined);
   assert.deepEqual(sent.splice(0), ["\x1b[1;5F", "/status", "\r"]);
   await frame(prompt);
-  for (const screen of [at(10) + "› draft", at(6) + "Working (esc to interrupt)" + prompt,
+  const updated = at(8) + "  New activity · ↓ Back to bottom · esc " + at(16) + "  New activity · enter/esc latest · ? shortcuts";
+  const progress = at(6) + "• Working (1s • esc to interrupt)";
+  const styled = at(10) + "\x1b[48;5;236m› " + dim;
+  const rules = at(9) + "─".repeat(80) + at(11) + "─".repeat(80);
+  await frame(updated + rules + prompt);
+  const ruled = controller.run("/status");
+  assert.deepEqual(sent, ["/status"]);
+  await frame(rules + at(7) + "› /status   Inspect session" + at(10) + "› /status");
+  await frame(status);
+  assert.equal(await ruled, undefined);
+  assert.deepEqual(sent.splice(0), ["/status", "\r"]);
+  await frame(at(8) + "overlay    ↓ Back to bottom · esc" + styled + at(1, 4));
+  const restore = controller.run("/status");
+  assert.deepEqual(sent, ["\x1b[1;5F"]);
+  await frame(at(10) + "› unfinished");
+  assert.match(await restore, /empty Codex/);
+  assert.deepEqual(sent.splice(0), ["\x1b[1;5F"], "restoring history must not submit an unseen draft");
+  await frame(at(8) + "overlay    ↓ Back to bottom · esc" + styled + at(1, 4));
+  const restored = controller.run("/status");
+  await frame(prompt);
+  await frame(at(7) + "› /status  Show status" + at(10) + "› /status");
+  await frame(status);
+  assert.equal(await restored, undefined);
+  assert.deepEqual(sent.splice(0), ["\x1b[1;5F", "/status", "\r"]);
+  await frame(at(3) + "Back to bottom in earlier output" + history + at(16) + "← for agents · enter/esc latest · ? shortcuts" + styled + at(1, 4));
+  const previous = controller.run("/status");
+  await frame(at(3) + "Back to bottom in earlier output" + at(7) + "› /status  Show status" + at(10) + "› /status");
+  await frame(status);
+  assert.equal(await previous, undefined);
+  assert.deepEqual(sent.splice(0), ["/status", "\r"], "older transcript text cannot block the live prompt");
+  await frame(history + styled + at(1, 4));
+  assert.ok(matchesComposer(terminal, "codex", "", "/status"), "a hidden cursor left in history can use the anchored empty prompt");
+  await frame(at(2) + "› older message" + at(6) + "  + const n = 1" + history + prompt + at(2, 3));
+  assert.ok(matchesComposer(terminal, "codex", "", "/status"), "a stale cursor on an older turn and a default-background prompt still use the live history footer");
+  await frame(history + at(10) + "\x1b[48;5;236m› draft\x1b[0m" + at(1, 4));
+  assert.match(await controller.run("/status"), /empty Codex/);
+  assert.deepEqual(sent, [], "Status must not move the caret or submit a scrolled draft");
+  await frame(history + styled + at(2) + "Find: sample");
+  assert.ok(!matchesComposer(terminal, "codex", "", "/status"), "never type into live Find");
+  await frame(history + at(10) + "\x1b[48;5;236m› draft\x1b[0m" + at(1, 4));
+  assert.ok(!matchesComposer(terminal, "codex", "", "/status"), "a stale cursor cannot bypass a draft");
+  for (const banner of ["", history, updated]) {
+    working = true;
+    await frame(at(2) + "  >_ Session status" + banner + progress + prompt);
+    assert.match(await controller.run("/model"), /idle CLI/);
+    await controller.run("preview-models");
+    assert.deepEqual(sent, [], "model actions must stay disabled during a turn");
+    const inspect = controller.run("/status");
+    assert.deepEqual(sent, ["/status"]);
+    await frame(progress + at(3) + "› /status" + at(10) + "› /status");
+    assert.deepEqual(sent, ["/status"], "a previous user message is not a command suggestion");
+    await frame(progress + at(7) + "› /status      show current session configuration" + at(8) + "  /statusline  configure" +
+      at(16) + (banner ? "  New activity · esc latest" : "  tab to queue") + at(10) + "› /status");
+    await frame(status);
+    assert.equal(await inspect, undefined);
+    assert.equal(menu.kind, "status");
+    const dismiss = controller.run("/status");
+    await frame(banner + progress + prompt);
+    assert.equal(await dismiss, undefined);
+    assert.deepEqual(sent.splice(0), ["/status", "\r", "\x1b"], "close only a confirmed dialog, even while working");
+  }
+  for (const screen of [at(10) + "› draft", at(6) + "Esc to cancel" + prompt,
     at(6) + "Do you want to proceed?" + prompt, at(10) + "Find: history"]) {
     await frame(history + screen);
-    assert.match(await controller.run("/status"), /idle CLI/);
+    assert.match(await controller.run("/status"), /empty Codex prompt/);
     assert.deepEqual(sent, [], "reading history never bypasses the composer guards");
   }
+  working = false;
 
   await frame("\x1b[?1049l" + at(16) + "\r\n".repeat(20) + prompt);
   terminal.scrollToTop();

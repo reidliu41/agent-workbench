@@ -172,6 +172,7 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
             </> : mode === "delete" ? <div className="session-delete-details">
               <strong>{session.displayName}</strong><code>{session.id}</code>
               {session.originalDisplayName && session.originalDisplayName !== session.displayName ? <small>Original: {session.originalDisplayName}</small> : null}
+              {session.backendId === "codex" && <p>Deleting stops this session’s Agent CLI and Shell across Workbench tabs. A private CLI may stop even if deletion fails.</p>}
               {session.backendId === "brainstorm-mix" ? <p>Delete this group, its messages and tasks from Workbench? Running replies will stop. Native CLI histories and earlier transcript files are kept.</p> : <p>This permanently deletes the original {session.backendId === "opencode" ? "OpenCode" : session.backendId === "claude" ? "Claude" : "Codex"} conversation and its recorded subagent history. This cannot be undone.</p>}
             </div> : mode === "rename" ? <>
               <label className="field"><span>Name in Workbench</span><input autoFocus disabled={busy} maxLength={200} onChange={(event) => setName(event.target.value)} onFocus={(event) => event.target.select()} value={name} /></label>

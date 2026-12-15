@@ -44,6 +44,37 @@ try {
   await settle(); assert.equal(reads, disposedReads, 'dispose cancels pending work');
 } finally { activity.dispose(); screen.dispose(); }
 
+// A private parser and state per Codex PTY. The first real signal supersedes
+// any previously scheduled screen read, including when a dialog hides activity.
+const codex = new headless.Terminal({ cols: 90, rows: 12, allowProposedApi: true });
+const states = [], observed = new AgentActivity(codex, value => states.push(value));
+observed.watchCodex();
+const draw = async text => {
+  await new Promise(resolve => codex.write(text, resolve));
+  observed.output();
+};
+const osc = state => '\x1b]7501;state=' + state + ':app=codex\x1b\\';
+try {
+  await draw('• Working (esc to interrupt)');
+  await settle();
+  assert.deepEqual(states, [true], 'older Codex without OSC uses the live status line');
+  await draw(osc('idle') + '\x1b[2J\x1b[H\x1b]7501;state=work');
+  await draw('ing:app=codex\x07');
+  await draw('  >_ Session status\r\n  esc close' + osc('working'));
+  await settle();
+  assert.deepEqual(states, [true, false, true], 'split OSC and a status overlay preserve the active turn');
+  await draw('state=done:app=codex\x1b]7501;state=done:app=other\x07');
+  assert.equal(states.at(-1), true, 'unrelated text and other applications cannot clear a turn');
+  await draw('\x1b]7501;state=blocked:app=codex:kind=permission\x07');
+  await draw(osc('working') + osc('done') + '• Old status (esc to interrupt)');
+  await settle();
+  assert.deepEqual(states, [true, false, true, false, true, false], 'blocked and done clear activity despite stale text');
+  await draw(osc('working'));
+  observed.dispose();
+  await draw(osc('working'));
+  assert.deepEqual(states.slice(-2), [true, false], 'disposing a PTY clears activity and unregisters its signals');
+} finally { observed.dispose(); codex.dispose(); }
+
 const history = new headless.Terminal({ cols: 80, rows: 10, scrollback: 1000, allowProposedApi: true });
 const historyChanges = [], historyActivity = new AgentActivity(history, (working) => historyChanges.push(working));
 try {

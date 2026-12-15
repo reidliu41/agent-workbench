@@ -1293,9 +1293,10 @@ export class WorkbenchOrchestrator {
     return this.options.store.updateSessionCustomization(input);
   }
 
-  async deleteNativeCodexSession(sessionId: string): Promise<DeleteNativeCliSessionResponse> {
+  async deleteNativeCodexSession(sessionId: string, releaseWriter: () => Promise<void>): Promise<DeleteNativeCliSessionResponse> {
     const before = await this.listNativeSessions("codex", true);
     if (!before.sessions.some((session) => session.id === sessionId)) throw new Error("Codex session not found. Refresh the session list.");
+    await releaseWriter();
     await deleteNativeCodexThread(sessionId);
     const deletedSessionIds = new Set([sessionId]);
     let warning: string | undefined;

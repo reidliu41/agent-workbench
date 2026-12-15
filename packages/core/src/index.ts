@@ -1,4 +1,5 @@
 export * from "./events/eventBus.js";
+export * from "./storage/captures.js";
 export { mixProxyKeys } from "./mix/mixNetwork.js";
 export * from "./git/gitClient.js";
 export * from "./orchestrator/workbenchOrchestrator.js";

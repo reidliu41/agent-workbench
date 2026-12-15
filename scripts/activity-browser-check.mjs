@@ -95,6 +95,8 @@ try {
   assert.equal(await page.$eval(icon(ids[0]), (el) => el.title), 'AI working');
   assert.equal(await page.$eval(icon(ids[0]), (el) => getComputedStyle(el).animationName), 'session-working-pulse');
   assert.equal(await page.$eval(icon(ids[0], 'board'), (el) => getComputedStyle(el).animationName), 'session-working-pulse');
+  const brightness = await page.$eval(icon(ids[0]), el => el.getAnimations()[0].effect.getKeyframes().map(frame => frame.filter));
+  assert.deepEqual(brightness, ['brightness(1.14)', 'brightness(1)', 'brightness(1.14)'], 'only brighten the pulse peak');
   assert.equal(await page.$eval(icon(ids[0], 'board'), (el) => el.dataset.icon), 'red');
   assert.deepEqual(await page.$eval(icon(ids[0], 'board'), (el) => { const card = el.closest('[data-session-id]'); return { width: card.offsetWidth, height: card.offsetHeight }; }), boardSize, 'activity never changes collapsed Board card dimensions');
   const originalOpacity = await page.$eval(icon(ids[0]), (el) => getComputedStyle(el).opacity);
@@ -116,6 +118,7 @@ try {
   assert.deepEqual(await page.$eval(`[data-graph-node="${ids[0]}"]`, (el) => ({ width: el.style.width, height: el.style.height })), { width: '270px', height: '148px' }, 'Graph dimensions and connection geometry stay unchanged');
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => getComputedStyle(el).animationName), 'none');
+  assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => getComputedStyle(el).filter), 'none');
   assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => el.getAttribute('aria-label')), 'AI working');
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
   await steady(controls, monitor);
@@ -157,6 +160,14 @@ try {
   phase = 'approval, completion, detached viewer and process exit';
   controls[0].input('approval'); await active([ids[1]]);
   controls[0].input('working'); await active(ids);
+  if (backend === 'codex') {
+    phase = 'Codex status overlay and independent background completion';
+    controls[0].input('status');
+    await wait(() => controls[0].messages.some(m => m.data?.includes('>_ Session status')), 'status overlay');
+    await delay(450); await active(ids);
+    controls[0].input('done'); await active([ids[1]]);
+    controls[0].input('status'); await active(ids);
+  }
   controls[0].ws.close(); await delay(400); await active(ids);
   controls[1].input('idle'); await active([ids[0]]);
   controls[1].send({ type: 'terminal.stop', taskId: controls[0].task.id }); await active([]);

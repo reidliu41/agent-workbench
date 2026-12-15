@@ -9,6 +9,7 @@ import { defaultStorePath } from "@agent-workbench/core";
 import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
 import { WorkbenchService, servicePort, takeMixProxy, type ServiceOptions, type ServiceStatus } from "./service.js";
 import { completionScript, shells } from "./completion.js";
+import { registerCapture } from "./capture.js";
 
 const program = new Command();
 
@@ -67,6 +68,7 @@ program.command("url").description("Show the running service's private, tokenize
   for (const url of await service.urls()) console.log(url);
 });
 
+registerCapture(program);
 const mobile = program.command("mobile").description("Manage optional private phone access (Linux/systemd).");
 mobile.command("on").description("Install if needed, sign in and start private HTTPS access.")
   .option("--duration <time>", "Automatically disconnect after a duration such as 30m or 2h")

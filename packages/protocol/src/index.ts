@@ -1,4 +1,5 @@
 export * from "./mix.js";
+export * from "./capture.js";
 export { TERMINAL_SCROLLBACK, TERMINAL_THEME } from "./terminal.js";
 export { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, stackUsesStepOrder, matchesSessionTags, SessionGraphError } from "./sessionGraph.js";
 export type { SessionStack, SessionDependency, SessionGraphPosition, SessionGraphState, SessionGraphOperation, UpdateSessionGraphRequest, SessionTag } from "./sessionGraph.js";
@@ -943,7 +944,7 @@ export interface SessionActivity {
 }
 
 export interface ServerMessage {
-  type: "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "session.activity" | "error";
+  type: "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "session.activity" | "capture.ready" | "error";
   error?: string;
   event?: AgentEvent;
   task?: Task;

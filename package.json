@@ -1,6 +1,6 @@
 {
   "name": "@agent-workbench/cli",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -34,6 +34,7 @@
     "docs/assets/mobile-new-session.webp",
     "docs/assets/mobile-agent-cli.webp",
     "dist/cli/index.js",
+    "skills/aw-capture/SKILL.md",
     "apps/cli/mobile/go.mod",
     "apps/cli/mobile/go.sum",
     "apps/cli/mobile/main.go",
@@ -53,7 +54,7 @@
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @agent-workbench/server\" \"npm run dev -w @agent-workbench/web\"",
     "build": "npm run build --workspaces --if-present",
-    "build:package": "npm run build -w @agent-workbench/web && esbuild apps/cli/src/index.ts --bundle --platform=node --format=esm --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);' --external:node-pty --external:better-sqlite3 --outfile=dist/cli/index.js && node scripts/chmod-package-bin.mjs && node scripts/third-party-notices.mjs",
+    "build:package": "npm run build -w @agent-workbench/web && esbuild apps/cli/src/index.ts --bundle --platform=node --format=esm --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);' --external:node-pty --external:better-sqlite3 --external:playwright-core --outfile=dist/cli/index.js && node scripts/chmod-package-bin.mjs && node scripts/third-party-notices.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "serve": "tsx apps/cli/src/index.ts serve",
     "doctor": "tsx apps/cli/src/index.ts doctor",
@@ -66,6 +67,7 @@
     "smoke:shortcuts": "node --import tsx scripts/terminal-shortcuts-smoke.mjs",
     "smoke:prompts": "node --import tsx scripts/prompts-smoke.mjs",
     "smoke:skills": "node --import tsx scripts/skills-smoke.mjs",
+    "smoke:capture": "node --import tsx scripts/capture-smoke.mjs",
     "smoke:activity": "node --import tsx scripts/activity-smoke.mjs",
     "smoke:shell-commands": "node --import tsx scripts/shell-commands-smoke.mjs",
     "smoke:graph": "node --import tsx scripts/graph-smoke.mjs",
@@ -91,7 +93,8 @@
     "better-sqlite3": "^12.9.0",
     "commander": "^13.1.0",
     "fastify": "^5.3.2",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "playwright-core": "1.64.1"
   },
   "devDependencies": {
     "@types/node": "^20.19.0",

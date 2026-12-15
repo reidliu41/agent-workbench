@@ -26,7 +26,7 @@ if (args.includes("--version")) {
   const target = state.threads.find((thread) => thread.id === id);
   log({ kind: "native.delete", id, args });
   if (!target || !args.includes("--force") || target.failDelete) {
-    console.error(target?.failDelete ? "Session is busy; delete was refused." : "Session not found.");
+    console.error(target?.failDelete ? "Error: failed to delete session" : "Session not found.");
     process.exit(1);
   }
   const removed = new Set([id]);
@@ -93,8 +93,21 @@ if (args.includes("--version")) {
     console.error("WRONG SESSION OR WORKING DIRECTORY"); process.exit(1);
   }
   log({ kind: "tty.start", id, cwd: process.cwd(), args, forceColor: process.env.FORCE_COLOR, colorTerm: process.env.COLORTERM,
+    captureBackend: process.env.AGENT_WORKBENCH_CAPTURE_BACKEND, captureSession: process.env.AGENT_WORKBENCH_AGENT_SESSION_ID,
+    captureDir: process.env.AGENT_WORKBENCH_CAPTURE_DIR,
     proxy: process.env.HTTPS_PROXY === "http://proxy.invalid:1234" });
   process.stdin.setRawMode?.(true);
+  if (args[0] === "--no-daemon" && thread.delayExit) {
+    let ignoreHangup = thread.ignoreFirstHangup;
+    process.on("SIGHUP", () => {
+      log({ kind: "tty.stopping", id });
+      if (ignoreHangup) { ignoreHangup = false; return; }
+      setTimeout(() => {
+        log({ kind: "tty.exit", id });
+        process.exit(0);
+      }, thread.delayExit);
+    });
+  }
   // Legacy stream fixtures exercise normal-buffer history independently of the
   // real fullscreen Codex UI, which is checked against the installed CLI.
   const alternateScreen = "";
@@ -129,10 +142,12 @@ if (args.includes("--version")) {
     if (/\x1b\[\d+;\d+R|\x1b\[\??\d+;\d+\$y|\x1b\](?:10|11);rgb:/.test(data)) return;
     if (linkMouseTracking) { data = data.replace(/\x1b\[<\d+;\d+;\d+[Mm]/g, ""); if (!data) return; }
     if (data.includes("\x03")) process.exit(0);
-    const activityCommands = data.split("\r").filter(Boolean).map((line) => /^AW_ACTIVITY (working|idle|approval|noise)$/.exec(line)?.[1]);
+    const activityCommands = data.split("\r").filter(Boolean).map((line) => /^AW_ACTIVITY (working|idle|approval|noise|status|done)$/.exec(line)?.[1]);
     if (activityCommands.length && data.endsWith("\r") && activityCommands.every(Boolean)) {
       for (const activity of activityCommands) {
       if (activity === "noise") process.stdout.write("\x1b[HNative repaint");
+      else if (activity === "status") process.stdout.write("\x1b]7501;state=working:app=codex\x07\x1b[2J\x1b[H  >_ Session status\r\n  esc close");
+      else if (activity === "done") process.stdout.write("\x1b]7501;state=done:app=codex\x07");
       else process.stdout.write(`\x1b[2J\x1b[HSESSION ${id}\r\n${activity === "idle" ? "▸ Worked for 54s" : "• Implementing sample changes (54s • esc to interrupt)"}\r\n${activity === "approval" ? "Would you like to run the following command?\r\n› 1. Yes, proceed (y)" : "› Ask Codex to do anything"}`);
       }
       return;

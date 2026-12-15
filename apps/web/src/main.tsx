@@ -18,6 +18,7 @@ import type {
   DirectoryBrowserResponse,
 } from "@agent-workbench/protocol";
 import { SessionBoard } from "./SessionBoard";
+import { useGatewayFeatures } from "./useGatewayFeatures";
 import { RichMessage } from "./RichMessage";
 import { AgentSelector, isVisibleAgent } from "./AgentSelector";
 import { matchesSessionTags, SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
@@ -40,6 +41,7 @@ import { MobileLogin, MobileNavigation } from "./MobileControls";
 import "./mobile.css";
 const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
 const SessionGraph = React.lazy(() => import("./SessionGraph"));
+const CapturePanel = React.lazy(() => import("./CapturePanel"));
 
 const token = getToken();
 if (mobile) prepareMobile();
@@ -552,6 +554,7 @@ function SettingsWorkspace({
   onRefresh: () => void;
 }): React.JSX.Element {
   const visibleBackends = backends.filter((backend) => isVisibleAgent(backend.id));
+  const features = useGatewayFeatures();
   const commands = config?.backendCommands.filter((backend) => isVisibleAgent(backend.id)) ?? [];
   const hiddenCommands = new Set(config?.backendCommands.filter((backend) => !isVisibleAgent(backend.id)).map((backend) => backend.command));
   // Preserve prerequisite checks and commands shared with a visible agent.
@@ -567,7 +570,7 @@ function SettingsWorkspace({
         <header>
           <div>
             <h2>Settings</h2>
-            <p>Read-only runtime configuration for this local Workbench process.</p>
+            <p>Runtime configuration and local storage for this Workbench.</p>
           </div>
           <button className="secondary compact-button" disabled={doctorRunning} onClick={onRefresh} type="button">
             {doctorRunning ? "Refreshing" : "Refresh"}
@@ -586,6 +589,7 @@ function SettingsWorkspace({
           <p className="empty">Refresh to load runtime configuration.</p>
         )}
 
+        {features.capture === 1 && <React.Suspense fallback={null}><CapturePanel token={token} /></React.Suspense>}
         {config ? (
           <section className="settings-section">
             <h3>Backend Commands</h3>

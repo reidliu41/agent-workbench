@@ -301,7 +301,10 @@ button.session-card-details-toggle {
 .session-icon.emoji { font-size: 15px; }
 .session-icon.is-working { animation: session-working-pulse 1.4s ease-in-out infinite; }
 .session-icon.is-working[data-icon="default"] { color: var(--aw-accent, #d7ff7a); }
-@keyframes session-working-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes session-working-pulse {
+  0%, 100% { opacity: 1; filter: brightness(1.14); }
+  50% { opacity: .35; filter: brightness(1); }
+}
 @media (prefers-reduced-motion: reduce) {
   .session-icon.is-working { animation: none; outline: 1px solid currentColor; border-radius: 50%; }
 }
@@ -6923,3 +6926,5 @@ small {
     flex-direction: column;
   }
 }
+
+.capture-badge { background: var(--aw-accent); border-radius: 99px; padding: 2px 5px; font-size: 11px; color: var(--aw-accent-ink); }

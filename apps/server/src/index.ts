@@ -20,6 +20,7 @@ import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectio
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
+import { registerCaptures } from "./captures.js";
 import { AgentActivity } from "./agentActivity.js";
 import { SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, type DeleteSkillRequest, type SaveSkillRequest } from "@agent-workbench/protocol";
 import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol";
@@ -154,7 +155,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { mix: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1 },
+    features: { mix: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, capture: 1 },
     storagePath: store.path,
   }));
 
@@ -431,6 +432,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (!task) throw new Error("Session not found.");
     return task;
   };
+  terminals.captures = await registerCaptures(app, store.path, skills, skillTask, item => terminals.captureReady(item.backend, item.session));
   app.get("/api/sessions/:id/skills", async (request, reply) => {
     reply.header("cache-control", "no-store");
     return skills.list(await skillTask((request.params as { id: string }).id));
@@ -522,9 +524,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const { sessionId } = request.params as { sessionId: string };
     const { confirmedSessionId } = request.body as { confirmedSessionId: string };
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
-    const result = await orchestrator.deleteNativeCodexSession(sessionId);
-    for (const id of result.deletedTaskIds) { terminals.stop(id); terminals.stopProjectShell(id); }
-    return result;
+    return terminals.deleteCodexSession(sessionId);
   });
 
   app.delete("/api/native-sessions/claude/:sessionId", {
@@ -1226,6 +1226,8 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
+  if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
+  if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
   if (rawMessage.startsWith("Missing required field:")) {
     return apiError(400, "BAD_REQUEST", rawMessage, "Check the request payload and include the required field.");
   }
@@ -1279,8 +1281,13 @@ function simplifyServerError(value: string): string {
     .trim();
 }
 
+function codexSessionBusy(message: string): Error {
+  return Object.assign(new Error(message), { code: "CODEX_SESSION_BUSY" });
+}
+
 interface TerminalHandle {
   activity?: AgentActivity;
+  privateCodex?: boolean;
   working?: boolean;
   shellId: string;
   inputRevision: number;
@@ -1311,7 +1318,18 @@ interface TerminalHandle {
 }
 
 class TerminalManager {
+  captures?: Awaited<ReturnType<typeof registerCaptures>>;
+
+  captureReady(backend: string, session: string) {
+    for (const [key, handle] of this.sessions) {
+      const task = handle.task;
+      if (handle.channel === "agent" && task.backendId === backend && (task.agentSessionId || task.id) === session) {
+        this.broadcast(key, { type: "capture.ready", taskId: task.id });
+      }
+    }
+  }
   private readonly sessions = new Map<string, TerminalHandle>();
+  private readonly deletingCodex = new Set<string>();
   private readonly phones = new WeakSet<TerminalSocket>();
 
   markMobile(socket: TerminalSocket): void { this.phones.add(socket); }
@@ -1373,13 +1391,15 @@ class TerminalManager {
   }
 
   private async agentTerminal(task: Task, cwd: string, cols: number, rows: number, customCommand?: string): Promise<TerminalHandle> {
+    const { backendId, agentSessionId } = task;
+    this.checkCodexDeletion(backendId, agentSessionId);
     const key = terminalKey(task.id, "agent");
     const current = this.sessions.get(key);
     if (current && !current.exited) return current;
-    const { backendId, agentSessionId } = task;
     const native = task.workspaceKind === "native" && agentSessionId && ["codex", "claude", "opencode"].includes(backendId);
     let args: string[] | undefined, env: NodeJS.ProcessEnv | undefined, command: string;
     if (native && agentSessionId) {
+      await this.captures?.beforeLaunch(backendId);
       const launch = await this.orchestrator.nativeLaunch(backendId, agentSessionId);
       env = launch.env;
       args = backendId === "codex"
@@ -1392,6 +1412,7 @@ class TerminalManager {
       command = normalizeTerminalCommand(customCommand, task, cwd);
     }
     // Another client may have started this terminal while we resolved its CLI settings.
+    this.checkCodexDeletion(backendId, agentSessionId);
     const existing = this.sessions.get(key);
     if (existing && !existing.exited) return existing;
     existing?.screen.dispose();
@@ -1412,6 +1433,7 @@ class TerminalManager {
   async restart(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
     const key = terminalKey(taskId, "agent");
     const existing = this.sessions.get(key);
+    if (existing) this.checkCodexDeletion(existing.task.backendId, existing.task.agentSessionId);
     if (existing && !existing.exited) {
       existing.obsolete = true;
       existing.activity?.dispose();
@@ -1472,18 +1494,65 @@ class TerminalManager {
     }
   }
 
+  private checkCodexDeletion(backendId: string, sessionId?: string): void {
+    if (backendId === "codex" && sessionId && this.deletingCodex.has(sessionId)) {
+      throw codexSessionBusy("This Codex session is being deleted.");
+    }
+  }
+
+  async deleteCodexSession(sessionId: string) {
+    this.checkCodexDeletion("codex", sessionId);
+    this.deletingCodex.add(sessionId);
+    try {
+      const result = await this.orchestrator.deleteNativeCodexSession(sessionId, async () => {
+        const agents = [...this.sessions.values()].filter(handle => handle.channel === "agent" && !handle.exited &&
+          handle.task.backendId === "codex" && handle.task.agentSessionId === sessionId);
+        if (agents.some(handle => handle.working)) {
+          throw codexSessionBusy("Codex is still working. Wait for it to finish or use Stop in Agent CLI before deleting.");
+        }
+        // A private Codex process holds the thread writer lock even at an idle prompt.
+        // Remote clients share the daemon used by Codex delete and can stay attached.
+        await Promise.all(agents.filter(handle => handle.privateCodex).map(handle => this.stopForDeletion(handle)));
+      });
+      for (const id of result.deletedTaskIds) { this.stop(id); this.stopProjectShell(id); }
+      return result;
+    } finally {
+      this.deletingCodex.delete(sessionId);
+    }
+  }
+
   async stopClaudeSession(sessionId: string): Promise<void> {
     await Promise.all([...this.sessions.values()].filter((handle) => handle.channel === "agent" &&
-      handle.task.backendId === "claude" && handle.task.agentSessionId === sessionId && !handle.exited).map((handle) => new Promise<void>((resolve, reject) => {
+      handle.task.backendId === "claude" && handle.task.agentSessionId === sessionId && !handle.exited).map(handle => this.stopForDeletion(handle)));
+  }
+
+  private stopForDeletion(handle: TerminalHandle): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
       handle.obsolete = true;
-      this.clearSessionLinkRefresh(handle);
-      const timer = setTimeout(() => { exit.dispose(); handle.obsolete = false; reject(new Error("Claude did not stop. The conversation was not deleted. Try again after it exits.")); }, 2000);
+      const failed = () => {
+        clearTimeout(timer);
+        exit.dispose();
+        handle.obsolete = false;
+        const codex = handle.task.backendId === "codex";
+        const message = `${codex ? "Codex" : "Claude"} did not stop. The conversation was not deleted. Try again after it exits.`;
+        reject(codex ? codexSessionBusy(message) : new Error(message));
+      };
+      const timer = setTimeout(failed, 2000);
       const exit = handle.process.onExit(({ exitCode }) => {
-        clearTimeout(timer); exit.dispose(); handle.exited = { exitCode }; handle.activity?.dispose(); handle.screen.dispose();
-        this.sessions.delete(terminalKey(handle.task.id, "agent")); resolve();
+        clearTimeout(timer);
+        exit.dispose();
+        handle.exited = { exitCode };
+        handle.activity?.dispose();
+        if (handle.diffRefresh) clearTimeout(handle.diffRefresh);
+        this.clearSessionLinkRefresh(handle);
+        this.broadcastStatus(handle.task.id, handle);
+        handle.screen.dispose();
+        const key = terminalKey(handle.task.id, "agent");
+        if (this.sessions.get(key) === handle) this.sessions.delete(key);
+        resolve();
       });
-      handle.process.kill();
-    })));
+      try { handle.process.kill(); } catch { failed(); }
+    });
   }
 
   async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
@@ -1633,6 +1702,10 @@ class TerminalManager {
         ...env,
         AGENT_WORKBENCH_SESSION_ID: task.id,
         AGENT_WORKBENCH_AGENT_SESSION_ID: task.agentSessionId ?? "",
+        ...(this.captures && nativeWorkspace ? {
+          AGENT_WORKBENCH_CAPTURE_BACKEND: task.backendId,
+          AGENT_WORKBENCH_CAPTURE_DIR: this.captures.root,
+        } : {}),
         AGENT_WORKBENCH_DISPLAY_SESSION_ID: displaySessionId(task),
         AGENT_WORKBENCH_WORKTREE: cwd,
         AGENT_WORKBENCH_WORKTREE_REAL: cwd,
@@ -1650,6 +1723,7 @@ class TerminalManager {
     const header = nativeWorkspace ? "" : `\r\n[Agent Workbench ${channel === "project-shell" ? "project shell" : "terminal"}]\r\ncommand: ${command}\r\ncwd: ${cwd}\r\n\r\n`;
     if (header) screen.write(header);
     const handle: TerminalHandle = {
+      privateCodex: nativeAgent && task.backendId === "codex" && args[0] === "--no-daemon",
       shellId: randomUUID(), inputRevision: 0,
       shellPrompt: channel === "project-shell" ? new ShellPromptReadiness(screen) : undefined,
       buffer: header ? [header] : [],
@@ -1671,6 +1745,7 @@ class TerminalManager {
         handle.working = working;
         this.publishActivity(task.backendId);
       }, task.backendId === "opencode" ? () => openCodeSessionWorking(task.agentSessionId ?? "") : undefined);
+      if (nativeAgent && task.backendId === "codex") handle.activity.watchCodex();
     }
     screen.onData((data) => {
       if (!handle.exited && !handle.obsolete) processHandle.write(data);

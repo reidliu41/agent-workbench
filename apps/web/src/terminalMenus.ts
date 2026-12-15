@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import { agentCommands, matchesComposer, type AgentCommand } from "./terminalShortcuts";
+import { agentCommands, codexHistoryVisible, matchesComposer, type AgentCommand } from "./terminalShortcuts";
 
 export interface ModelOption {
   name: string;
@@ -85,7 +85,10 @@ export function readAgentMenu(terminal: Terminal, backend: string): AgentMenu | 
     while (rows.length && !rows[rows.length - 1]) rows.pop();
   }
   const footer = rows.slice(-4).join(" ").replace(/\s+/g, " ");
-  if (codex && rows.some(row => /^\s*>_ Session status\b/.test(row)) && /esc\b/i.test(footer)) return status;
+  // A quoted status heading plus "esc latest" or "esc to interrupt"
+  // must never turn a Status click into an Escape sent to a running task.
+  if (codex && rows.some(row => /^\s*>_ Session status\b/.test(row)) &&
+    /\besc(?: (?:to )?(?:close|back)\b|$)/i.test(footer.trim())) return status;
   const claudeRule = /^(?:─{3,}|▔{3,})$/;
   if (!codex) {
     // A small terminal may scroll a dialog's title just out of view.
@@ -158,7 +161,7 @@ export function readAgentMenu(terminal: Terminal, backend: string): AgentMenu | 
 // while its menu is open. No catalog polling or separate CLI process.
 export function createMenuController(terminal: Terminal, backend: string, options: {
   input: (data: string) => void;
-  blocked: () => boolean;
+  blocked: (allowWorking: boolean) => boolean;
   onChange: (menu: AgentMenu | undefined) => void;
 }) {
   let shown: AgentMenu | undefined;
@@ -176,7 +179,12 @@ export function createMenuController(terminal: Terminal, backend: string, option
     }
     return menu;
   }
-  let busy = false;
+  let activeAction: MenuAction | undefined;
+  const liveStatus = () => backend === "codex" && activeAction === "/status";
+  const blocked = () => options.blocked(liveStatus());
+  const unavailable = () => liveStatus()
+    ? "Status needs an empty Codex prompt. Finish editing or close the current dialog first."
+    : "Wait for an idle CLI with an empty prompt, then try again.";
   let redraw: ReturnType<typeof setTimeout> | undefined;
   let pending: { check: (menu: AgentMenu | undefined) => void; cancel: () => void } | undefined;
   function show(menu?: AgentMenu) {
@@ -216,7 +224,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
       pending = {
         cancel: () => finish(""),
         check(menu) {
-          if (options.blocked()) return finish("Command interrupted. Check the CLI input.");
+          if (blocked()) return finish("Command interrupted. Check the CLI input.");
           if (confirmed(menu)) finish(undefined, menu);
         },
       };
@@ -240,12 +248,12 @@ export function createMenuController(terminal: Terminal, backend: string, option
       // another dialog, such as a permission request.
       const kind = menu.kind;
       const back = kind === "effort" || kind === "advanced";
-      const next = await step("\x1b", m => m ? m.kind !== kind : (closeOnly && !back) || matchesComposer(terminal, backend));
+      const next = await step("\x1b", m => m ? m.kind !== kind : (closeOnly && !back) || matchesComposer(terminal, backend, "", command));
       if (closeOnly || next) return;
     }
-    if (!matchesComposer(terminal, backend)) return "Wait for an idle CLI with an empty prompt, then try again.";
+    if (!matchesComposer(terminal, backend, "", command)) return unavailable();
     await step(command, () => matchesComposer(terminal, backend, command));
-    if (options.blocked() || !matchesComposer(terminal, backend, command)) return "Check the CLI input.";
+    if (blocked() || !matchesComposer(terminal, backend, command)) return "Check the CLI input.";
     await step("\r", m => status ? m?.kind === "status" : m?.kind === "model");
   }
 
@@ -253,7 +261,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
   // before sending another Escape, even when leaving Advanced Reasoning.
   async function dismissPreview(menu?: AgentMenu) {
     while (menu && menu.kind !== "status" && menu.kind !== "variant") {
-      if (options.blocked() || JSON.stringify(shown) !== JSON.stringify(menu)) return;
+      if (blocked() || JSON.stringify(shown) !== JSON.stringify(menu)) return;
       const kind = menu.kind;
       const parent = kind === "advanced" ? "effort" : "model";
       const root = kind === "model" || !!menu.inlineEffort;
@@ -291,7 +299,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
       await step((arrow + (delta > 0 ? "B" : "A")).repeat(Math.abs(delta)), matches);
     }
     const selected = read();
-    if (!matches(selected) || options.blocked()) return "The highlighted option changed. Please choose again.";
+    if (!matches(selected) || blocked()) return "The highlighted option changed. Please choose again.";
     if (selected.kind === "model" && selected.inlineEffort) {
       show(effort(selected));
       return;
@@ -300,7 +308,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
     // Codex always waits for an explicit effort choice. Only OpenCode can
     // apply its preselected variant after the model click.
     if (backend !== "opencode" || action.chooseVariant || selected.kind !== "model" || next?.kind !== "variant") return;
-    if (JSON.stringify(read()) !== JSON.stringify(next) || options.blocked()) return;
+    if (JSON.stringify(read()) !== JSON.stringify(next) || blocked()) return;
     await step("\r", m => m?.kind !== next.kind);
   }
 
@@ -310,7 +318,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
     // Leave a manually opened native /model menu's bindings untouched.
     enterKey() {
       if (!canPreview || !shown || shown.kind === "status") return "\r";
-      if (busy || options.blocked() || JSON.stringify(read()) !== JSON.stringify(shown)) return;
+      if (activeAction || blocked() || JSON.stringify(read()) !== JSON.stringify(shown)) return;
       if (shown.kind === "model" && shown.inlineEffort) {
         show(effort(shown));
         return;
@@ -328,9 +336,10 @@ export function createMenuController(terminal: Terminal, backend: string, option
       return data;
     },
     async run(action: MenuAction) {
-      if (busy || options.blocked()) return "Wait for an idle CLI with an empty prompt, then try again.";
-      busy = true;
+      if (activeAction) return "Wait for the current shortcut to finish.";
+      activeAction = action;
       try {
+        if (blocked()) return unavailable();
         // Local scrollback hides the live prompt. Reveal it on an explicit
         // shortcut only. Hover and native transcript scrolling stay in place.
         if (action === "/status" || action === "/model" || action === "/models") {
@@ -341,6 +350,10 @@ export function createMenuController(terminal: Terminal, backend: string, option
           const findResult = () => /^\s*Find · .*esc latest\b/i.test(buffer.getLine(terminal.rows - 1)?.translateToString(true) ?? "");
           if (backend === "codex" && buffer.type === "alternate" && terminal.modes.bracketedPasteMode && findResult()) {
             await step("\x1b[1;5F", () => !findResult());
+          } else if (liveStatus() && !matchesComposer(terminal, backend, "", action) && codexHistoryVisible(terminal)) {
+            // Ctrl+End restores the real prompt without sending an interrupt.
+            // toggle() must still verify an empty composer and the live echo.
+            await step("\x1b[1;5F", () => !codexHistoryVisible(terminal));
           }
         }
         const menu = read();
@@ -356,7 +369,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
       } catch (error) {
         return error instanceof Error ? error.message || undefined : "Check the CLI input.";
       } finally {
-        busy = false;
+        activeAction = undefined;
         if (shown) show(read());
       }
     },

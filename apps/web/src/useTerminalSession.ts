@@ -25,7 +25,7 @@ interface TerminalConnection {
   clear: () => void;
   stop: () => void;
   focus: () => void;
-  insertPrompt: (content: string, submit?: boolean) => void;
+  insertPrompt: (content: string, submit?: boolean, inline?: boolean) => void;
   scrollToBottom: () => void;
   updateQuestions: (questions: SessionQuestion[]) => void;
   jumpToQuestion: (id: string) => boolean | Promise<boolean>;
@@ -55,6 +55,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
   const fontSizeRef = useRef(fontSize);
   const [status, setStatus] = useState("connecting");
   const [agentMenu, setAgentMenu] = useState<AgentMenu>();
+  const [captureVersion, setCaptureVersion] = useState(0);
   const [cwd, setCwd] = useState(task.worktreePath);
   const [error, setError] = useState<string>();
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -228,9 +229,9 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     const menus = channel === "terminal" ? createMenuController(terminal, task.backendId, {
       onChange: setAgentMenu,
       input: data => send("input", { data }),
-      blocked: () => disposed || socket?.readyState !== WebSocket.OPEN || writes > 0 ||
+      blocked: allowWorking => disposed || socket?.readyState !== WebSocket.OPEN || writes > 0 ||
         !container.clientHeight || document.hidden || !!navigation || ime.hasPendingInput() ||
-        working({ id: task.agentSessionId ?? task.id, taskId: task.id }),
+        (!allowWorking && working({ id: task.agentSessionId ?? task.id, taskId: task.id })),
     }) : undefined;
     const parsed = terminal.onWriteParsed(() => {
       if (!writes) menus?.parsed();
@@ -396,6 +397,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         const message = JSON.parse(String(event.data)) as ServerMessage;
         if (message.type === "task.updated" && message.task?.id === task.id) updateRef.current?.(message.task);
         if (message.taskId && message.taskId !== task.id) return;
+        if (message.type === "capture.ready" && channel === "terminal") setCaptureVersion(version => version + 1);
         if (message.type === `${channel}.output` && typeof message.data === "string") {
           writes++;
           terminal.write(message.data, () => { writes--; });
@@ -477,6 +479,16 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     container.addEventListener("paste", paste, true);
     connectionRef.current = {
       async runCommand(command) {
+        // Let xterm finish the current output batch before reading the live prompt.
+        if (nativeCodex && command === "/status" && writes > 0) {
+          // A wheel gesture can enqueue another repaint while xterm drains the
+          // first batch. Only wait on explicit clicks, never on normal output.
+          const deadline = performance.now() + 250;
+          while (!disposed && writes > 0 && performance.now() < deadline) {
+            await new Promise<void>(resolve => terminal.write("", resolve));
+          }
+          if (writes > 0) return "Codex is still redrawing the terminal. Try Status again.";
+        }
         if (!menus || (command !== "dismiss-models" && performance.now() - lastInput < 180)) return "Wait for the CLI to finish processing your input.";
         if (command === "preview-models" || command === "dismiss-models") {
           // Hover must not steal focus from an editor or the project Shell.
@@ -508,7 +520,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       dismissClipboard: clipboard.dismiss,
       readInputTrace: () => inputTrace?.read(),
       focus: () => terminal.focus(),
-      insertPrompt: (content, submit = false) => {
+      insertPrompt: (content, submit = false, inline = false) => {
         if (disposed || socket?.readyState !== WebSocket.OPEN) throw new Error("The terminal is not connected. Reconnect and try again.");
         if (new RegExp(PROMPT_CONTROL_PATTERN).test(content)) throw new Error("Prompts cannot contain terminal control characters.");
         // Without bracketed paste, a newline or tab could execute a shell
@@ -526,7 +538,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         // Always add an extra blank first/last line, even if the saved prompt
         // already contains leading or trailing newlines. Submit only when the
         // user explicitly checked the prompt's Send with Enter option.
-        terminal.paste(`\n${content}\n`);
+        terminal.paste(inline ? content : `\n${content}\n`);
         if (submit) send("input", { data: "\r" });
       },
       scrollToBottom: () => {
@@ -642,7 +654,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
 
   useEffect(() => { connectionRef.current?.setFontSize(fontSize); }, [fontSize]);
 
-  return { containerRef, connectionRef, status, agentMenu, cwd, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError };
+  return { containerRef, connectionRef, status, agentMenu, captureVersion, cwd, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError };
 }
 
 function isTerminalReply(data: string): boolean {
