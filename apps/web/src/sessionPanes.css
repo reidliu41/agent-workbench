@@ -1,0 +1,124 @@
+.native-session-view {
+  position: relative;
+  --shell-divider-width: 12px;
+}
+.session-pane-strip, .session-pane { display: contents; }
+.session-pane-strip.is-split {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.is-split > .session-pane {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  min-width: 360px;
+  min-height: 0;
+  gap: 6px;
+  container: session-pane / inline-size;
+}
+.session-pane-heading {
+  align-items: center;
+  display: flex;
+  flex: none;
+  min-width: 0;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--aw-border);
+  border-radius: 8px;
+  background: var(--aw-card-fill);
+}
+/* The collapsed Shell handle sits outside the terminal's visible border. */
+.session-pane-heading:has(+ .native-terminal-workspace[data-shell-open="false"]) {
+  margin-inline-end: var(--shell-divider-width);
+}
+.session-pane[data-active=true] .session-pane-heading {
+  background: linear-gradient(110deg, #233426, #1a2923);
+  border-color: var(--aw-accent);
+}
+.session-pane-heading button.pane-title,
+.session-pane-heading button.pane-close,
+.session-pane-heading button.session-actions-button {
+  display: flex;
+  position: static;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--aw-secondary);
+  padding: 0;
+  flex: none;
+  justify-content: center;
+  height: 28px;
+  width: 28px;
+  border-radius: 6px;
+}
+.session-pane-heading button.pane-title {
+  flex: 1;
+  justify-content: flex-start;
+  min-width: 0;
+  font-size: 15px;
+  color: var(--aw-session-title);
+}
+.pane-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 630; }
+.session-pane-heading button.pane-title:hover { color: var(--aw-accent); }
+.session-pane-heading :is(button.session-actions-button, button.pane-close):hover {
+  color: var(--aw-text);
+  background: var(--aw-control-hover);
+  border-color: var(--aw-border-hover);
+}
+.is-split .native-session-heading { padding: 8px 12px; }
+.is-split .native-session-heading > div { gap: 3px; }
+.is-split .native-session-heading h2 { display: none; }
+.is-split .native-session-output { container: session-output / inline-size; }
+@container session-output (max-width: 1020px) {
+  .session-tabs.native-session-controls { gap: 5px; padding: 8px; }
+  .native-session-controls .native-agent-controls { display: contents; }
+  .native-session-controls .terminal-status { margin-left: auto; }
+  .session-tabs.native-session-controls button { padding: 4px 8px; min-height: 29px; font-size: 12px; }
+  .native-session-controls .agent-shortcuts { gap: 4px; }
+}
+@container session-output (max-width: 600px) {
+  .native-session-controls .agent-shortcuts::before { display: none; }
+  .native-session-controls .terminal-status { margin-left: 0; }
+  .native-session-controls .agent-shortcuts svg,
+  .native-session-controls .native-agent-controls > button > svg { display: none; }
+  .session-tabs.native-session-controls button { padding-inline: 6px; }
+}
+/* A side-by-side shell would leave too few columns for either terminal. */
+@container session-pane (max-width: 660px) {
+  .resizable-terminal-workspace:has(> .native-project-terminal) {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 6px;
+  }
+  .resizable-terminal-workspace:has(> .native-project-terminal) > .native-terminal-divider { display: none; }
+  .native-project-shell-heading { padding: 8px; gap: 5px; }
+}
+.session-drop-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: flex-end;
+  background: #080f102e;
+  pointer-events: none;
+}
+.session-drop-preview > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: min(260px, 100%);
+  padding: 20px;
+  background: #182720e8;
+  border: 2px dashed var(--aw-accent);
+  border-radius: 10px;
+  color: var(--aw-text);
+}
+.session-drop-preview strong { display: flex; align-items: center; gap: 8px; color: var(--aw-accent); }
+.session-drop-preview span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

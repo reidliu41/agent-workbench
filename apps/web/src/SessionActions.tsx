@@ -14,6 +14,12 @@ export interface SessionMenuAnchor {
   surface?: SessionCardSurface;
 }
 
+export function PaneIcon(): React.JSX.Element {
+  return <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" stroke="currentColor" strokeWidth="1.5" fill="none">
+    <rect x="2" y="3" width="16" height="14" rx="2" /><path d="M10 3v14" />
+  </svg>;
+}
+
 export function PinIcon(): React.JSX.Element {
   return <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m16 3 5 5-4 1-3 5v4l-3-3-4 1-2-2 5-3 1-4Z" /><path d="m8 16-5 5" /></svg>;
 }
@@ -32,11 +38,12 @@ export function SessionActionButton({ session, onMenu, surface }: { session: Nat
   </button>;
 }
 
-export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabUrl, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
+export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabUrl, onSplit, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
   loadLaunchOptions: LoadLaunchOptions;
   session: NativeCliSession;
   anchor: SessionMenuAnchor;
   newTabUrl: string;
+  onSplit?: () => void;
   onSave: (session: NativeCliSession, patch: SessionCustomization & { saveDefault?: boolean }) => Promise<void>;
   onDelete: (session: NativeCliSession) => Promise<void>;
   onClose: () => void;
@@ -141,6 +148,9 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
         else if (event.key === "Tab") close(false);
       }}>
       <a href={newTabUrl} onClick={() => close()} rel="noopener" role="menuitem" target="_blank"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" /></svg>Open in new tab</a>
+      {onSplit && <button disabled={busy} role="menuitem" type="button" onClick={() => { close(false); onSplit(); }}>
+        <PaneIcon />Open to the right
+      </button>}
       <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem"
         title={session.customization?.pinned ? "Unpin this session" : "Pin to the top of Sessions and its Board column"} type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
       <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>

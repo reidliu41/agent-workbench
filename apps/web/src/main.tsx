@@ -29,6 +29,8 @@ import { TagEditor } from "./TagEditor";
 import { SessionTagBadges } from "./SessionTags";
 import { SessionCardDetailsButton, useSessionCardDetails } from "./SessionCardDetails";
 import { SessionTimestamp } from "./SessionTimestamp";
+import { useSessionPanes } from "./useSessionPanes";
+import { revealOpenPane, SessionPane, usePaneDrag } from "./SessionPane";
 import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
 import type { LaunchPatch } from "./SessionLaunchFields";
 import { NewSessionDialog } from "./NewSessionDialog";
@@ -39,6 +41,7 @@ import "./theme.css";
 import { mobile, mobileTokenKey, prepareMobile } from "./mobile";
 import { MobileLogin, MobileNavigation } from "./MobileControls";
 import "./mobile.css";
+import "./sessionPanes.css";
 const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
 const SessionGraph = React.lazy(() => import("./SessionGraph"));
 const CapturePanel = React.lazy(() => import("./CapturePanel"));
@@ -144,6 +147,15 @@ const loadSessionBoard = (backendId: string) => api<SessionBoardState>(`/api/ses
 const moveSessionBoard = (move: MoveSessionBoardRequest) => api<SessionBoardState>("/api/session-board", { method: "PATCH", body: JSON.stringify(move) });
 const browseSessionDirectories = (path?: string, signal?: AbortSignal) => api<DirectoryBrowserResponse>(`/api/filesystem/directories${path ? `?path=${encodeURIComponent(path)}` : ""}`, { signal });
 
+function loadSessionTask(session: NativeCliSession, signal: AbortSignal): Promise<Task> {
+  return api<Task>("/api/native-sessions/open", {
+    method: "POST", signal,
+    body: JSON.stringify(["codex", "claude", "opencode"].includes(session.backendId)
+      ? { backendId: session.backendId, sessionId: session.id }
+      : { backendId: session.backendId, taskId: session.taskId }),
+  });
+}
+
 function App(): React.JSX.Element {
   const navigation = useWorkspaceNavigation();
   const { backendId, view, sessionId, tags: selectedTags } = navigation.route;
@@ -154,14 +166,19 @@ function App(): React.JSX.Element {
   const [backends, setBackends] = useState<BackendStatus[]>([]);
   const [sessions, setSessions] = useState<NativeCliSession[]>([]);
   const [sessionMenu, setSessionMenu] = useState<(SessionMenuAnchor & { backendId: string; sessionId: string })>();
-  const [selectedTask, setSelectedTask] = useState<Task>();
   const { search } = navigation.ui;
   const setSearch = navigation.setSearch;
   const sessionSearch = useSessionSearch(sessions, search);
   const [loading, setLoading] = useState(false);
   const [catalogBackendId, setCatalogBackendId] = useState<string>();
   const catalogLoaded = catalogBackendId === backendId;
-  const [openingId, setOpeningId] = useState<string>();
+  const layout = useSessionPanes(navigation, sessions, catalogLoaded, loadSessionTask);
+  const panes = layout.panes;
+  const split = panes.length > 1;
+  const canSplit = !mobile && view === "session" && Boolean(sessionId && panes.length);
+  const drag = usePaneDrag(canSplit, panes.map(p => p.session.id), session => openSession(session, true));
+  const activePane = panes.find(p => p.session.id === sessionId);
+  const openingId = activePane && !activePane.task && !activePane.error ? activePane.session.id : undefined;
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   const [creationWarning, setCreationWarning] = useState<{ backendId: string; sessionId: string; message: string }>();
@@ -175,14 +192,10 @@ function App(): React.JSX.Element {
   const [doctor, setDoctor] = useState<SystemDoctorResponse>();
   const [doctorRunning, setDoctorRunning] = useState(false);
   const mix = backendId === "brainstorm-mix";
+  // Fetch once while opening the workspace, so every pane starts with the same toolbar.
+  const terminalFeatures = useGatewayFeatures(!mix && (panes.length > 0 || (view === "session" && !!sessionId)));
   const mixReady = backends.some(item => item.id === "brainstorm-mix" && item.capabilities.includes("cancel"));
-  const selectionVersion = useRef(0);
   const listVersion = useRef(0);
-  const openingRef = useRef<string | undefined>(undefined);
-  const attemptedRestore = useRef<string | undefined>(undefined);
-  const selectedTaskRef = useRef<Task | undefined>(selectedTask);
-  selectedTaskRef.current = selectedTask;
-
   function setView(next: WorkspaceView): void {
     navigation.navigate({ view: next, returnView: (next === "board" || next === "graph") && view !== "session" ? view : undefined });
   }
@@ -210,23 +223,7 @@ function App(): React.JSX.Element {
   }, [view, returnView]);
 
   useEffect(() => {
-    // Browser Back/Forward and reloads restore a session only in its visible view.
-    if (view !== "session") { attemptedRestore.current = undefined; return; }
-    if (!sessionId || !catalogLoaded) return;
-    const key = `${backendId}:${sessionId}`;
-    if (openingRef.current === key || attemptedRestore.current === key) return;
-    const task = selectedTaskRef.current;
-    if (task?.backendId === backendId && (task.agentSessionId === sessionId || task.id === sessionId)) return;
-    attemptedRestore.current = key;
-    const session = sessions.find((item) => item.id === sessionId || item.taskId === sessionId);
-    if (!session) { navigation.navigate({ sessionId: undefined }, { replace: true }); return; }
-    void openSession(session, true);
-  }, [view, sessionId, sessions, catalogLoaded, backendId]);
-
-  useEffect(() => {
-    selectionVersion.current++;
-    openingRef.current = undefined; attemptedRestore.current = undefined;
-    setSelectedTask(undefined); setOpeningId(undefined); setError(undefined);
+    setError(undefined);
     setSessions([]); setCatalogBackendId(undefined);
     setSessionMenu(undefined); setGraphSessionToAdd(undefined); setTagEditor(undefined); setFolderDialog(false);
     window.localStorage.setItem("agent-workbench-native-backend", backendId);
@@ -260,40 +257,14 @@ function App(): React.JSX.Element {
     navigation.navigate({ backendId: value, sessionId: undefined, stackId: undefined, tags: [], view: view === "settings" ? "session" : view, returnView: undefined });
   }
 
-  async function openSession(session: NativeCliSession, restoring = false): Promise<void> {
-    if (!restoring) navigation.navigate({ backendId: session.backendId, view: "session", sessionId: session.id, returnView: undefined });
-    const task = selectedTaskRef.current;
-    if (task?.backendId === session.backendId && (task.agentSessionId === session.id || task.id === session.taskId)) return;
-    const key = `${session.backendId}:${session.id}`;
-    if (openingRef.current === key) return;
-    openingRef.current = key; attemptedRestore.current = key;
-    const version = ++selectionVersion.current;
-    setSelectedTask(undefined);
-    setOpeningId(session.id);
-    setError(undefined);
-    try {
-      const task = await api<Task>("/api/native-sessions/open", {
-        method: "POST",
-        body: JSON.stringify(["codex", "claude", "opencode"].includes(session.backendId)
-          ? { backendId: session.backendId, sessionId: session.id }
-          : { backendId: session.backendId, taskId: session.taskId }),
-      });
-      const current = navigation.getRoute();
-      if (version !== selectionVersion.current || current.view !== "session" || current.backendId !== session.backendId || current.sessionId !== session.id && current.sessionId !== session.taskId) return;
-      setSelectedTask(task);
-      navigation.navigate({ sessionId: session.id }, { replace: true });
-    } catch (failure) {
-      const current = navigation.getRoute();
-      if (version === selectionVersion.current && current.view === "session" && (current.sessionId === session.id || current.sessionId === session.taskId)) setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      if (version === selectionVersion.current) { openingRef.current = undefined; setOpeningId(undefined); }
-    }
+  function openSession(session: NativeCliSession, append = false): void {
+    layout.select(session.id, append);
+    if (split && view === "session") revealOpenPane(session.id);
   }
 
   async function createSession(cwd: string, name?: string, settings?: MixSettings, launch?: LaunchPatch): Promise<void> {
     if (creatingRef.current) return;
     creatingRef.current = true;
-    const version = ++selectionVersion.current;
     const sourceEntry = navigation.getEntryId();
     setCreating(true);
     setError(undefined);
@@ -313,12 +284,10 @@ function App(): React.JSX.Element {
           nameError = `Session created, but its name could not be saved. Use Rename to try again. ${failure instanceof Error ? failure.message : String(failure)}`;
         }
       }
-      if (version !== selectionVersion.current || navigation.getEntryId() !== sourceEntry) return;
+      if (navigation.getEntryId() !== sourceEntry) return;
       setFolderDialog(false);
-      setSelectedTask(task);
       setCreationWarning(nameError ? { backendId: task.backendId, sessionId: task.agentSessionId ?? task.id, message: nameError } : undefined);
-      navigation.navigate({ backendId: task.backendId, view: "session", sessionId: task.agentSessionId ?? task.id, returnView: undefined });
-      setSessions((current) => [{
+      const session: NativeCliSession = {
         backendId: backendId as NativeCliBackendId,
         backendName: backends.find((backend) => backend.id === backendId)?.name ?? "Codex CLI",
         id: task.agentSessionId ?? task.id,
@@ -331,20 +300,16 @@ function App(): React.JSX.Element {
         startTime: task.createdAt,
         lastUpdated: task.updatedAt,
         messageCount: 0,
-      }, ...current.filter((session) => session.id !== task.agentSessionId && session.taskId !== task.id)]);
+      };
+      setSessions((current) => [session, ...current.filter(item => item.id !== session.id && item.taskId !== task.id)]);
+      layout.select(session.id, false, { session, task });
       void refreshSessions(true, true);
     } finally { creatingRef.current = false; setCreating(false); }
   }
 
-  function updateSelectedTask(task: Task): void {
-    setSelectedTask((current) => current?.id === task.id ? task : current);
-  }
-
-  async function saveNotes(notes: string): Promise<Task> {
-    const task = selectedTaskRef.current;
-    if (!task) throw new Error("Select a session first.");
+  async function saveNotes(task: Task, notes: string): Promise<Task> {
     const updated = await api<Task>(`/api/sessions/${task.id}`, { method: "PATCH", body: JSON.stringify({ notes }) });
-    updateSelectedTask(updated);
+    layout.update(updated);
     return updated;
   }
 
@@ -382,7 +347,6 @@ function App(): React.JSX.Element {
   }
 
   async function deleteNativeSession(session: NativeCliSession): Promise<void> {
-    const version = selectionVersion.current;
     const result = await api<DeleteNativeCliSessionResponse>(`/api/native-sessions/${session.backendId}/${encodeURIComponent(session.id)}`, {
       method: "DELETE", body: JSON.stringify({ confirmedSessionId: session.id }),
     });
@@ -390,16 +354,7 @@ function App(): React.JSX.Element {
     listVersion.current++;
     setLoading(false);
     setSessions((current) => current.filter((item) => item.backendId !== session.backendId || !ids.has(item.id)));
-    const selected = selectedTaskRef.current;
-    if (selected?.backendId === session.backendId && (ids.has(selected.agentSessionId ?? "") || result.deletedTaskIds.includes(selected.id))
-      || version === selectionVersion.current && openingId && ids.has(openingId)) {
-      selectionVersion.current++;
-      setSelectedTask(undefined);
-      selectedTaskRef.current = undefined;
-      setOpeningId(undefined);
-    }
-    const current = navigation.getRoute();
-    if (current.backendId === session.backendId && current.sessionId && (ids.has(current.sessionId) || result.deletedTaskIds.includes(current.sessionId))) navigation.navigate({ sessionId: undefined }, { replace: true });
+    layout.remove(new Set([...ids, ...result.deletedTaskIds]));
     setError(result.warning);
     void organization.refresh();
   }
@@ -407,14 +362,10 @@ function App(): React.JSX.Element {
   const visibleSessions = [...sessionSearch].sort((left, right) => Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)));
   const boardSessions = visibleSessions.filter((session) => matchesSessionTags(session.id, organization.graph.sessionTags, selectedTags));
   const menuSession = sessionMenu ? sessions.find((session) => session.backendId === sessionMenu.backendId && session.id === sessionMenu.sessionId) : undefined;
-  const selectedSession = selectedTask ? sessions.find((session) => session.id === selectedTask.agentSessionId || session.taskId === selectedTask.id) : undefined;
-  const taskMatchesRoute = Boolean(sessionId && selectedTask?.backendId === backendId && (selectedTask.agentSessionId === sessionId || selectedTask.id === sessionId));
-  const activeTask = view !== "session" || taskMatchesRoute ? selectedTask : undefined;
-  const restoringSession = Boolean(view === "session" && sessionId && !taskMatchesRoute && !error);
-  const notes = <SessionNotesPanel key={selectedTask?.id} onSave={saveNotes} task={selectedTask} />;
+  const restoringSession = Boolean(view === "session" && sessionId && !activePane && !error);
   const routeSession = catalogLoaded && sessionId ? sessions.find((session) => session.id === sessionId || session.taskId === sessionId) : undefined;
   const tabTitle = view === "session"
-    ? routeSession?.displayName ?? (taskMatchesRoute ? selectedTask?.title : undefined)
+    ? routeSession?.displayName ?? activePane?.session.displayName
     : { settings: "Settings", graph: "Graph", board: "Board" }[view];
 
   useEffect(() => {
@@ -461,8 +412,9 @@ function App(): React.JSX.Element {
               const selected = Boolean(sessionId && (session.id === sessionId || session.taskId === sessionId));
               return (
                 <article aria-current={selected ? "page" : undefined} className={`task-button native-session-row ${selected ? "selected" : ""} ${sidebarCards.isExpanded(session.id) ? "" : "is-collapsed"}`} data-session-id={session.id} key={`${session.backendId}:${session.id}`}
-                  onClick={() => void openSession(session)} onContextMenu={(event) => showSessionMenu(session, event, "sidebar")}>
-                  <button aria-current={selected ? "page" : undefined} className="native-session-row-open" title={`${session.displayName}\n${session.cwd}\n${session.id}`} type="button">
+                  draggable={canSplit} onDragStart={event => drag.start(event, session)} onDragEnd={drag.end}
+                  onClick={() => openSession(session)} onContextMenu={(event) => showSessionMenu(session, event, "sidebar")}>
+                  <button aria-current={selected ? "page" : undefined} className="native-session-row-open" title={`${session.displayName}\n${session.cwd}\n${session.id}${canSplit && !selected ? "\nDrag to the workspace to open side by side" : ""}`} type="button">
                     <span className="session-row-title"><SessionActivityIcon session={session} /><strong>{openingId === session.id ? "Opening…" : session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
                     <small>{session.cwd}</small>
                     <SessionTagBadges ids={organization.graph.sessionTags[session.id]} limit={2} tags={organization.graph.tags} />
@@ -497,18 +449,27 @@ function App(): React.JSX.Element {
           backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId} key={backendId} onIntentHandled={() => setGraphSessionToAdd(undefined)}
           onOpen={(session) => void openSession(session)} onSessionMenu={showSessionMenu} sessions={sessions} token={token} organization={organization} selectedTags={selectedTags} onTagsChange={setSelectedTags} onManageTags={() => { organization.clearError(); setTagEditor({}); }}
           stackId={navigation.route.stackId} onStackChange={(stackId, replace = false) => { if (navigation.getRoute().view === "graph") navigation.navigate({ stackId }, { replace }); }} /></React.Suspense> : null}
-        <div className="native-session-view" hidden={view !== "session"}>
+        <div className="native-session-view" hidden={view !== "session"} {...drag.target}>
         {mix && !mixReady ? <p className="empty">{backends.length ? "Restart the Workbench gateway to enable Mix." : "Loading Mix…"}</p>
-        : activeTask?.backendId === "brainstorm-mix" ? (
-          <React.Suspense fallback={<p className="empty">Opening Mix…</p>}>
-            <MixWorkspace key={activeTask.id} id={activeTask.id} visible={view === "session"} title={selectedSession?.displayName ?? activeTask.title} notes={notes} token={token} api={api}
-              onDeleted={() => { void refreshSessions(true); navigation.navigate({ sessionId: undefined }, { replace: true }); }} />
-          </React.Suspense>
-        ) : activeTask ? (
-          <React.Suspense fallback={<p className="empty">Opening terminal…</p>}>
-            <NativeTerminalWorkspace key={activeTask.id} onSaveSummary={saveNotes} onTaskUpdated={updateSelectedTask}
-              task={selectedSession ? { ...activeTask, title: selectedSession.displayName, worktreePath: selectedSession.cwd } : activeTask} token={token} />
-          </React.Suspense>
+        : panes.length && (view !== "session" || sessionId) ? (
+          <div className={split ? "session-pane-strip is-split" : "session-pane-strip"}>
+            {panes.map(({ session, task, error: paneError }) => (
+              <SessionPane key={`${session.backendId}:${session.id}`} session={session} active={session.id === sessionId}
+                split={split} visible={view === "session"} onFocus={() => layout.focus(session.id)} onMenu={showSessionMenu}
+                onClose={() => layout.remove(new Set([session.id]))}>
+                {paneError ? <div className="error" role="alert">{paneError} <button type="button" onClick={() => layout.retry(session.id)}>Retry</button></div>
+                  : !task ? <p className="empty">Opening session…</p>
+                  : <React.Suspense fallback={<p className="empty">Opening session…</p>}>
+                    {task.backendId === "brainstorm-mix"
+                      ? <MixWorkspace id={task.id} visible={view === "session"} title={session.displayName}
+                        notes={<SessionNotesPanel task={task} onSave={text => saveNotes(task, text)} />} token={token} api={api}
+                        onDeleted={() => { layout.remove(new Set([session.id])); void refreshSessions(true); }} />
+                      : <NativeTerminalWorkspace features={terminalFeatures} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
+                        task={{ ...task, title: session.displayName, worktreePath: session.cwd }} token={token} />}
+                  </React.Suspense>}
+              </SessionPane>
+            ))}
+          </div>
         ) : (
           <section className="native-session-empty">
             <h2>{openingId ? "Opening session…" : restoringSession ? "Restoring session…" : mix ? "Start a group discussion" : "Choose a session"}</h2>
@@ -519,11 +480,14 @@ function App(): React.JSX.Element {
             </>}
           </section>
         )}
+        {drag.preview}
         </div>
       </section>
       {mobile && !(view === "session" && sessionId) && <MobileNavigation view={view}
         onChange={next => next === "session" ? navigation.navigate({ view: next, sessionId: undefined, returnView: undefined }) : setView(next)} />}
       {sessionMenu && menuSession ? <SessionActionsMenu loadLaunchOptions={loadLaunchOptions} anchor={sessionMenu} key={`${sessionMenu.backendId}:${sessionMenu.sessionId}:${sessionMenu.surface ?? "graph"}`} newTabUrl={sessionPageUrl(menuSession)}
+        onSplit={canSplit && sessionMenu.surface === "sidebar" && !panes.some(p => p.session.id === menuSession.id)
+          ? () => openSession(menuSession, true) : undefined}
         detailsExpanded={sessionMenu.surface ? (sessionMenu.surface === "sidebar" ? sidebarCards : boardCards).isExpanded(menuSession.id) : undefined}
         onToggleDetails={sessionMenu.surface ? () => (sessionMenu.surface === "sidebar" ? sidebarCards : boardCards).toggle(menuSession.id) : undefined}
         onClose={() => setSessionMenu(undefined)} onDelete={deleteNativeSession} onSave={saveSessionCustomization} onAddToStack={(session) => {

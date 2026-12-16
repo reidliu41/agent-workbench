@@ -390,7 +390,8 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
           restoreComposerOnConnect = false;
           send("input", { data: "\x1b[1;5F" });
         }
-        if (!mobile) terminal.focus();
+        // A background pane connecting or reconnecting must not steal keyboard input.
+        if (!mobile && !container!.closest('.session-pane[data-active="false"], [hidden]')) terminal.focus();
       });
       current.addEventListener("message", (event) => {
         if (disposed || socket !== current) return;

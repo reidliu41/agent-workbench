@@ -281,12 +281,16 @@ aw-iphone-*/
 /mix-*.png
 /mix-*.webp
 mix-screenshots/
+# Split-session browser previews may be written to a custom directory.
+aw-split-preview/
+aw-split-*.png
 # Manually saved terminal diagnostics may describe private input activity.
 terminal-input-trace*.json
 terminal-input-trace*.txt
 input-trace*.json
 input-trace*.txt
 aw-composition-*.json
+aw-terminal-scroll-*.json
 *.har
 *.trace
 *.dump

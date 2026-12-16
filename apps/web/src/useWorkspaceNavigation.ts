@@ -11,7 +11,7 @@ export interface WorkspaceRoute {
   returnView?: WorkspaceView;
 }
 export interface BoardViewport { left: number; columns: Partial<Record<SessionBoardColumn, number>> }
-interface WorkspaceUI { search: string; boards: Record<string, BoardViewport> }
+interface WorkspaceUI { search: string; boards: Record<string, BoardViewport>; paneIds?: string[] }
 interface HistoryEntry { id: string; ui: WorkspaceUI }
 const stateKey = "agentWorkbenchNavigation";
 let sequence = 0;
@@ -78,12 +78,17 @@ export function useWorkspaceNavigation() {
     };
   }, []);
 
-  const navigate = useCallback((patch: Partial<WorkspaceRoute>, options: { replace?: boolean } = {}) => {
+  const navigate = useCallback((patch: Partial<WorkspaceRoute>, options: { replace?: boolean; paneIds?: string[] } = {}) => {
     const next = { ...current.current.route, ...patch };
     const url = routeUrl(next);
-    if (url.href === window.location.href) return;
+    if (url.href === window.location.href && !options.paneIds) return;
     saveEntry(current.current.entry);
-    const target: HistoryEntry = { id: options.replace ? current.current.entry.id : newId(), ui: current.current.entry.ui };
+    // Keep the layout local to this history entry. Shared URLs open just the active session.
+    let ui = current.current.entry.ui;
+    if (options.paneIds || next.backendId !== current.current.route.backendId || !next.sessionId) {
+      ui = { ...ui, paneIds: options.paneIds && options.paneIds.length > 1 ? options.paneIds : undefined };
+    }
+    const target: HistoryEntry = { id: options.replace ? current.current.entry.id : newId(), ui };
     window.history[options.replace ? "replaceState" : "pushState"]({ ...window.history.state, [stateKey]: target }, "", url);
     snapshots.current.set(target.id, target.ui);
     current.current = { route: next, entry: target };
@@ -102,6 +107,12 @@ export function useWorkspaceNavigation() {
     snapshots.current.set(target.id, target.ui);
   }, []);
   const getRoute = useCallback(() => current.current.route, []);
+  const getPaneIds = useCallback(() => {
+    const { route, entry } = current.current;
+    if (!route.sessionId) return [];
+    const ids = entry.ui.paneIds;
+    return ids?.includes(route.sessionId) ? ids : [route.sessionId];
+  }, []);
   const getEntryId = useCallback(() => current.current.entry.id, []);
-  return { route, navigate, getRoute, getEntryId, ui: current.current.entry.ui, entryId: current.current.entry.id, setSearch, saveBoardViewport };
+  return { route, navigate, getRoute, getPaneIds, getEntryId, ui: current.current.entry.ui, entryId: current.current.entry.id, setSearch, saveBoardViewport };
 }

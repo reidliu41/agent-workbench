@@ -5,7 +5,7 @@ import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
 import { CaptureButton } from "./CaptureButton";
-import { useGatewayFeatures } from "./useGatewayFeatures";
+import type { GatewayFeatures } from "./useGatewayFeatures";
 import { SessionSummary } from "./SessionSummary";
 import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
@@ -206,15 +206,15 @@ function AgentShortcuts({ backend, disabled, run, menu, container }: {
   </div>;
 }
 
-export default function NativeTerminalWorkspace({ task, token, onSaveSummary, onTaskUpdated }: {
+export default function NativeTerminalWorkspace({ task, token, features, onSaveSummary, onTaskUpdated }: {
   task: Task;
   token: string;
+  features: GatewayFeatures;
   onSaveSummary: (summary: string) => Promise<Task>;
   onTaskUpdated: (task: Task) => void;
 }): React.JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const supportsSkills = ["codex", "claude", "opencode"].includes(task.backendId);
-  const features = useGatewayFeatures(supportsSkills);
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
   const [shellOpen, setShellOpen] = useState(false);
@@ -290,7 +290,8 @@ export default function NativeTerminalWorkspace({ task, token, onSaveSummary, on
 
   return (
     <div className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
-      ref={workspaceRef} style={{ gridTemplateColumns: mobile ? "minmax(0, 1fr)" : `minmax(0, 1fr) 12px ${shellOpen ? visibleShellWidth : 0}px` }}>
+      ref={workspaceRef} data-shell-open={shellOpen}
+      style={{ gridTemplateColumns: mobile ? "minmax(0, 1fr)" : `minmax(0, 1fr) var(--shell-divider-width) ${shellOpen ? visibleShellWidth : 0}px` }}>
       <section className="native-session-output" hidden={mobile && shellOpen} data-tools-open={mobile ? toolsOpen : undefined}>
         <header className="native-session-heading">
           <div>

@@ -4319,6 +4319,11 @@ small {
   color: #f7f2e8;
 }
 
+/* Make room for longer connection labels without wrapping the toolbar
+   and resizing the PTY immediately after it attaches. */
+.native-agent-controls:where(:has(> .terminal-status.connecting)) > button { padding-inline: 10px; }
+.native-agent-controls:where(:has(> .terminal-status.reconnecting)) > button { padding-inline: 9px; }
+
 .inspector-tabs strong,
 .session-tabs strong {
   background: #2a3031;

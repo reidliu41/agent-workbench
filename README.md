@@ -255,6 +255,8 @@ Claude sessions support the Board, Stacks, dependencies, tags, Workbench names/i
 
 Hover over Questions to open the session's question index. It stays open while the pointer is over the list or a full-question preview, and collapses after leaving. Keyboard and touch controls remain available.
 
+**Compare sessions on desktop.** Open a session, then drag another sidebar card onto the workspace or choose **Open to the right** from its menu. Repeat to add equal-width panes. Click a pane to select it. A normal sidebar click replaces the selected pane or focuses the session if it is already open. Use **×** beside a pane’s menu to close just that view. The CLI keeps running. Reloading the same tab restores the layout, and sharing the link opens only the selected session.
+
 Sidebar and Board cards start collapsed to their titles. The compact button beside Refresh in the sidebar and the one before Tags on the Board independently expand or collapse all cards. Use **Expand card / Collapse card** in a card's three-dot or right-click menu for individual exceptions. Preferences stay in the current browser, separately for each view and CLI. Expanded Board cards and Graph nodes show the native session's last update time in the same local format as the sidebar; hover the time for its full date and timezone.
 
 Use **Pin / Unpin** in a session card's three-dot or right-click menu in either Sessions or Board. A pinned session appears at the top of the sidebar and at the top of its current Board column, with a pin marker. The two views share this private Workbench preference and retain it after reload. Pinning does not change the Board column, its saved card order, or the native CLI session; unpinning restores the normal order.
