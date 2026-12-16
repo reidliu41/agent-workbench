@@ -4,8 +4,8 @@ import { sanitizedChildEnv } from "../security/token.js";
 
 export function redactGitCredentials(value: string): string {
   return value
-    .replace(/https?:\/\/[^/\s@]+@/gi, (match) => `${match.slice(0, match.indexOf("://") + 3)}[REDACTED]@`)
-    .replace(/(^|[^:])\/\/[^/\s@]+@/g, "$1//[REDACTED]@");
+    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}:\/\/)[^/\s]+@/gi, "$1[REDACTED]@")
+    .replace(/(^|[^:])\/\/[^/\s]+@/g, "$1//[REDACTED]@");
 }
 
 export interface CommandResult {
@@ -534,7 +534,7 @@ export class GitClient {
     try {
       result = await this.runCommand("gh", args);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactGitCredentials(error instanceof Error ? error.message : String(error));
       return {
         created: false,
         fallbackReason: message,

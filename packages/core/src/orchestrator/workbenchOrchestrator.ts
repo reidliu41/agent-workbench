@@ -112,7 +112,7 @@ export function validateAgentSessionId(backendId: string | undefined, agentSessi
     agentSessionId.trim().length > 0 &&
     !agentSessionId.startsWith("-") &&
     (backend === "opencode" ? OPENCODE_SESSION_ID.test(agentSessionId) :
-      UUID_SESSION_BACKENDS.has(backend) ? NATIVE_SESSION_UUID.test(agentSessionId) : true);
+      UUID_SESSION_BACKENDS.has(backend) ? NATIVE_SESSION_UUID.test(agentSessionId) : !/[\s\x00-\x1f\x7f]/.test(agentSessionId));
   if (!valid) {
     throw Object.assign(new Error("Invalid agentSessionId."), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
   }

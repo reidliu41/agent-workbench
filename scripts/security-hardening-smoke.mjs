@@ -298,7 +298,7 @@ async function terminalManagerSecuritySmoke() {
     try {
       await assert.rejects(() => invalidManager.open(invalidOpenCode.task.id, socketMessages().socket), {
         statusCode: 400,
-        code: "INVALID_OPENCODE_SESSION_ID",
+        code: "INVALID_AGENT_SESSION_ID",
       });
       assert.equal(ptySpawnCalls, callsBeforeInvalidOpen, "invalid OpenCode IDs must never reach node-pty.spawn");
     } finally {
@@ -605,6 +605,12 @@ async function main() {
   // F-12: credentials are stripped from raw git diagnostics and unsupported remote output.
   const redactedUrl = redactGitCredentials("fatal: https://user:password@example.invalid/repo //token@example.invalid/other");
   assert.equal(redactedUrl, "fatal: https://[REDACTED]@example.invalid/repo //[REDACTED]@example.invalid/other");
+  for (const [url, expected] of [
+    ["https://user:p@ss@host/repo", "https://[REDACTED]@host/repo"],
+    ["ssh://user:pass@host/repo", "ssh://[REDACTED]@host/repo"],
+    ["git://user:token@host/repo", "git://[REDACTED]@host/repo"],
+    ["git@github.com:org/repo.git", "git@github.com:org/repo.git"],
+  ]) assert.equal(redactGitCredentials(url), expected);
   const credentialGit = new GitClient();
   credentialGit.run = async (args) => args[0] === "push"
     ? { stdout: "", stderr: "fatal: https://push-user:push-password@example.invalid/repo", exitCode: 128 }
@@ -638,6 +644,10 @@ async function main() {
   assert.throws(() => validateAgentSessionId("opencode", uuid), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
   for (const invalid of ["", "   ", "-resume", 42, null]) {
     assert.throws(() => validateAgentSessionId("codex", invalid), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  }
+  assert.doesNotThrow(() => validateAgentSessionId("generic-pty", "native-session"));
+  for (const invalid of ["two words", "line\nbreak", "tab\tseparated", "nul\0byte", "delete\x7fchar"]) {
+    assert.throws(() => validateAgentSessionId("generic-pty", invalid), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
   }
 
   // 2. Private storage directory & file permissions (0700 / 0600) + atomic backup
@@ -815,7 +825,13 @@ async function main() {
       headers: { authorization: `Bearer ${token}` },
     });
     assert.equal(invalidNativeBackend.status, 400);
-    for (const path of ["/api/projects", "/api/sessions", "/api/tasks", "/api/sessions/missing/messages", "/api/approvals/missing/respond"]) {
+    for (const backendQuery of ["constructor", "codex&backendId=claude"]) {
+      const invalidProjectNativeBackend = await fetch(`http://127.0.0.1:${port}/api/projects/missing/native-sessions?backendId=${backendQuery}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(invalidProjectNativeBackend.status, 400);
+    }
+    for (const path of ["/api/projects", "/api/sessions", "/api/tasks", "/api/sessions/missing/messages", "/api/sessions/missing/mode", "/api/approvals/missing/respond"]) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },

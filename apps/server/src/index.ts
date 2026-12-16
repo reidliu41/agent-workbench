@@ -412,7 +412,10 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return orchestrator.listProjectGeminiSessions(params.id);
   });
 
-  app.get("/api/projects/:id/native-sessions", async (request): Promise<NativeCliProjectSession[]> => {
+  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
+  app.get("/api/projects/:id/native-sessions", {
+    schema: { querystring: { type: "object", properties: { backendId: boardBackendSchema } } },
+  }, async (request): Promise<NativeCliProjectSession[]> => {
     const params = request.params as { id: string };
     const query = request.query as { backendId?: NativeCliBackendId };
     return orchestrator.listProjectNativeSessions(params.id, query.backendId);
@@ -558,7 +561,6 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return terminals.runSelection(id, request.body as RunShellSelectionRequest);
   });
 
-  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
   app.get("/api/native-sessions", {
     schema: { querystring: { type: "object", properties: { backendId: boardBackendSchema } } },
   }, async (request) => {
@@ -1513,6 +1515,7 @@ export class TerminalManager {
     this.assertActiveOpen(key, startEpoch);
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     this.assertActiveOpen(key, startEpoch);
+    validateAgentSessionId(context.task.backendId, context.task.agentSessionId);
     const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
       ? context.task.backendId === "codex"
         ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, async (socket) => {
@@ -2046,6 +2049,7 @@ export class TerminalManager {
 }
 
 function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: string): string {
+  if (task) validateAgentSessionId(task.backendId, task.agentSessionId);
   const requested = command?.trim() || process.env.AGENT_WORKBENCH_TERMINAL_COMMAND?.trim() || defaultTerminalCommand(task);
   if (task?.backendId === "opencode") {
     const executable = shellQuote(process.env.OPENCODE_CLI_COMMAND ?? "opencode");

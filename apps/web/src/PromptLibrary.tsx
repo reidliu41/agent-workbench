@@ -324,7 +324,7 @@ export function PromptLibrary({
       );
       const saved = (await response.json().catch(() => ({}))) as SavedPrompt & { message?: string };
       if (!response.ok)
-        throw new Error(saved.message || "Could not pin this prompt. Please try again.");
+        throw new Error(saved?.message || "Could not pin this prompt. Please try again.");
       setPrompts((items) => items.map((item) => (item.id === saved.id ? saved : item)));
     } catch (failure) {
       setError(message(failure));

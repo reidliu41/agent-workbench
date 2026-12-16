@@ -86,7 +86,7 @@ export function ShellSelectionDialog({
           );
         }
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.message ?? "Could not check Shell.");
+        if (!response.ok) throw new Error(body?.message ?? "Could not check Shell.");
         if (mounted.current && !signal?.aborted) {
           setTarget(body);
           setError(undefined);
@@ -172,7 +172,7 @@ export function ShellSelectionDialog({
         // A changed destination requires another explicit review/click. Never
         // silently send to a new directory or automatically retry a command.
         if (response.status === 409) await destination();
-        throw new Error(body.message ?? "Could not send the selection to Shell.");
+        throw new Error(body?.message ?? "Could not send the selection to Shell.");
       }
       if (mounted.current) onSent();
     } catch (failure) {
