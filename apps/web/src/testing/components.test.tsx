@@ -9,6 +9,7 @@ import { apiFetch, getToken, isAuthError, stripTokenFromUrl } from "../auth";
 import { parseRichMessage, RichMessage } from "../components/RichMessage";
 import { SessionNotesPanel } from "../components/SessionNotesPanel";
 import { SettingsWorkspace } from "../features/settings/SettingsWorkspace";
+import { rememberNavigationSnapshot } from "../useWorkspaceNavigation";
 import { expectNoA11yViolations } from "./setup";
 
 describe("RichMessage", () => {
@@ -78,6 +79,25 @@ describe("SettingsWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
     await expectNoA11yViolations(container);
+  });
+});
+
+describe("workspace navigation snapshots", () => {
+  it("caps retained entries at 100 and evicts the oldest insertion", () => {
+    const snapshots = new Map<string, number>();
+    for (let id = 0; id <= 100; id += 1) {
+      rememberNavigationSnapshot(snapshots, String(id), id);
+    }
+
+    expect(snapshots.size).toBe(100);
+    expect(snapshots.has("0")).toBe(false);
+    expect(snapshots.keys().next().value).toBe("1");
+    expect(snapshots.get("100")).toBe(100);
+
+    rememberNavigationSnapshot(snapshots, "50", 500);
+    expect(snapshots.size).toBe(100);
+    expect(snapshots.keys().next().value).toBe("1");
+    expect(snapshots.get("50")).toBe(500);
   });
 });
 

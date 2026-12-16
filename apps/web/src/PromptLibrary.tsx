@@ -286,7 +286,7 @@ export function PromptLibrary({
         token,
       );
       if (!response.ok) {
-        const result = (await response.json()) as { message?: string };
+        const result = (await response.json().catch(() => ({}))) as { message?: string };
         throw new Error(result.message ?? "Could not save the prompt. Please try again.");
       }
       const saved = (await response.json()) as SavedPrompt;
@@ -322,7 +322,7 @@ export function PromptLibrary({
         },
         token,
       );
-      const saved = (await response.json()) as SavedPrompt & { message?: string };
+      const saved = (await response.json().catch(() => ({}))) as SavedPrompt & { message?: string };
       if (!response.ok)
         throw new Error(saved.message || "Could not pin this prompt. Please try again.");
       setPrompts((items) => items.map((item) => (item.id === saved.id ? saved : item)));

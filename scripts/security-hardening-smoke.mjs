@@ -11,9 +11,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
 import Fastify from "fastify";
-import { EventBus, GitClient, LocalStore, WorkbenchOrchestrator, extractToken, mapSessionFileOpenError, readFilePrefix, sanitizePathSegment, sanitizedChildEnv, stripWorkbenchToken, tokenMatches } from "@agent-workbench/core";
+import { EventBus, GitClient, LocalStore, WorkbenchOrchestrator, extractToken, mapSessionFileOpenError, readFilePrefix, redactGitCredentials, sanitizePathSegment, sanitizedChildEnv, stripWorkbenchToken, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
-import { createWorkbenchServer, redactTokenFromUrl, rejectSocket, TerminalManager, workbenchLoggerOptions } from "@agent-workbench/server";
+import { createWorkbenchServer, isAllInterfaces, normalizeApiError, redactTokenFromUrl, rejectSocket, TerminalManager, workbenchLoggerOptions } from "@agent-workbench/server";
 
 const execFileAsync = promisify(execFile);
 
@@ -244,7 +244,7 @@ async function terminalManagerSecuritySmoke() {
 
   const nodePty = createRequire(import.meta.url)("node-pty");
   const originalSpawn = nodePty.spawn;
-  let orphanManager, orphanHandle, dataListener, spawnOptions;
+  let orphanManager, orphanHandle, dataListener, spawnOptions, ptySpawnCalls = 0;
   const fakePty = {
     pid: nextFakeTerminalPid++,
     kill: () => undefined,
@@ -254,7 +254,7 @@ async function terminalManagerSecuritySmoke() {
     onExit: () => ({ dispose: () => undefined }),
   };
   try {
-    nodePty.spawn = (_executable, _args, options) => { spawnOptions = options; return fakePty; };
+    nodePty.spawn = (_executable, _args, options) => { ptySpawnCalls += 1; spawnOptions = options; return fakePty; };
     orphanManager = new TerminalManager({
       recordTerminalNativeSessionCandidate: async () => undefined,
       recordTerminalExited: async () => undefined,
@@ -290,6 +290,20 @@ async function terminalManagerSecuritySmoke() {
     assert.equal(replacement.kills, 1, "disposeHandle must be idempotent");
     assert.equal(replacement.disposals, 1);
     assert.equal(replacement.activityDisposals, 1);
+
+    const invalidOpenCode = makeContext("invalid-opencode", "opencode");
+    invalidOpenCode.task.agentSessionId = "--resume=attacker-controlled";
+    const invalidManager = new TerminalManager({ sessionTerminalContext: async () => invalidOpenCode });
+    const callsBeforeInvalidOpen = ptySpawnCalls;
+    try {
+      await assert.rejects(() => invalidManager.open(invalidOpenCode.task.id, socketMessages().socket), {
+        statusCode: 400,
+        code: "INVALID_OPENCODE_SESSION_ID",
+      });
+      assert.equal(ptySpawnCalls, callsBeforeInvalidOpen, "invalid OpenCode IDs must never reach node-pty.spawn");
+    } finally {
+      await invalidManager.close();
+    }
   } finally {
     if (orphanManager) {
       if (orphanHandle && !orphanHandle.obsolete) orphanManager.disposeHandle(openContext.task.id, orphanHandle, true);
@@ -584,10 +598,57 @@ async function main() {
   await terminalManagerSecuritySmoke();
   await loggerSecuritySmoke();
 
+  // F-11: every wildcard spelling shares the runtime/doctor/CLI warning predicate.
+  for (const host of ["0.0.0.0", "::", "[::]"]) assert.equal(isAllInterfaces(host), true);
+  for (const host of ["127.0.0.1", "::1", "[::1]", "localhost"]) assert.equal(isAllInterfaces(host), false);
+
+  // F-12: credentials are stripped from raw git diagnostics and unsupported remote output.
+  const redactedUrl = redactGitCredentials("fatal: https://user:password@example.invalid/repo //token@example.invalid/other");
+  assert.equal(redactedUrl, "fatal: https://[REDACTED]@example.invalid/repo //[REDACTED]@example.invalid/other");
+  const credentialGit = new GitClient();
+  credentialGit.run = async (args) => args[0] === "push"
+    ? { stdout: "", stderr: "fatal: https://push-user:push-password@example.invalid/repo", exitCode: 128 }
+    : { stdout: "https://remote-user:remote-password@example.invalid/repo.git", stderr: "", exitCode: 0 };
+  await assert.rejects(() => credentialGit.pushBranch(repoDir, "main"), (error) => {
+    assert(error.message.includes("https://[REDACTED]@example.invalid/repo"));
+    assert(!error.message.includes("push-user") && !error.message.includes("push-password"));
+    return true;
+  });
+  await assert.rejects(() => credentialGit.createPullRequest(repoDir, { body: "", draft: true, head: "main", title: "test" }), (error) => {
+    assert(error.message.includes("https://[REDACTED]@example.invalid/repo.git"));
+    assert(!error.message.includes("remote-user") && !error.message.includes("remote-password"));
+    return true;
+  });
+  assert.equal(normalizeApiError(new Error("gh executable not found")).statusCode, 424);
+  assert.equal(normalizeApiError(new Error("Project not found")).statusCode, 404);
+  assert.equal(normalizeApiError(new Error("No such remote 'origin'")).code, "GIT_REMOTE_UNAVAILABLE");
+  assert.notEqual(normalizeApiError(new Error("Could not parse origin metadata")).code, "GIT_REMOTE_UNAVAILABLE");
+  const internal = normalizeApiError(new Error("raw database credentials must stay server-side"));
+  assert.equal(internal.statusCode, 500);
+  assert.equal(internal.message, "Internal server error");
+  assert(!JSON.stringify(internal).includes("raw database credentials"));
+
+  // F-13: native IDs are backend-specific and never become CLI options.
+  const uuid = "01234567-89ab-cdef-8123-456789abcdef";
+  for (const backendId of ["codex", "claude", "gemini", "gemini-acp", "qwen", "copilot"]) {
+    assert.doesNotThrow(() => validateAgentSessionId(backendId, uuid));
+    assert.throws(() => validateAgentSessionId(backendId, "not-a-uuid"), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  }
+  assert.doesNotThrow(() => validateAgentSessionId("opencode", "ses_Abcd1234"));
+  assert.throws(() => validateAgentSessionId("opencode", uuid), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  for (const invalid of ["", "   ", "-resume", 42, null]) {
+    assert.throws(() => validateAgentSessionId("codex", invalid), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  }
+
   // 2. Private storage directory & file permissions (0700 / 0600) + atomic backup
   const store = new LocalStore(storePath);
   await store.init();
   await store.createPrompt({ title: "Security test", content: "echo ok" });
+  for (const key of ["constructor", "toString", "__proto__"]) {
+    assert.deepEqual(await store.listEvents(key), [], `prototype lookup leaked into events for ${key}`);
+    assert.deepEqual(await store.getSessionCustomizations(key), {}, `prototype lookup leaked into customizations for ${key}`);
+    assert.deepEqual(await store.getSessionBoard(key), { todo: [], doing: [], done: [] });
+  }
   const dirMode = (await stat(join(tempDir, "state"))).mode & 0o777;
   const fileMode = (await stat(storePath)).mode & 0o777;
   const bakMode = (await stat(`${storePath}.bak`)).mode & 0o777;
@@ -740,6 +801,40 @@ async function main() {
     assert.equal(health.headers["x-frame-options"], "DENY");
     assert.equal(health.headers["referrer-policy"], "no-referrer");
     assert(typeof health.headers["content-security-policy"] === "string" && health.headers["content-security-policy"].includes("frame-ancestors 'none'"));
+    const csp = health.headers["content-security-policy"];
+    const connectSrc = csp.split(";").map((directive) => directive.trim()).find((directive) => directive.startsWith("connect-src"));
+    assert.equal(connectSrc, "connect-src 'self' ws: wss:", "CSP must not permit arbitrary HTTP(S) connections");
+
+    // F-14: prototype keys and JSON null bodies are data, never inherited objects or 500s.
+    const prototypeEvents = await fetch(`http://127.0.0.1:${port}/api/tasks/constructor/events`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(prototypeEvents.status, 200);
+    assert.deepEqual(await prototypeEvents.json(), []);
+    const invalidNativeBackend = await fetch(`http://127.0.0.1:${port}/api/native-sessions?backendId=constructor`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(invalidNativeBackend.status, 400);
+    for (const path of ["/api/projects", "/api/sessions", "/api/tasks", "/api/sessions/missing/messages", "/api/approvals/missing/respond"]) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: "null",
+      });
+      assert.equal(response.status, 400, `${path} must reject a JSON null body without a 500`);
+      assert.equal((await response.json()).code, "BAD_REQUEST");
+    }
+
+    // F-13: route validation runs before project lookup or process creation.
+    for (const [backendId, agentSessionId] of [["codex", "not-a-uuid"], ["claude", "--resume=other"], ["opencode", uuid]]) {
+      const response = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ projectId: "missing-project", backendId, agentSessionId }),
+      });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).code, "INVALID_AGENT_SESSION_ID");
+    }
 
     // Prefix bypass /api/health-extra must require auth (401)
     const healthPrefix = await rawRequest(port, "/api/health-extra");
@@ -817,6 +912,26 @@ async function main() {
       assert.equal(lanEvil.status, 403, "Cross-origin must still be rejected on 0.0.0.0");
     } finally {
       await lanServer.app.close();
+    }
+
+    const ipv6Server = await createWorkbenchServer({ host: "::", port: 0, storePath, token, worktreeRoot });
+    try {
+      const configResponse = await ipv6Server.app.inject({
+        method: "GET",
+        url: "/api/runtime/config",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(configResponse.statusCode, 200);
+      assert.equal(configResponse.json().security.allInterfaces, true, "IPv6 wildcard must report allInterfaces");
+      const doctorResponse = await ipv6Server.app.inject({
+        method: "GET",
+        url: "/api/system/doctor",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(doctorResponse.statusCode, 200);
+      assert(doctorResponse.json().warnings.some((warning) => warning.includes("listening on all interfaces")), "IPv6 wildcard must emit the doctor warning");
+    } finally {
+      await ipv6Server.app.close();
     }
 
     // 4e. WebSocket Origin, Host, and token enforcement

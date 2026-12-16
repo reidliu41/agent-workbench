@@ -115,7 +115,7 @@ export function useSessionOrganization(backendId: string, token: string): Sessio
           token,
         );
         if (!response.ok) {
-          const failure = (await response.json()) as { message?: string };
+          const failure = (await response.json().catch(() => ({}))) as { message?: string };
           if (response.status === 409) {
             await load();
             throw new Error(

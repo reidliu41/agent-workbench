@@ -85,7 +85,7 @@ export function ShellSelectionDialog({
             "Run in Shell requires the updated gateway. Restart Workbench when active CLI and Shell tasks can be interrupted.",
           );
         }
-        const body = await response.json();
+        const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.message ?? "Could not check Shell.");
         if (mounted.current && !signal?.aborted) {
           setTarget(body);
@@ -167,7 +167,7 @@ export function ShellSelectionDialog({
         },
         token,
       );
-      const body = await response.json();
+      const body = await response.json().catch(() => ({}));
       if (!response.ok) {
         // A changed destination requires another explicit review/click. Never
         // silently send to a new directory or automatically retry a command.

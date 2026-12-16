@@ -77,7 +77,7 @@ export function HandoffCenter({
     async <T,>(path: string, init?: RequestInit): Promise<T> => {
       const response = await apiFetch(path, init, token);
       if (!response.ok) {
-        const body = (await response.json()) as { message?: string };
+        const body = (await response.json().catch(() => ({}))) as { message?: string };
         throw Object.assign(new Error(body.message ?? "Could not update handoff."), {
           status: response.status,
           statusCode: response.status,

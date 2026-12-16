@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { defaultStorePath, sanitizedChildEnv } from "@agent-workbench/core";
-import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
+import { createWorkbenchServer, isAllInterfaces, type StartedServer } from "@agent-workbench/server";
 import { WorkbenchService, servicePort, type ServiceOptions, type ServiceStatus } from "./service.js";
 
 const program = new Command();
@@ -31,7 +31,7 @@ program
         port,
         logger: false,
       });
-      if (started.host === "0.0.0.0") {
+      if (isAllInterfaces(started.host)) {
         console.warn("Warning: Agent Workbench is listening on all interfaces. Keep the token private and prefer SSH port forwarding when possible.");
       }
       printServerUrls(started);
@@ -86,7 +86,7 @@ program.command("doctor").description("Check local prerequisites.").action(async
     console.log(`${marker.padEnd(8)} ${check.name.padEnd(8)} ${check.output}`);
   }
   console.log(`info     bind     ${host}:${port}`);
-  if (host === "0.0.0.0") {
+  if (isAllInterfaces(host)) {
     console.log("warning  network  listening on all interfaces requires a private token and network controls");
   }
 });

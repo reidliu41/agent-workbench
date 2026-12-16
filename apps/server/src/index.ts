@@ -37,7 +37,7 @@ import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol"
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { EventBus, GitClient, OPENCODE_SESSION_ID, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches } from "@agent-workbench/core";
+import { EventBus, GitClient, OPENCODE_SESSION_ID, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
@@ -175,8 +175,9 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   handoffTimer.unref();
   app.addHook("onClose", async () => { clearInterval(handoffTimer); });
 
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     const normalized = normalizeApiError(error);
+    if (normalized.statusCode >= 500) request.log.error({ err: error }, "Request failed");
     reply.code(normalized.statusCode).send(normalized);
   });
 
@@ -187,7 +188,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (!reply.getHeader("content-security-policy")) {
       reply.header(
         "content-security-policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: http: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
       );
     }
   });
@@ -271,7 +272,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     host,
     port,
     security: {
-      allInterfaces: host === "0.0.0.0",
+      allInterfaces: isAllInterfaces(host),
       tokenSource: process.env.AGENT_WORKBENCH_TOKEN ? "environment" : "generated",
     },
     storage: {
@@ -310,7 +311,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         path: storage.path,
       },
       warnings: [
-        host === "0.0.0.0" ? "Server is listening on all interfaces. Keep the token private and prefer SSH port forwarding." : undefined,
+        isAllInterfaces(host) ? "Server is listening on all interfaces. Keep the token private and prefer SSH port forwarding." : undefined,
         usesJsonStore && !storage.backupExists ? "JSON storage backup has not been created yet." : undefined,
         gemini.ok ? undefined : "Gemini CLI is not available; structured Gemini ACP sessions will not work until it is installed and authenticated.",
         codex.ok ? undefined : "Codex CLI is not available; Codex terminal sessions will not work until it is installed and authenticated.",
@@ -380,7 +381,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
 
   app.post("/api/projects", async (request) => {
-    const body = request.body as Partial<CreateProjectRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<CreateProjectRequest>;
     if (!body.path || typeof body.path !== "string") {
       throw new Error("Missing required field: path");
     }
@@ -557,7 +558,10 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return terminals.runSelection(id, request.body as RunShellSelectionRequest);
   });
 
-  app.get("/api/native-sessions", async (request) => {
+  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
+  app.get("/api/native-sessions", {
+    schema: { querystring: { type: "object", properties: { backendId: boardBackendSchema } } },
+  }, async (request) => {
     const query = request.query as { backendId?: string; refresh?: string };
     return orchestrator.listNativeSessions(query.backendId ?? "codex", query.refresh === "1");
   });
@@ -605,7 +609,6 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return result;
   });
 
-  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
   app.get("/api/session-graph", {
     schema: { querystring: { type: "object", required: ["backendId"], properties: { backendId: boardBackendSchema } } },
   }, async (request) => store.getSessionGraph((request.query as { backendId: string }).backendId));
@@ -711,10 +714,11 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/sessions/overview", async () => orchestrator.listSessionOverviews());
 
   app.post("/api/sessions", async (request) => {
-    const body = request.body as Partial<CreateSessionRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<CreateSessionRequest>;
     if (!body.projectId || typeof body.projectId !== "string") {
       throw new Error("Missing required field: projectId");
     }
+    validateAgentSessionId(body.backendId, body.agentSessionId);
     return orchestrator.createSession({
       projectId: body.projectId,
       title: body.title,
@@ -745,7 +749,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
 
   app.post("/api/sessions/:id/messages", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as Partial<SendSessionMessageRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<SendSessionMessageRequest>;
     if (!body.prompt || typeof body.prompt !== "string") {
       throw new Error("Missing required field: prompt");
     }
@@ -756,7 +760,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
 
   app.post("/api/sessions/:id/mode", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as Partial<SetSessionModeRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<SetSessionModeRequest>;
     if (!body.modeId || typeof body.modeId !== "string") {
       throw new Error("Missing required field: modeId");
     }
@@ -1034,7 +1038,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
 
   app.post("/api/tasks", async (request) => {
-    const body = request.body as Partial<CreateTaskRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<CreateTaskRequest>;
     if (!body.projectId || typeof body.projectId !== "string") {
       throw new Error("Missing required field: projectId");
     }
@@ -1058,7 +1062,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
 
   app.post("/api/approvals/:id/respond", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as Partial<RespondApprovalRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<RespondApprovalRequest>;
     if (!body.taskId || typeof body.taskId !== "string") {
       throw new Error("Missing required field: taskId");
     }
@@ -1254,7 +1258,7 @@ interface WorkbenchApiError {
   statusCode: number;
 }
 
-function normalizeApiError(error: unknown): WorkbenchApiError {
+export function normalizeApiError(error: unknown): WorkbenchApiError {
   const source = error as { code?: unknown; message?: unknown; statusCode?: unknown };
   const rawMessage = typeof source.message === "string" && source.message.trim() ? source.message : "Unexpected server error.";
   const code = typeof source.code === "string" ? source.code : undefined;
@@ -1280,6 +1284,9 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
   if (rawMessage.startsWith("Missing required field:")) {
     return apiError(400, "BAD_REQUEST", rawMessage, "Check the request payload and include the required field.");
   }
+  if (/\bgh\b/i.test(rawMessage) && (/not found/i.test(rawMessage) || rawMessage.includes("auth"))) {
+    return apiError(424, "GITHUB_CLI_UNAVAILABLE", rawMessage, "Install and authenticate `gh`, or use branch/push output to create the PR manually.");
+  }
   if (rawMessage.includes("not found") || rawMessage.includes("Not found")) {
     return apiError(404, "NOT_FOUND", rawMessage, "Refresh the page and verify the project or session still exists.");
   }
@@ -1298,15 +1305,17 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
   if (rawMessage.includes("Failed to initialize checkpointing") && rawMessage.includes("initial-branch")) {
     return apiError(500, "BACKEND_CHECKPOINT_FAILED", simplifyServerError(rawMessage), "Upgrade Git or restart Workbench with Gemini checkpointing disabled.");
   }
-  if (rawMessage.includes("gh") && (rawMessage.includes("not found") || rawMessage.includes("auth"))) {
-    return apiError(424, "GITHUB_CLI_UNAVAILABLE", rawMessage, "Install and authenticate `gh`, or use branch/push output to create the PR manually.");
-  }
-  if (rawMessage.includes("origin") || rawMessage.includes("push branch")) {
+  if (/['"`]origin['"`]|\bremote origin\b|\borigin remotes?\b|\bNo such remote\b/i.test(rawMessage) || rawMessage.includes("push branch")) {
     return apiError(409, "GIT_REMOTE_UNAVAILABLE", rawMessage, "Check the repository origin remote and push permissions.");
   }
 
   const explicitStatus = typeof source.statusCode === "number" && source.statusCode >= 400 ? source.statusCode : 500;
-  return apiError(explicitStatus, code ?? "INTERNAL_ERROR", simplifyServerError(rawMessage), "Open diagnostics for the session and retry after checking the underlying command output.");
+  return apiError(
+    explicitStatus,
+    code ?? "INTERNAL_ERROR",
+    explicitStatus >= 500 ? "Internal server error" : simplifyServerError(rawMessage),
+    explicitStatus >= 500 ? undefined : "Open diagnostics for the session and retry after checking the underlying command output.",
+  );
 }
 
 function apiError(statusCode: number, code: string, message: string, hint?: string): WorkbenchApiError {
@@ -1511,7 +1520,7 @@ export class TerminalManager {
           return this.codexHistory.socket(socket);
         })
         : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId]
-        : context.task.backendId === "opencode" && OPENCODE_SESSION_ID.test(context.task.agentSessionId) ? ["-s", context.task.agentSessionId] : undefined
+        : context.task.backendId === "opencode" ? ["-s", openCodeCliSessionId(context.task)!] : undefined
       : undefined;
     this.assertActiveOpen(key, startEpoch);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
@@ -1769,9 +1778,15 @@ export class TerminalManager {
     delete env.NO_COLOR;
     const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode"].includes(task.backendId);
     if (nativeAgent && task.backendId === "codex") env = codexBrowserEnvironment(env);
-    if (nativeAgent && !task.agentSessionId) throw new Error("The agent session has no native session ID.");
+    let args: string[];
+    if (nativeAgent) {
+      if (!task.agentSessionId) throw new Error("The agent session has no native session ID.");
+      if (!nativeArgs) throw new Error("The agent session has no valid native terminal arguments.");
+      args = nativeArgs;
+    } else {
+      args = ["-lc", guardedCommand];
+    }
     const executable = nativeAgent ? task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
-    const args = nativeAgent ? nativeArgs! : ["-lc", guardedCommand];
     const processHandle = loadNodePty().spawn(executable, args, {
       cols,
       cwd,
@@ -2034,9 +2049,8 @@ function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: 
   const requested = command?.trim() || process.env.AGENT_WORKBENCH_TERMINAL_COMMAND?.trim() || defaultTerminalCommand(task);
   if (task?.backendId === "opencode") {
     const executable = shellQuote(process.env.OPENCODE_CLI_COMMAND ?? "opencode");
-    return task.agentSessionId && OPENCODE_SESSION_ID.test(task.agentSessionId)
-      ? `${executable} -s ${shellQuote(task.agentSessionId)}`
-      : executable;
+    const sessionId = openCodeCliSessionId(task);
+    return sessionId ? `${executable} -s ${shellQuote(sessionId)}` : executable;
   }
   if (task?.backendId === "codex") {
     const sessionId = nativeCodexCliSessionId(task);
@@ -2105,6 +2119,14 @@ function terminalWorktreeCommand(command: string, cwd: string, label = "isolated
     ...(silent ? [] : [`echo "[Agent Workbench terminal] ${label}: $(pwd -P)"`]),
     command,
   ].join("; ");
+}
+
+function openCodeCliSessionId(task: Task): string | undefined {
+  if (task.backendId !== "opencode" || !task.agentSessionId) return undefined;
+  if (!OPENCODE_SESSION_ID.test(task.agentSessionId)) {
+    throw Object.assign(new Error("Invalid OpenCode session ID."), { statusCode: 400, code: "INVALID_OPENCODE_SESSION_ID" });
+  }
+  return task.agentSessionId;
 }
 
 function displaySessionId(task: Task): string {
@@ -2330,7 +2352,7 @@ function isStandaloneServerEntry(): boolean {
 
 async function startStandaloneServer(): Promise<void> {
   const started = await createWorkbenchServer();
-  if (started.host === "0.0.0.0") {
+  if (isAllInterfaces(started.host)) {
     console.warn("Warning: Agent Workbench is listening on all interfaces. Keep the token private and prefer SSH port forwarding when possible.");
   }
   console.log(`Agent Workbench running at: ${started.url}`);
@@ -2606,7 +2628,7 @@ function formatUrlHost(host: string): string {
   return host;
 }
 
-function isAllInterfaces(host: string): boolean {
+export function isAllInterfaces(host: string): boolean {
   return host === "0.0.0.0" || host === "::" || host === "[::]";
 }
 

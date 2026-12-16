@@ -44,8 +44,12 @@ export default function NativeTerminalWorkspace({
   const [shellOpen, setShellOpen] = useState(false);
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
-    const saved = Number(window.localStorage.getItem(shellWidthKey));
-    return Number.isFinite(saved) && saved >= 160 ? Math.min(saved, 1200) : 400;
+    try {
+      const saved = Number(window.localStorage.getItem(shellWidthKey));
+      return Number.isFinite(saved) && saved >= 160 ? Math.min(saved, 1200) : 400;
+    } catch {
+      return 400;
+    }
   });
   const [dragging, setDragging] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
@@ -91,7 +95,11 @@ export default function NativeTerminalWorkspace({
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(shellWidthKey, String(shellWidth));
+    try {
+      window.localStorage.setItem(shellWidthKey, String(shellWidth));
+    } catch {
+      /* Keep the terminal usable when browser storage is unavailable. */
+    }
   }, [shellWidth]);
 
   useEffect(() => {

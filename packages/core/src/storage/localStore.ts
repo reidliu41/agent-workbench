@@ -90,6 +90,14 @@ export interface WorkbenchStore {
   health(): Promise<LocalStoreHealth>;
 }
 
+function ownValue<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function setOwnValue<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, { configurable: true, enumerable: true, value, writable: true });
+}
+
 export function emptyStore(): StoreData {
   return {
     handoffs: [],
@@ -143,13 +151,13 @@ export class LocalStore implements WorkbenchStore {
 
   async getSessionGraph(backendId: string): Promise<SessionGraphState> {
     await this.writeQueue;
-    return normalizeSessionGraph((await this.read()).sessionGraphs[backendId] ?? emptySessionGraph());
+    return normalizeSessionGraph(ownValue((await this.read()).sessionGraphs, backendId) ?? emptySessionGraph());
   }
 
   async updateSessionGraph(backendId: string, operation: SessionGraphOperation, sessionIds: string[], revision: number): Promise<SessionGraphState> {
     return this.mutate((data) => {
-      const graph = updateSessionGraph(data.sessionGraphs[backendId] ?? emptySessionGraph(), operation, sessionIds, revision, { id: randomUUID(), now: new Date().toISOString() });
-      data.sessionGraphs[backendId] = graph;
+      const graph = updateSessionGraph(ownValue(data.sessionGraphs, backendId) ?? emptySessionGraph(), operation, sessionIds, revision, { id: randomUUID(), now: new Date().toISOString() });
+      setOwnValue(data.sessionGraphs, backendId, graph);
       return graph;
     });
   }
@@ -254,13 +262,13 @@ export class LocalStore implements WorkbenchStore {
 
   async getSessionBoard(backendId: string): Promise<SessionBoardState> {
     await this.writeQueue;
-    return (await this.read()).sessionBoards[backendId] ?? { todo: [], doing: [], done: [] };
+    return ownValue((await this.read()).sessionBoards, backendId) ?? { todo: [], doing: [], done: [] };
   }
 
   async moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState> {
     return this.mutate((data) => {
-      const board = moveSessionOnBoard(data.sessionBoards[move.backendId] ?? { todo: [], doing: [], done: [] }, sessionIds, move);
-      data.sessionBoards[move.backendId] = board;
+      const board = moveSessionOnBoard(ownValue(data.sessionBoards, move.backendId) ?? { todo: [], doing: [], done: [] }, sessionIds, move);
+      setOwnValue(data.sessionBoards, move.backendId, board);
       return board;
     });
   }
@@ -279,14 +287,15 @@ export class LocalStore implements WorkbenchStore {
 
   async getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>> {
     await this.writeQueue;
-    return (await this.read()).sessionCustomizations[backendId] ?? {};
+    return ownValue((await this.read()).sessionCustomizations, backendId) ?? {};
   }
 
   async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
     return this.mutate((data) => {
-      const entries = data.sessionCustomizations[input.backendId] ??= {};
-      const next = mergeSessionCustomization(entries[input.sessionId] ?? {}, input);
-      if (Object.keys(next).length) entries[input.sessionId] = next;
+      const entries = ownValue(data.sessionCustomizations, input.backendId) ?? {};
+      setOwnValue(data.sessionCustomizations, input.backendId, entries);
+      const next = mergeSessionCustomization(ownValue(entries, input.sessionId) ?? {}, input);
+      if (Object.keys(next).length) setOwnValue(entries, input.sessionId, next);
       else delete entries[input.sessionId];
       return next;
     });
@@ -312,26 +321,27 @@ export class LocalStore implements WorkbenchStore {
       data.diffs = data.diffs.filter((item) => !taskIds.has(item.taskId));
       data.approvals = data.approvals.filter((item) => !taskIds.has(item.taskId));
       data.snapshots = data.snapshots.filter((item) => !taskIds.has(item.taskId));
-      const board = data.sessionBoards[backendId];
+      const board = ownValue(data.sessionBoards, backendId);
       if (board) for (const column of ["todo", "doing", "done"] as const) board[column] = board[column].filter((id) => !ids.has(id));
-      const preferences = data.sessionCustomizations[backendId];
+      const preferences = ownValue(data.sessionCustomizations, backendId);
       if (preferences) for (const id of ids) delete preferences[id];
-      const graph = data.sessionGraphs[backendId];
-      if (graph) data.sessionGraphs[backendId] = removeGraphSessions(graph, ids);
+      const graph = ownValue(data.sessionGraphs, backendId);
+      if (graph) setOwnValue(data.sessionGraphs, backendId, removeGraphSessions(graph, ids));
       return [...taskIds];
     });
   }
 
   async appendEvent(taskId: string, event: AgentEvent): Promise<void> {
     await this.mutate((data) => {
-      data.events[taskId] ??= [];
-      data.events[taskId].push(event);
+      const events = ownValue(data.events, taskId) ?? [];
+      events.push(event);
+      setOwnValue(data.events, taskId, events);
     });
   }
 
   async listEvents(taskId: string): Promise<AgentEvent[]> {
     await this.writeQueue;
-    return (await this.read()).events[taskId] ?? [];
+    return ownValue((await this.read()).events, taskId) ?? [];
   }
 
   async appendDiff(snapshot: DiffSnapshot): Promise<void> {

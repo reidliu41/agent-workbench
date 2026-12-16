@@ -357,7 +357,9 @@ export default function SessionGraph({
                             token,
                           );
                       if (!response.ok) {
-                        const body = (await response.json()) as { message?: string };
+                        const body = (await response.json().catch(() => ({}))) as {
+                          message?: string;
+                        };
                         throw new Error(body.message ?? "Could not prepare handoff.");
                       }
                       const record = (await response.json()) as {

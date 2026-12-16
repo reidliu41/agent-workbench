@@ -306,7 +306,11 @@ export function App(): React.JSX.Element {
     setGraphSessionToAdd(undefined);
     setTagEditor(undefined);
     setFolderDialog(false);
-    window.localStorage.setItem("agent-workbench-native-backend", backendId);
+    try {
+      window.localStorage.setItem("agent-workbench-native-backend", backendId);
+    } catch {
+      /* Keep navigation usable when browser storage is unavailable. */
+    }
     sessionPollingBlocked.current = false;
     void refreshSessionsRef.current();
     const poll = (): void => {

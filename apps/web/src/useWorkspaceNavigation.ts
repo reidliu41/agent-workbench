@@ -26,6 +26,28 @@ interface HistoryEntry {
 const stateKey = "agentWorkbenchNavigation";
 let sequence = 0;
 const newId = () => `${Date.now().toString(36)}-${++sequence}`;
+const NAVIGATION_SNAPSHOT_LIMIT = 100;
+
+export function rememberNavigationSnapshot<T>(
+  snapshots: Map<string, T>,
+  id: string,
+  value: T,
+): void {
+  snapshots.set(id, value);
+  while (snapshots.size > NAVIGATION_SNAPSHOT_LIMIT) {
+    const oldest = snapshots.keys().next().value;
+    if (oldest === undefined) break;
+    snapshots.delete(oldest);
+  }
+}
+
+function readStoredBackend(): string {
+  try {
+    return window.localStorage.getItem("agent-workbench-native-backend") || "codex";
+  } catch {
+    return "codex";
+  }
+}
 
 function readRoute(): WorkspaceRoute {
   const params = new URL(window.location.href).searchParams;
@@ -46,7 +68,7 @@ function readRoute(): WorkspaceRoute {
         "brainstorm-mix",
       ].includes(backend)
         ? backend
-        : window.localStorage.getItem("agent-workbench-native-backend") || "codex",
+        : readStoredBackend(),
     view: view === "settings" || view === "board" || view === "graph" ? view : "session",
     sessionId: params.get("session") || undefined,
     stackId: params.get("stack") || undefined,
@@ -105,7 +127,7 @@ export function useWorkspaceNavigation() {
       const target = initialEntry();
       target.ui = snapshots.current.get(target.id) ?? target.ui;
       current.current = { route: readRoute(), entry: target };
-      snapshots.current.set(target.id, target.ui);
+      rememberNavigationSnapshot(snapshots.current, target.id, target.ui);
       saveEntry(target);
       setRoute(current.current.route);
     };
@@ -134,7 +156,7 @@ export function useWorkspaceNavigation() {
         "",
         url,
       );
-      snapshots.current.set(target.id, target.ui);
+      rememberNavigationSnapshot(snapshots.current, target.id, target.ui);
       current.current = { route: next, entry: target };
       setRoute(next);
     },
@@ -143,7 +165,7 @@ export function useWorkspaceNavigation() {
   const setSearch = useCallback((search: string) => {
     const target = current.current.entry;
     target.ui = { ...target.ui, search };
-    snapshots.current.set(target.id, target.ui);
+    rememberNavigationSnapshot(snapshots.current, target.id, target.ui);
     renderUI((value) => value + 1);
   }, []);
   const saveBoardViewport = useCallback((backendId: string, viewport: BoardViewport) => {
@@ -151,7 +173,7 @@ export function useWorkspaceNavigation() {
       return;
     const target = current.current.entry;
     target.ui = { ...target.ui, boards: { ...target.ui.boards, [backendId]: viewport } };
-    snapshots.current.set(target.id, target.ui);
+    rememberNavigationSnapshot(snapshots.current, target.id, target.ui);
   }, []);
   const getRoute = useCallback(() => current.current.route, []);
   const getEntryId = useCallback(() => current.current.entry.id, []);

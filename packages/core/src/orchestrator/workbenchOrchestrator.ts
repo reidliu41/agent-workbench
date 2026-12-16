@@ -90,7 +90,7 @@ import {
 } from "../integrations/codexSessions.js";
 import { deleteNativeCodexThread, listNativeCodexThreads, readNativeCodexThread, startNativeCodexThread } from "../integrations/codexRpc.js";
 import { listNativeCodexQuestions } from "../integrations/codexQuestions.js";
-import { deleteOpenCodeSession, findOpenCodeSession, listOpenCodeSessions, listOpenCodeSessionQuestions } from "../integrations/opencodeSessions.js";
+import { deleteOpenCodeSession, findOpenCodeSession, listOpenCodeSessions, listOpenCodeSessionQuestions, OPENCODE_SESSION_ID } from "../integrations/opencodeSessions.js";
 import {
   bridgeGeminiSessionToWorktree,
   listGeminiProjectSessionCandidates,
@@ -101,6 +101,22 @@ import {
   listQwenProjectSessions,
 } from "../integrations/qwenSessions.js";
 import type { WorkbenchStore } from "../storage/localStore.js";
+
+const NATIVE_SESSION_UUID = /^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
+const UUID_SESSION_BACKENDS = new Set(["codex", "claude", "gemini", "gemini-acp", "qwen", "copilot"]);
+
+export function validateAgentSessionId(backendId: string | undefined, agentSessionId: unknown): void {
+  if (agentSessionId === undefined) return;
+  const backend = backendId ?? "gemini-acp";
+  const valid = typeof agentSessionId === "string" &&
+    agentSessionId.trim().length > 0 &&
+    !agentSessionId.startsWith("-") &&
+    (backend === "opencode" ? OPENCODE_SESSION_ID.test(agentSessionId) :
+      UUID_SESSION_BACKENDS.has(backend) ? NATIVE_SESSION_UUID.test(agentSessionId) : true);
+  if (!valid) {
+    throw Object.assign(new Error("Invalid agentSessionId."), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  }
+}
 
 export interface AgentBackend {
   id: string;
@@ -358,6 +374,7 @@ export class WorkbenchOrchestrator {
   private async openNativeSessionWorkspace(input: OpenNativeCliSessionRequest): Promise<Task> {
     const backendId = input.backendId;
     if (backendId !== BRAINSTORM_BACKEND_ID && !this.backends.has(backendId)) throw new Error("Backend not found.");
+    validateAgentSessionId(backendId, input.sessionId);
     const native = backendId === "codex" && input.sessionId ? await readNativeCodexThread(input.sessionId) : undefined;
     const claude = backendId === "claude" && input.sessionId ? await findClaudeSession(input.sessionId) : undefined;
     const opencode = backendId === "opencode" && input.sessionId ? findOpenCodeSession(input.sessionId) : undefined;
@@ -648,6 +665,7 @@ export class WorkbenchOrchestrator {
     }
 
     const backendId = input.backendId ?? "gemini-acp";
+    validateAgentSessionId(backendId, input.agentSessionId);
     if (backendId === BRAINSTORM_BACKEND_ID) {
       return this.createBrainstormSession(project, input);
     }

@@ -2,6 +2,12 @@ import { spawn } from "node:child_process";
 import { basename } from "node:path";
 import { sanitizedChildEnv } from "../security/token.js";
 
+export function redactGitCredentials(value: string): string {
+  return value
+    .replace(/https?:\/\/[^/\s@]+@/gi, (match) => `${match.slice(0, match.indexOf("://") + 3)}[REDACTED]@`)
+    .replace(/(^|[^:])\/\/[^/\s@]+@/g, "$1//[REDACTED]@");
+}
+
 export interface CommandResult {
   stdout: string;
   stderr: string;
@@ -537,7 +543,7 @@ export class GitClient {
       };
     }
     if (result.exitCode !== 0) {
-      const message = result.stderr.trim() || result.stdout.trim() || "Failed to create pull request with gh.";
+      const message = redactGitCredentials(result.stderr.trim() || result.stdout.trim() || "Failed to create pull request with gh.");
       return {
         created: false,
         fallbackReason: message,
@@ -564,7 +570,7 @@ export class GitClient {
     if (!slug) {
       throw new Error(
         [
-          `Draft PR creation currently supports GitHub origin remotes only. Found: ${result.stdout.trim() || "none"}`,
+          `Draft PR creation currently supports GitHub origin remotes only. Found: ${redactGitCredentials(result.stdout.trim()) || "none"}`,
           "Use Push branch / Export patch, or set `origin` to a GitHub remote.",
         ].join("\n"),
       );
@@ -574,6 +580,7 @@ export class GitClient {
 }
 
 function formatGitHubWorkflowError(message: string, phase: "push" | "pr"): string {
+  message = redactGitCredentials(message);
   const hints: string[] = [];
   const localGitAccessDenied = /failed to run git|error opening .*\.git.*Permission denied|fatal:.*\.git.*Permission denied/i.test(message);
   if (localGitAccessDenied) {
