@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { rmSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -87,7 +88,52 @@ async function geminiAcpEnvironment(): Promise<NodeJS.ProcessEnv> {
   });
 }
 
-async function writeGeminiAcpSystemSettings(): Promise<string> {
+let cachedSettingsDir: Promise<string> | undefined;
+let createdSettingsDir: string | undefined;
+let exitCleanupRegistered = false;
+
+function registerSettingsDirCleanup(): void {
+  if (exitCleanupRegistered) {
+    return;
+  }
+  exitCleanupRegistered = true;
+  process.once("exit", () => {
+    exitCleanupRegistered = false;
+    const directory = createdSettingsDir;
+    createdSettingsDir = undefined;
+    cachedSettingsDir = undefined;
+    if (!directory) {
+      return;
+    }
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup on process exit.
+    }
+  });
+}
+
+async function createPrivateSettingsDir(): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "agent-workbench-gemini-"));
+  try {
+    await chmod(directory, 0o700);
+    createdSettingsDir = directory;
+    registerSettingsDirCleanup();
+    return directory;
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function getPrivateSettingsDir(): Promise<string> {
+  return (cachedSettingsDir ??= createPrivateSettingsDir().catch((error: unknown) => {
+    cachedSettingsDir = undefined;
+    throw error;
+  }));
+}
+
+export async function writeGeminiAcpSystemSettings(): Promise<string> {
   const settingsContent = `${JSON.stringify(
     {
       general: {
@@ -103,18 +149,36 @@ async function writeGeminiAcpSystemSettings(): Promise<string> {
   const candidatePaths = [
     configuredPath,
     join(homedir(), ".agent-workbench", "gemini-acp-system-settings.json"),
-    join(tmpdir(), "agent-workbench-gemini-acp-system-settings.json"),
   ].filter((path): path is string => Boolean(path));
   let lastError: unknown;
 
   for (const settingsPath of candidatePaths) {
     try {
-      await mkdir(dirname(settingsPath), { recursive: true });
-      await writeFile(settingsPath, settingsContent, "utf8");
+      await mkdir(dirname(settingsPath), { recursive: true, mode: 0o700 });
+      await writeFile(settingsPath, settingsContent, { encoding: "utf8", mode: 0o600 });
       return settingsPath;
     } catch (error) {
       lastError = error;
     }
+  }
+
+  try {
+    const directory = await getPrivateSettingsDir();
+    const settingsPath = join(directory, "gemini-acp-system-settings.json");
+    try {
+      await writeFile(settingsPath, settingsContent, { encoding: "utf8", mode: 0o600 });
+      await chmod(settingsPath, 0o600);
+      return settingsPath;
+    } catch (error) {
+      if (createdSettingsDir === directory) {
+        cachedSettingsDir = undefined;
+        createdSettingsDir = undefined;
+        await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+      }
+      throw error;
+    }
+  } catch (error) {
+    lastError = error;
   }
 
   throw new Error(`Failed to write Gemini ACP system settings: ${formatUnknownError(lastError)}`);

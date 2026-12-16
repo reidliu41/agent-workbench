@@ -4,8 +4,8 @@ export function createLocalToken(): string {
   return `local_${randomBytes(24).toString("base64url")}`;
 }
 
-export function tokenMatches(provided: string | undefined, expected: string): boolean {
-  if (!provided || !expected) {
+export function tokenMatches(provided: unknown, expected: string): boolean {
+  if (typeof provided !== "string" || !provided || !expected) {
     return false;
   }
   const providedDigest = createHash("sha256").update(provided).digest();
@@ -21,7 +21,7 @@ export function sanitizedChildEnv(overrides?: NodeJS.ProcessEnv): NodeJS.Process
 
 export function extractToken(input: {
   authorization?: string;
-  queryToken?: string;
+  queryToken?: unknown;
 }): string | undefined {
   const authorization = input.authorization;
   if (authorization) {
@@ -32,7 +32,7 @@ export function extractToken(input: {
     }
   }
 
-  if (input.queryToken) {
+  if (typeof input.queryToken === "string" && input.queryToken) {
     return input.queryToken;
   }
 

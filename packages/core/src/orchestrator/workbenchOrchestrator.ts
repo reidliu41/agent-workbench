@@ -601,7 +601,13 @@ export class WorkbenchOrchestrator {
     const now = new Date().toISOString();
     const id = randomUUID();
     const worktreeBranch = `agent-workbench/${id}`;
-    const worktreePath = join(this.worktreeRoot, project.name, id);
+    const worktreePath = join(this.worktreeRoot, sanitizePathSegment(project.name), id);
+    if (!isInsideDirectory(resolve(this.worktreeRoot), resolve(worktreePath))) {
+      throw Object.assign(new Error("Worktree path escapes the configured worktree root."), {
+        statusCode: 403,
+        code: "PATH_ESCAPE",
+      });
+    }
 
     const baseBranch = input.baseBranch ?? (await this.options.git.currentBranch(project.path).catch(() => project.defaultBranch));
     await this.options.git.createWorktree(project.path, worktreePath, worktreeBranch, baseBranch ?? project.defaultBranch);
@@ -663,7 +669,13 @@ export class WorkbenchOrchestrator {
 
     const now = new Date().toISOString();
     const id = randomUUID();
-    const worktreePath = join(this.worktreeRoot, project.name, id);
+    const worktreePath = join(this.worktreeRoot, sanitizePathSegment(project.name), id);
+    if (!isInsideDirectory(resolve(this.worktreeRoot), resolve(worktreePath))) {
+      throw Object.assign(new Error("Worktree path escapes the configured worktree root."), {
+        statusCode: 403,
+        code: "PATH_ESCAPE",
+      });
+    }
     const workingBranch = normalizeBranchName(input.workingBranch) || defaultSessionBranchName(id);
     if (await this.options.git.branchExists(project.path, workingBranch)) {
       throw new Error(`Branch already exists: ${workingBranch}. Choose a new session branch name.`);
@@ -6007,10 +6019,14 @@ function displaySessionId(task: Task): string {
   return isNativeGeminiCliSession(task) ? task.agentSessionId! : task.id;
 }
 
-function sanitizePathSegment(value: string): string {
-  return value
+export function sanitizePathSegment(value: string): string {
+  const sanitized = value
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 80) || "session";
+    .slice(0, 80);
+  if (!sanitized || sanitized === "." || sanitized === "..") {
+    return "session";
+  }
+  return sanitized;
 }

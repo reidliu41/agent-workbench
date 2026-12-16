@@ -134,7 +134,12 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   await handoffs.init();
 
   const app = Fastify({ logger: options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1" });
-  await app.register(websocket);
+  await app.register(websocket, {
+    options: {
+      maxPayload: 256 * 1024,
+      perMessageDeflate: false,
+    },
+  });
   app.addHook("onClose", () => terminals.close());
   const handoffTimer = setInterval(() => { void handoffs.observeReplies().catch(() => undefined); }, 5000);
   handoffTimer.unref();
@@ -1041,13 +1046,13 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
 
   app.get("/ws", { websocket: true }, (connection, request) => {
     if (!isAllowedHost(request.headers.host, host)) {
-      connection.close(1008, "Forbidden host");
+      rejectSocket(connection, "Forbidden host");
       return;
     }
 
     const origin = request.headers.origin;
     if (origin && !isAllowedOrigin(origin, request.headers.host, host)) {
-      connection.close(1008, "Forbidden origin");
+      rejectSocket(connection, "Forbidden origin");
       return;
     }
 
@@ -1058,7 +1063,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     });
 
     if (!tokenMatches(provided, token)) {
-      connection.close(1008, "Unauthorized");
+      rejectSocket(connection, "Unauthorized");
       return;
     }
 
@@ -1162,6 +1167,30 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     url: urls.network[0] ?? urls.local[0] ?? `http://${formatUrlHost(host)}:${port}/?token=${encodeURIComponent(token)}`,
     urls,
   };
+}
+
+export interface RejectableSocket {
+  close(code?: number, data?: string): void;
+  off?(event: "close" | "error", listener: () => void): unknown;
+  once?(event: "close" | "error", listener: () => void): unknown;
+  pause?(): void;
+  terminate?(): void;
+}
+
+export function rejectSocket(connection: RejectableSocket, reason: string, timeoutMs = 500): void {
+  connection.pause?.();
+  const clear = () => {
+    clearTimeout(timer);
+    connection.off?.("close", clear);
+  };
+  const timer = setTimeout(() => {
+    connection.off?.("close", clear);
+    connection.terminate?.();
+  }, timeoutMs);
+  timer.unref?.();
+  connection.once?.("close", clear);
+  connection.once?.("error", clear);
+  connection.close(1008, reason);
 }
 
 interface TerminalSocket {

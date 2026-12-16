@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
-import { GitClient, LocalStore, extractToken, sanitizedChildEnv, tokenMatches } from "@agent-workbench/core";
-import { createWorkbenchServer } from "@agent-workbench/server";
+import { EventBus, GitClient, LocalStore, WorkbenchOrchestrator, extractToken, sanitizePathSegment, sanitizedChildEnv, tokenMatches } from "@agent-workbench/core";
+import { createWorkbenchServer, rejectSocket } from "@agent-workbench/server";
 
 const execFileAsync = promisify(execFile);
 
@@ -64,6 +65,13 @@ async function main() {
   assert.equal(extractToken({ authorization: "Bearer header-tok   " }), "header-tok");
   assert.equal(extractToken({ queryToken: "query-tok" }), "query-tok");
 
+  // 1a. F-07: non-string / duplicate query tokens return undefined / false instead of throwing
+  for (const badToken of [["a", "b"], ["local_abc123"], ["local_abc123", "other"], 123, null, { toString: () => "local_abc123" }]) {
+    assert.equal(extractToken({ queryToken: badToken }), undefined);
+    assert.equal(tokenMatches(badToken, "local_abc123"), false);
+  }
+  assert.equal(extractToken({ authorization: "Bearer header-tok", queryToken: ["a", "b"] }), "header-tok");
+
   // 1b. sanitizedChildEnv scrubs AGENT_WORKBENCH_TOKEN
   const prevTokenEnv = process.env.AGENT_WORKBENCH_TOKEN;
   process.env.AGENT_WORKBENCH_TOKEN = "secret-env-token";
@@ -96,6 +104,105 @@ async function main() {
   await assert.rejects(() => git.createBranch(repoDir, "--track"), /Invalid git branch/);
   await assert.rejects(() => git.deleteBranch(repoDir, "--all"), /Invalid git branch/);
   await assert.rejects(() => git.fileAtRef(repoDir, "--format=%H", "README.md"), /Invalid git ref/);
+
+  // 3b. F-05: sanitizePathSegment & worktreeRoot containment in createTask / createSession
+  for (const emptyOrDot of ["", "   ", ".", "..", "--..--", "--.--", "/../", "///---"]) {
+    assert.equal(sanitizePathSegment(emptyOrDot), "session", `expected ${JSON.stringify(emptyOrDot)} to sanitize to "session"`);
+  }
+  assert.equal(sanitizePathSegment("../../etc/passwd"), "..-..-etc-passwd");
+  assert.equal(sanitizePathSegment("my-project_1.0"), "my-project_1.0");
+
+  const resolvedWorktreeRoot = resolve(worktreeRoot);
+  const stopAfterCheck = new Error("STOP_AFTER_WORKTREE_CHECK");
+  const capturedWorktrees = [];
+  const stubStore = new LocalStore(join(tempDir, "orch-store.json"));
+  await stubStore.init();
+  const stubBackend = {
+    id: "stub",
+    name: "Stub",
+    detect: async () => ({ id: "stub", name: "Stub", kind: "generic", available: true, command: "stub", capabilities: [] }),
+    startTask: async () => undefined,
+    startSession: async () => undefined,
+    sendMessage: async () => undefined,
+  };
+  const stubGit = {
+    branchExists: async () => false,
+    currentBranch: async () => "main",
+    createWorktree: async (_repo, targetPath) => {
+      capturedWorktrees.push(targetPath);
+      throw stopAfterCheck;
+    },
+  };
+  const orchestrator = new WorkbenchOrchestrator({
+    store: stubStore,
+    git: stubGit,
+    eventBus: new EventBus(),
+    backends: [stubBackend],
+    worktreeRoot,
+  });
+  for (const [index, maliciousName] of ["..", "--..--", "../../escape", "../sibling", "/etc", "   "].entries()) {
+    const now = new Date().toISOString();
+    const projectId = `proj-${index}`;
+    await stubStore.upsertProject({ id: projectId, name: maliciousName, path: repoDir, defaultBranch: "main", createdAt: now, updatedAt: now });
+    capturedWorktrees.length = 0;
+    await assert.rejects(() => orchestrator.createTask({ projectId, prompt: "test", backendId: "stub", baseBranch: "main" }), (err) => err === stopAfterCheck);
+    await assert.rejects(() => orchestrator.createSession({ projectId, backendId: "stub", baseBranch: "main" }), (err) => err === stopAfterCheck);
+    assert.equal(capturedWorktrees.length, 2);
+    for (const candidate of capturedWorktrees) {
+      const rel = relative(resolvedWorktreeRoot, resolve(candidate));
+      assert(rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel), `worktree escaped root for ${JSON.stringify(maliciousName)}: ${candidate}`);
+      if (maliciousName === ".." || maliciousName === "--..--" || maliciousName === "   ") {
+        assert.equal(rel.split(sep)[0], "session");
+      }
+    }
+  }
+
+  // 3c. F-01 unit: rejectSocket pauses, closes with 1008, unrefs timer, terminates on stall, cancels on close/error
+  const makeFakeSocket = (syncClose = false) => {
+    const emitter = new EventEmitter();
+    const events = [];
+    emitter.pause = () => { events.push("pause"); };
+    emitter.close = (code, reason) => {
+      events.push(`close:${code}:${reason}`);
+      if (syncClose) emitter.emit("close");
+    };
+    emitter.terminate = () => { events.push("terminate"); };
+    emitter.events = events;
+    return emitter;
+  };
+  {
+    const fake = makeFakeSocket();
+    rejectSocket(fake, "Unauthorized", 30);
+    assert.deepEqual(fake.events, ["pause", "close:1008:Unauthorized"]);
+    await new Promise((r) => setTimeout(r, 70));
+    assert.deepEqual(fake.events, ["pause", "close:1008:Unauthorized", "terminate"]);
+  }
+  for (const cancelEvent of ["close", "error"]) {
+    const fake = makeFakeSocket();
+    rejectSocket(fake, "Forbidden origin", 30);
+    fake.emit(cancelEvent, new Error("boom"));
+    await new Promise((r) => setTimeout(r, 70));
+    assert.deepEqual(fake.events, ["pause", "close:1008:Forbidden origin"], `timer must clear on ${cancelEvent}`);
+  }
+  {
+    const fake = makeFakeSocket(true);
+    let unrefCalled = false;
+    const origSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn, ms, ...args) => {
+      const handle = origSetTimeout(fn, ms, ...args);
+      const origUnref = handle.unref.bind(handle);
+      handle.unref = () => { unrefCalled = true; return origUnref(); };
+      return handle;
+    });
+    try {
+      rejectSocket(fake, "Forbidden host", 30);
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+    }
+    assert.equal(unrefCalled, true, "rejectSocket timer must be unref'd");
+    await new Promise((r) => setTimeout(r, 70));
+    assert.deepEqual(fake.events, ["pause", "close:1008:Forbidden host"]);
+  }
 
   // 4. Server HTTP & WebSocket security hardening
   const token = "local_security_smoke_token_1234567890";
@@ -137,6 +244,12 @@ async function main() {
     // Prefix bypass /api/health-extra must require auth (401)
     const healthPrefix = await rawRequest(port, "/api/health-extra");
     assert.equal(healthPrefix.status, 401, "/api/health-extra must require auth");
+
+    // F-07 HTTP: duplicate ?token= query parameter must return 401, never 500
+    const dupTokenRes = await rawRequest(port, `/api/prompts?token=a&token=b`);
+    assert.equal(dupTokenRes.status, 401, `duplicate ?token= must return 401, got ${dupTokenRes.status}`);
+    const dupValidTokenRes = await rawRequest(port, `/api/prompts?token=${encodeURIComponent(token)}&token=b`);
+    assert.equal(dupValidTokenRes.status, 401, `duplicate ?token= containing valid token must return 401, got ${dupValidTokenRes.status}`);
 
     // 4c. Unauthenticated GET / never leaks bearer token
     const rootRes = await rawRequest(port, "/");
@@ -223,6 +336,40 @@ async function main() {
     assert.equal(wsBadToken.code, 1008);
     assert.equal(wsBadToken.reason, "Unauthorized");
 
+    // F-07 WS: duplicate ?token= must close with 1008 Unauthorized
+    const wsDupToken = await wsCloseCode(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}&token=b`);
+    assert.equal(wsDupToken.code, 1008);
+    assert.equal(wsDupToken.reason, "Unauthorized");
+
+    // F-01 WS: maxPayload (256 KiB) & perMessageDeflate disabled
+    assert.equal(started.app.websocketServer.options.maxPayload, 256 * 1024);
+    assert.equal(started.app.websocketServer.options.perMessageDeflate, false);
+    const wsOversized = await new Promise((resolveWs, rejectWs) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`, {
+        perMessageDeflate: true,
+      });
+      let upgradeExtensions;
+      const timer = setTimeout(() => {
+        socket.terminate();
+        rejectWs(new Error("Oversized WebSocket did not close in time"));
+      }, 5000);
+      socket.on("upgrade", (res) => {
+        upgradeExtensions = res.headers["sec-websocket-extensions"];
+      });
+      socket.on("open", () => {
+        socket.send("x".repeat(256 * 1024 + 64));
+      });
+      socket.on("close", (code) => {
+        clearTimeout(timer);
+        resolveWs({ code, upgradeExtensions });
+      });
+      socket.on("error", () => {
+        // Wait for close event.
+      });
+    });
+    assert.equal(wsOversized.upgradeExtensions, undefined, "perMessageDeflate must not be negotiated");
+    assert.equal(wsOversized.code, 1009, `expected 1009 for oversized WS frame, got ${wsOversized.code}`);
+
     // 4f. Session file symlink escape & sandboxed raw file CSP
     await writeFile(join(repoDir, "preview.html"), "<script>alert(1)</script>", "utf8");
     await symlink(outsideSecret, join(repoDir, "escape-link.txt"));
@@ -279,6 +426,47 @@ async function main() {
       body: JSON.stringify({ path: "escape-dir/pwned-subdir" }),
     });
     assert.equal(symlinkDirCreate.status, 403, `symlink directory create escape must return 403, got ${symlinkDirCreate.status}`);
+
+    // 5. F-08: Gemini ACP fallback uses private 0700 mkdtemp dir + 0600 file, cached per process, cleaned up on exit
+    const repoRoot = new URL("..", import.meta.url);
+    const blockedHomeFile = join(tempDir, "home-is-a-file");
+    await writeFile(blockedHomeFile, "not a directory\n", "utf8");
+    const fallbackTmp = join(tempDir, "gemini-tmp");
+    await mkdir(fallbackTmp, { recursive: true });
+    const childEnv = { ...process.env, HOME: blockedHomeFile, TMPDIR: fallbackTmp };
+    delete childEnv.AGENT_WORKBENCH_GEMINI_SYSTEM_SETTINGS_PATH;
+    const probeScript = [
+      'import assert from "node:assert/strict";',
+      'import { readFileSync, statSync } from "node:fs";',
+      'import { dirname } from "node:path";',
+      'import { writeGeminiAcpSystemSettings } from "@agent-workbench/adapters";',
+      'const [a, b] = await Promise.all([writeGeminiAcpSystemSettings(), writeGeminiAcpSystemSettings()]);',
+      'const c = await writeGeminiAcpSystemSettings();',
+      'assert.equal(a, b);',
+      'assert.equal(b, c);',
+      'const dir = dirname(a);',
+      'const dirMode = statSync(dir).mode & 0o777;',
+      'const fileMode = statSync(a).mode & 0o777;',
+      'const content = JSON.parse(readFileSync(a, "utf8"));',
+      'console.log(JSON.stringify({ dir, path: a, dirMode, fileMode, content }));',
+    ].join(" ");
+    const { stdout: probeOut } = await execFileAsync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", probeScript], {
+      cwd: repoRoot,
+      env: childEnv,
+    });
+    const probe = JSON.parse(probeOut.trim());
+    assert.notEqual(probe.path, join(fallbackTmp, "agent-workbench-gemini-acp-system-settings.json"));
+    assert.equal(dirname(probe.dir), fallbackTmp);
+    assert(basename(probe.dir).startsWith("agent-workbench-gemini-"), `unexpected fallback dir: ${probe.dir}`);
+    assert.equal(probe.dirMode, 0o700, `expected 0700 fallback dir, got ${probe.dirMode.toString(8)}`);
+    assert.equal(probe.fileMode, 0o600, `expected 0600 fallback file, got ${probe.fileMode.toString(8)}`);
+    assert.deepEqual(probe.content, { general: { checkpointing: { enabled: false } } });
+    await assert.rejects(() => stat(probe.dir), { code: "ENOENT" }, "fallback temp dir must be removed on process exit");
+    assert.deepEqual(
+      (await readdir(fallbackTmp)).filter((entry) => entry.startsWith("agent-workbench-gemini")),
+      [],
+      "no leftover gemini temp entries after process exit",
+    );
 
     console.log("PASS security-hardening-smoke");
   } finally {
