@@ -4,7 +4,8 @@ import type {
   SystemDoctorResponse,
 } from "@agent-workbench/protocol";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiFetch, getToken, isAuthError, stripTokenFromUrl } from "../auth";
 import { parseRichMessage, RichMessage } from "../components/RichMessage";
 import { SessionNotesPanel } from "../components/SessionNotesPanel";
 import { SettingsWorkspace } from "../features/settings/SettingsWorkspace";
@@ -105,5 +106,118 @@ describe("SessionNotesPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /Save/i }));
     expect(onSave).toHaveBeenCalledWith("Updated note");
     await expectNoA11yViolations(container);
+  });
+});
+
+describe("browser authentication", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    window.localStorage.clear();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("moves the URL credential to storage and strips it without losing route state", () => {
+    const query = new URLSearchParams({
+      backend: "codex",
+      token: "url-secret",
+      view: "graph",
+    });
+    window.history.replaceState({ preserved: true }, "", `/?${query.toString()}#terminal`);
+
+    expect(getToken()).toBe("url-secret");
+
+    const current = new URL(window.location.href);
+    expect(current.searchParams.has("token")).toBe(false);
+    expect(current.searchParams.get("backend")).toBe("codex");
+    expect(current.searchParams.get("view")).toBe("graph");
+    expect(current.hash).toBe("#terminal");
+    expect(window.history.state).toEqual({ preserved: true });
+    expect(window.localStorage.getItem("agent-workbench-token")).toBe("url-secret");
+  });
+
+  it("uses storage and limits the development fallback to development mode", () => {
+    window.localStorage.setItem("agent-workbench-token", "stored-secret");
+    expect(getToken()).toBe("stored-secret");
+
+    window.localStorage.clear();
+    vi.stubEnv("DEV", false);
+    expect(getToken()).toBe("");
+    vi.stubEnv("DEV", true);
+    expect(getToken()).toBe("dev-token");
+  });
+
+  it("attaches bearer authorization without dropping caller headers", async () => {
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+
+    await apiFetch(
+      "/api/prompts?backendId=codex",
+      { headers: { "x-custom": "preserved" }, method: "POST" },
+      "header-secret",
+    );
+    await apiFetch("/api/health", undefined, "");
+
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      "/api/prompts?backendId=codex",
+      expect.objectContaining({ method: "POST" }),
+    );
+    const authenticatedHeaders = new Headers(request.mock.calls[0]?.[1]?.headers);
+    expect(authenticatedHeaders.get("authorization")).toBe("Bearer header-secret");
+    expect(authenticatedHeaders.get("x-custom")).toBe("preserved");
+    expect(new Headers(request.mock.calls[1]?.[1]?.headers).has("authorization")).toBe(false);
+  });
+
+  it("strips token parameters case-insensitively and tolerates replaceState failures", () => {
+    window.history.replaceState(
+      { tab: "board" },
+      "",
+      "/workspace?backend=codex&TOKEN=upper-secret&token=dup-secret&view=board#pane",
+    );
+
+    expect(getToken()).toBe("upper-secret");
+    const current = new URL(window.location.href);
+    expect(current.pathname).toBe("/workspace");
+    expect(current.search).toBe("?backend=codex&view=board");
+    expect(current.hash).toBe("#pane");
+    expect(window.history.state).toEqual({ tab: "board" });
+
+    expect(stripTokenFromUrl("http://localhost:3030/?ToKeN=a&x=1&token=b#h")).toBe(
+      "http://localhost:3030/?x=1#h",
+    );
+
+    window.history.replaceState({}, "", "/?TOKEN=resilient-secret");
+    vi.spyOn(window.history, "replaceState").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    expect(getToken()).toBe("resilient-secret");
+  });
+
+  it("omits Authorization on cross-origin or malformed apiFetch URLs and forwards headers untouched", async () => {
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    const callerHeaders = { "x-custom": "keep" };
+
+    await apiFetch("https://evil.example/api/prompts", { headers: callerHeaders }, "top-secret");
+    await apiFetch("//evil.example/api/prompts", { headers: callerHeaders }, "top-secret");
+    await apiFetch("http://[::1", { headers: callerHeaders }, "top-secret");
+
+    for (const [index, expectedUrl] of [
+      "https://evil.example/api/prompts",
+      "//evil.example/api/prompts",
+      "http://[::1",
+    ].entries()) {
+      expect(request.mock.calls[index]?.[0]).toBe(expectedUrl);
+      expect(request.mock.calls[index]?.[1]?.headers).toBe(callerHeaders);
+      expect(new Headers(request.mock.calls[index]?.[1]?.headers).has("authorization")).toBe(false);
+    }
+
+    expect(isAuthError({ status: 401 })).toBe(true);
+    expect(isAuthError({ statusCode: 403 })).toBe(true);
+    expect(isAuthError({ status: 500 })).toBe(false);
+    expect(isAuthError(null)).toBe(false);
   });
 });

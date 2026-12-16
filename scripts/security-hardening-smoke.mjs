@@ -10,9 +10,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
+import Fastify from "fastify";
 import { EventBus, GitClient, LocalStore, WorkbenchOrchestrator, extractToken, mapSessionFileOpenError, readFilePrefix, sanitizePathSegment, sanitizedChildEnv, stripWorkbenchToken, tokenMatches } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
-import { createWorkbenchServer, rejectSocket, TerminalManager } from "@agent-workbench/server";
+import { createWorkbenchServer, redactTokenFromUrl, rejectSocket, TerminalManager, workbenchLoggerOptions } from "@agent-workbench/server";
 
 const execFileAsync = promisify(execFile);
 
@@ -403,6 +404,131 @@ async function terminalManagerSecuritySmoke() {
   }
 }
 
+async function loggerSecuritySmoke() {
+  assert.equal(
+    redactTokenFromUrl("/api/prompts?token=first-secret&view=graph&TOKEN=second-secret#details"),
+    "/api/prompts?token=[REDACTED]&view=graph&TOKEN=[REDACTED]#details",
+  );
+  const chunks = [];
+  const app = Fastify({
+    logger: {
+      ...workbenchLoggerOptions,
+      stream: { write: (line) => { chunks.push(line); } },
+    },
+  });
+  try {
+    app.log.info({
+      req: {
+        id: "redaction-request",
+        method: "GET",
+        url: "/api/prompts?token=first-secret&view=graph&TOKEN=second-secret&token=third-secret#details",
+        headers: {
+          authorization: "Bearer header-secret",
+          cookie: "session=cookie-secret",
+          referer: "http://localhost/?token=referer-secret",
+          "proxy-authorization": "Basic proxy-secret",
+          "x-api-key": "apikey-secret",
+          "x-auth-request-access-token": "proxy-access-secret",
+          host: "localhost",
+        },
+        ip: "127.0.0.1",
+        socket: { remotePort: 4321 },
+      },
+    }, "redaction probe");
+    app.log.info({
+      req: {
+        id: "missing-socket-request",
+        method: "GET",
+        url: "/api/prompts?token=nosocket-secret",
+        headers: {
+          authorization: "Bearer nosocket-header-secret",
+          host: "localhost",
+        },
+        ip: "127.0.0.1",
+      },
+    }, "missing socket probe");
+  } finally {
+    await app.close();
+  }
+
+  const raw = chunks.join("");
+  const entries = chunks.map((line) => JSON.parse(line));
+  const entry = entries.find((line) => line.msg === "redaction probe");
+  assert(entry, "expected a serialized redaction probe log entry");
+  assert.equal(entry.req.url, "/api/prompts?token=[REDACTED]&view=graph&TOKEN=[REDACTED]&token=[REDACTED]#details");
+  assert.equal("headers" in entry.req, false, "req serializer must omit headers");
+  assert.equal(entry.req.host, "localhost");
+  assert.equal(entry.req.remotePort, 4321);
+
+  const noSocketEntry = entries.find((line) => line.msg === "missing socket probe");
+  assert(noSocketEntry, "expected a serialized missing-socket log entry");
+  assert.equal(noSocketEntry.req.url, "/api/prompts?token=[REDACTED]");
+  assert.equal("headers" in noSocketEntry.req, false, "req serializer must omit headers when socket is absent");
+  assert.equal(noSocketEntry.req.remotePort, undefined);
+
+  for (const secret of [
+    "first-secret",
+    "second-secret",
+    "third-secret",
+    "header-secret",
+    "cookie-secret",
+    "referer-secret",
+    "proxy-secret",
+    "apikey-secret",
+    "proxy-access-secret",
+    "nosocket-secret",
+    "nosocket-header-secret",
+  ]) {
+    assert(!raw.includes(secret), `logger output leaked ${secret}`);
+  }
+
+  // Defense-in-depth: redact.paths must still mask explicit req/res header logs.
+  const redactChunks = [];
+  const redactApp = Fastify({
+    logger: {
+      redact: workbenchLoggerOptions.redact,
+      serializers: { req: (value) => value, res: (value) => value },
+      stream: { write: (line) => { redactChunks.push(line); } },
+    },
+  });
+  try {
+    redactApp.log.info({
+      req: {
+        headers: {
+          authorization: "Bearer explicit-auth-secret",
+          cookie: "sid=explicit-cookie-secret",
+          referer: "http://localhost/?token=explicit-referer-secret",
+          "proxy-authorization": "Basic explicit-proxy-secret",
+        },
+      },
+      res: {
+        headers: {
+          "set-cookie": "sid=explicit-setcookie-secret; HttpOnly",
+        },
+      },
+    }, "explicit header redact probe");
+  } finally {
+    await redactApp.close();
+  }
+  const redactRaw = redactChunks.join("");
+  const redactEntry = redactChunks.map((line) => JSON.parse(line)).find((line) => line.msg === "explicit header redact probe");
+  assert(redactEntry, "expected explicit header redact probe entry");
+  assert.equal(redactEntry.req.headers.authorization, "[REDACTED]");
+  assert.equal(redactEntry.req.headers.cookie, "[REDACTED]");
+  assert.equal(redactEntry.req.headers.referer, "[REDACTED]");
+  assert.equal(redactEntry.req.headers["proxy-authorization"], "[REDACTED]");
+  assert.equal(redactEntry.res.headers["set-cookie"], "[REDACTED]");
+  for (const secret of [
+    "explicit-auth-secret",
+    "explicit-cookie-secret",
+    "explicit-referer-secret",
+    "explicit-proxy-secret",
+    "explicit-setcookie-secret",
+  ]) {
+    assert(!redactRaw.includes(secret), `redact.paths leaked ${secret}`);
+  }
+}
+
 async function main() {
   const tempDir = await mkdtemp(join(tmpdir(), "aw-security-smoke-"));
   const storePath = join(tempDir, "state", "store.json");
@@ -456,6 +582,7 @@ async function main() {
     }
   }
   await terminalManagerSecuritySmoke();
+  await loggerSecuritySmoke();
 
   // 2. Private storage directory & file permissions (0700 / 0600) + atomic backup
   const store = new LocalStore(storePath);

@@ -278,7 +278,7 @@ describe("PromptLibrary", () => {
         return jsonResponse(updated);
       }
       if (method === "PATCH") {
-        const id = decodeURIComponent(url.split("/api/prompts/")[1]?.split("/pin?")[0] ?? "");
+        const id = decodeURIComponent(url.split("/api/prompts/")[1]?.split("/pin")[0] ?? "");
         const body = JSON.parse(String(init?.body)) as { pinned: boolean };
         const updated = store.find((item) => item.id === id);
         if (!updated) return jsonResponse({ message: "Prompt not found." }, 404);

@@ -7,6 +7,7 @@ import type {
 import { fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { mergeAgentEvents } from "../App";
 import { BrainstormInspector } from "../features/brainstorm/BrainstormInspector";
 import { BrainstormPanel } from "../features/brainstorm/BrainstormPanel";
 import { Sidebar } from "../shell/Sidebar";
@@ -130,5 +131,17 @@ describe("BrainstormPanel & BrainstormInspector", () => {
     expect(screen.getByText("done")).toBeInTheDocument();
     expect(screen.getByText("ready")).toBeInTheDocument();
     await expectNoA11yViolations(container);
+  });
+
+  it("merges historical and live events without duplicates in chronological order", () => {
+    const [userEvent, live] = events;
+    if (!userEvent || !live) throw new Error("Expected two brainstorm events");
+    const early = { ...userEvent, timestamp: "2026-01-01T00:00:00Z" };
+    const middle = { ...userEvent, timestamp: "2026-01-01T00:00:02Z" };
+
+    const merged = mergeAgentEvents([live, middle], [userEvent, live, early]);
+
+    expect(merged).toEqual([early, userEvent, middle, live]);
+    expect(merged.filter((event) => event === live)).toHaveLength(1);
   });
 });

@@ -9,6 +9,7 @@ import type { BadgeTone } from "@madronis/react";
 import { Alert, Badge, Button, Card, Textarea } from "@madronis/react";
 import type React from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { apiFetch, isAuthError } from "./auth";
 import { GraphDialog } from "./GraphDialog";
 
 function handoffStatusTone(status: string): BadgeTone {
@@ -74,13 +75,11 @@ export function HandoffCenter({
 
   const request = useCallback(
     async <T,>(path: string, init?: RequestInit): Promise<T> => {
-      const response = await fetch(
-        `${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`,
-        init,
-      );
+      const response = await apiFetch(path, init, token);
       if (!response.ok) {
         const body = (await response.json()) as { message?: string };
         throw Object.assign(new Error(body.message ?? "Could not update handoff."), {
+          status: response.status,
           statusCode: response.status,
         });
       }
@@ -100,8 +99,10 @@ export function HandoffCenter({
     const controller = new AbortController();
     let pending = false;
     let initialized = false;
+    let pollingStopped = false;
+    let timer: number | undefined;
     async function load(): Promise<void> {
-      if (pending || controller.signal.aborted) return;
+      if (pending || pollingStopped || controller.signal.aborted) return;
       pending = true;
       try {
         const data = await request<HandoffSummary[]>(
@@ -174,6 +175,10 @@ export function HandoffCenter({
           }
         }
       } catch (failure) {
+        if (isAuthError(failure)) {
+          pollingStopped = true;
+          if (timer !== undefined) window.clearInterval(timer);
+        }
         if (!controller.signal.aborted) setError(errorMessage(failure));
       } finally {
         pending = false;
@@ -187,15 +192,15 @@ export function HandoffCenter({
       }
     };
     void load();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
+    timer = window.setInterval(() => {
+      if (!pollingStopped && document.visibilityState === "visible") void load();
     }, 2500);
     window.addEventListener("workbench:handoff", open);
     window.addEventListener("focus", load);
     return () => {
       generation.current++;
       controller.abort();
-      clearInterval(timer);
+      if (timer !== undefined) window.clearInterval(timer);
       window.removeEventListener("workbench:handoff", open);
       window.removeEventListener("focus", load);
     };

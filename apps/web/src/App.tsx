@@ -19,6 +19,7 @@ import { matchesSessionTags } from "@agent-workbench/protocol";
 import { Alert, Spinner } from "@madronis/react";
 import { useTheme } from "@madronis/themes";
 import React, { useEffect, useRef, useState } from "react";
+import { apiFetch, getToken, isAuthError } from "./auth";
 import { SessionNotesPanel } from "./components/SessionNotesPanel";
 import { BrainstormInspector } from "./features/brainstorm/BrainstormInspector";
 import { BrainstormPanel } from "./features/brainstorm/BrainstormPanel";
@@ -46,19 +47,8 @@ const SessionGraph = React.lazy(() => import("./SessionGraph"));
 
 const token = getToken();
 
-function getToken(): string {
-  const url = new URL(window.location.href);
-  const fromUrl = url.searchParams.get("token");
-  if (fromUrl) {
-    window.localStorage.setItem("agent-workbench-token", fromUrl);
-    return fromUrl;
-  }
-  return window.localStorage.getItem("agent-workbench-token") ?? "dev-token";
-}
-
 function sessionPageUrl(session: NativeCliSession): string {
   const url = new URL(window.location.pathname, window.location.origin);
-  url.searchParams.set("token", token);
   url.searchParams.set("backend", session.backendId);
   url.searchParams.set("session", session.id);
   return url.href;
@@ -72,20 +62,16 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
   let response: Response;
   try {
-    response = await fetch(
-      `${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`,
-      {
-        ...init,
-        headers,
-      },
-    );
+    response = await apiFetch(path, { ...init, headers }, token);
   } catch (error) {
     throw new Error(networkErrorMessage(error));
   }
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(errorMessageFromResponse(text, response.statusText));
+    throw Object.assign(new Error(errorMessageFromResponse(text, response.statusText)), {
+      status: response.status,
+    });
   }
 
   if (response.status === 204) {
@@ -142,6 +128,15 @@ const browseSessionDirectories = (path?: string, signal?: AbortSignal) =>
     },
   );
 
+export function mergeAgentEvents(current: AgentEvent[], incoming: AgentEvent[]): AgentEvent[] {
+  const unique = new Map<string, AgentEvent>();
+  for (const event of [...current, ...incoming]) unique.set(JSON.stringify(event), event);
+  return [...unique.values()].sort((left, right) => {
+    const difference = Date.parse(left.timestamp) - Date.parse(right.timestamp);
+    return Number.isNaN(difference) ? left.timestamp.localeCompare(right.timestamp) : difference;
+  });
+}
+
 export function App(): React.JSX.Element {
   const navigation = useWorkspaceNavigation();
   const { backendId, view, sessionId, tags: selectedTags } = navigation.route;
@@ -193,6 +188,10 @@ export function App(): React.JSX.Element {
   const brainstormListRef = useRef<HTMLDivElement>(null);
   const selectionVersion = useRef(0);
   const listVersion = useRef(0);
+  const refreshSessionsInFlight = useRef<{ backendId: string; version: number } | undefined>(
+    undefined,
+  );
+  const sessionPollingBlocked = useRef(false);
   const openingRef = useRef<string | undefined>(undefined);
   const attemptedRestore = useRef<string | undefined>(undefined);
   const selectedTaskRef = useRef<Task | undefined>(selectedTask);
@@ -308,10 +307,16 @@ export function App(): React.JSX.Element {
     setTagEditor(undefined);
     setFolderDialog(false);
     window.localStorage.setItem("agent-workbench-native-backend", backendId);
+    sessionPollingBlocked.current = false;
     void refreshSessionsRef.current();
-    const timer = window.setInterval(() => void refreshSessionsRef.current(false, true), 10_000);
+    const poll = (): void => {
+      if (!sessionPollingBlocked.current && document.visibilityState === "visible") {
+        void refreshSessionsRef.current(false, true);
+      }
+    };
+    const timer = window.setInterval(poll, 10_000);
     const onFocus = (): void => {
-      void refreshSessionsRef.current(false, true);
+      poll();
     };
     window.addEventListener("focus", onFocus);
     return () => {
@@ -337,20 +342,30 @@ export function App(): React.JSX.Element {
       task.brainstorm?.participants.filter((participant) => participant.enabled).map((p) => p.id) ??
         [],
     );
-    void api<AgentEvent[]>(`/api/tasks/${selectedBrainstormId}/events`).then((events) => {
-      if (!disposed) {
-        setBrainstormEvents(events);
-      }
-    });
+    void api<AgentEvent[]>(`/api/tasks/${selectedBrainstormId}/events`)
+      .then((events) => {
+        if (!disposed) {
+          setBrainstormEvents((current) => mergeAgentEvents(events, current));
+        }
+      })
+      .catch((failure: unknown) => {
+        if (!disposed) setError(failure instanceof Error ? failure.message : String(failure));
+      });
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(
       `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`,
     );
     socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data)) as ServerMessage;
+      if (disposed) return;
+      let message: ServerMessage;
+      try {
+        message = JSON.parse(String(event.data)) as ServerMessage;
+      } catch {
+        return;
+      }
       if (message.type === "event" && message.event?.taskId === selectedBrainstormId) {
         const nextEvent = message.event;
-        setBrainstormEvents((current) => [...current, nextEvent]);
+        setBrainstormEvents((current) => mergeAgentEvents(current, [nextEvent]));
       }
       if (message.type === "task.updated" && message.task?.id === selectedBrainstormId) {
         updateSelectedTaskRef.current(message.task);
@@ -363,7 +378,9 @@ export function App(): React.JSX.Element {
   }, [selectedBrainstormId]);
 
   async function refreshSessions(force = false, quiet = false): Promise<void> {
+    if (!force && refreshSessionsInFlight.current?.backendId === backendId) return;
     const version = ++listVersion.current;
+    refreshSessionsInFlight.current = { backendId, version };
     if (!quiet) {
       setLoading(true);
     }
@@ -377,10 +394,17 @@ export function App(): React.JSX.Element {
       setSessions(result.sessions);
       setCatalogBackendId(backendId);
     } catch (failure) {
-      if (version === listVersion.current && !quiet) {
-        setError(failure instanceof Error ? failure.message : String(failure));
+      if (version === listVersion.current) {
+        const authError = isAuthError(failure);
+        if (authError) sessionPollingBlocked.current = true;
+        if (!quiet || authError) {
+          setError(failure instanceof Error ? failure.message : String(failure));
+        }
       }
     } finally {
+      if (refreshSessionsInFlight.current?.version === version) {
+        refreshSessionsInFlight.current = undefined;
+      }
       if (version === listVersion.current) {
         setLoading(false);
       }
@@ -719,6 +743,7 @@ export function App(): React.JSX.Element {
           onOpenCommandPalette={() => setCommandOpen(true)}
           onOpenSession={(session) => void openSession(session)}
           onRefreshSessions={() => {
+            sessionPollingBlocked.current = false;
             setError(undefined);
             void refreshSessions(true);
           }}

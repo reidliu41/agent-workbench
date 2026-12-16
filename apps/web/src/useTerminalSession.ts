@@ -12,6 +12,7 @@ import {
 import { FitAddon } from "@xterm/addon-fit";
 import { type ILinkHandler, type IMarker, Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
+import { apiFetch } from "./auth";
 import { claudeTranscriptViewing, jumpToClaudeQuestion } from "./nativeClaudeNavigation";
 import {
   invalidateNativeQuestionNavigation,
@@ -100,6 +101,7 @@ export function useTerminalSession({
     let writes = 0;
     let hasConnected = false;
     let reconnectDelay = 500;
+    let reconnectBlocked = false;
     let questionTimer: number | undefined;
     let questions: SessionQuestion[] = [];
     let buildingIndex = false;
@@ -411,10 +413,11 @@ export function useTerminalSession({
     observer.observe(container);
 
     function connect(): void {
-      if (disposed) return;
+      if (disposed || reconnectBlocked) return;
       wheel.reset();
       cancelNavigation(true);
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
       setStatus(hasConnected ? "reconnecting" : "connecting");
       if (hasConnected) terminal.reset();
       questionRetries = 4;
@@ -437,7 +440,12 @@ export function useTerminalSession({
       });
       current.addEventListener("message", (event) => {
         if (disposed || socket !== current) return;
-        const message = JSON.parse(String(event.data)) as ServerMessage;
+        let message: ServerMessage;
+        try {
+          message = JSON.parse(String(event.data)) as ServerMessage;
+        } catch {
+          return;
+        }
         if (message.type === "task.updated" && message.task?.id === task.id)
           updateRef.current?.(message.task);
         if (message.taskId && message.taskId !== task.id) return;
@@ -474,10 +482,20 @@ export function useTerminalSession({
         }
       });
       current.addEventListener("error", () => {
-        if (!disposed && socket === current) setStatus("reconnecting");
+        if (!disposed && socket === current && !reconnectBlocked) setStatus("reconnecting");
       });
-      current.addEventListener("close", () => {
+      current.addEventListener("close", (event) => {
         if (disposed || socket !== current) return;
+        if (event.code === 1008) {
+          reconnectBlocked = true;
+          if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+          reconnectTimer = undefined;
+          setStatus("error");
+          setError(
+            `Terminal connection rejected: ${event.reason || "Unauthorized access token, host, or origin"}. Correct access and select Reconnect.`,
+          );
+          return;
+        }
         setStatus("reconnecting");
         reconnectTimer = window.setTimeout(connect, reconnectDelay);
         reconnectDelay = Math.min(reconnectDelay * 2, 5000);
@@ -499,13 +517,14 @@ export function useTerminalSession({
           reader.onerror = reject;
           reader.readAsDataURL(image);
         });
-        const response = await fetch(
-          `/api/sessions/${task.id}/uploads/images?token=${encodeURIComponent(token)}`,
+        const response = await apiFetch(
+          `/api/sessions/${task.id}/uploads/images`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ contentBase64, fileName: image.name, mimeType: image.type }),
           },
+          token,
         );
         if (!response.ok) throw new Error(await response.text());
         const upload = (await response.json()) as UploadSessionImageResponse;
@@ -670,6 +689,8 @@ export function useTerminalSession({
       reconnect: () => {
         wheel.reset();
         cancelNavigation(true);
+        reconnectBlocked = false;
+        reconnectDelay = 500;
         setError(undefined);
         if (
           socket &&

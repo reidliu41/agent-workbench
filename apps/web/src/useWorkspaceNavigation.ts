@@ -1,5 +1,6 @@
 import type { SessionBoardColumn } from "@agent-workbench/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stripTokenFromUrl } from "./auth";
 
 export type WorkspaceView = "session" | "settings" | "board" | "graph";
 export interface WorkspaceRoute {
@@ -57,7 +58,7 @@ function readRoute(): WorkspaceRoute {
   };
 }
 function routeUrl(route: WorkspaceRoute): URL {
-  const url = new URL(window.location.href);
+  const url = new URL(stripTokenFromUrl(window.location.href));
   url.searchParams.set("backend", route.backendId);
   const values = {
     view: route.view === "session" ? undefined : route.view,
@@ -79,7 +80,11 @@ function initialEntry(): HistoryEntry {
     : { id: newId(), ui: { search: "", boards: {} } };
 }
 function saveEntry(entry: HistoryEntry, url = window.location.href): void {
-  window.history.replaceState({ ...window.history.state, [stateKey]: entry }, "", url);
+  window.history.replaceState(
+    { ...window.history.state, [stateKey]: entry },
+    "",
+    stripTokenFromUrl(url),
+  );
 }
 
 export function useWorkspaceNavigation() {

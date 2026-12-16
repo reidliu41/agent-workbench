@@ -9,6 +9,7 @@ import { matchesSessionTags, supportsSessionHandoffs } from "@agent-workbench/pr
 import { Alert, Button, Card } from "@madronis/react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { apiFetch, isAuthError } from "./auth";
 import { GraphCanvas } from "./GraphCanvas";
 import { GraphDialog } from "./GraphDialog";
 import type { SessionMenuHandler } from "./SessionActions";
@@ -78,9 +79,12 @@ export default function SessionGraph({
 
   const reload = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
-      const query = `backendId=${encodeURIComponent(backendId)}&token=${encodeURIComponent(token)}`;
-      const response = await fetch(`/api/session-board?${query}`, { signal });
-      if (!response.ok) throw new Error("Could not load Board status. Use Refresh to try again.");
+      const query = `backendId=${encodeURIComponent(backendId)}`;
+      const response = await apiFetch(`/api/session-board?${query}`, { signal }, token);
+      if (!response.ok)
+        throw Object.assign(new Error("Could not load Board status. Use Refresh to try again."), {
+          status: response.status,
+        });
       const nextBoard = (await response.json()) as SessionBoardState;
       if (!signal?.aborted) setBoard(nextBoard);
     },
@@ -89,13 +93,18 @@ export default function SessionGraph({
 
   useEffect(() => {
     const controller = new AbortController();
+    let pollingStopped = false;
     const refresh = () => {
+      if (pollingStopped) return;
       void reload(controller.signal).catch((failure: unknown) => {
+        if (isAuthError(failure)) pollingStopped = true;
         if (!controller.signal.aborted) setError(message(failure));
       });
     };
     refresh();
-    const timer = window.setInterval(refresh, 10000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 10000);
     window.addEventListener("focus", refresh);
     return () => {
       controller.abort();
@@ -309,8 +318,10 @@ export default function SessionGraph({
                       }
                       let draft: HandoffSummary | undefined;
                       if (mode === "review") {
-                        const history = await fetch(
-                          `/api/handoffs?backendId=${encodeURIComponent(backendId)}&summary=true&token=${encodeURIComponent(token)}`,
+                        const history = await apiFetch(
+                          `/api/handoffs?backendId=${encodeURIComponent(backendId)}&summary=true`,
+                          undefined,
+                          token,
                         );
                         if (!history.ok) {
                           throw new Error(
@@ -326,19 +337,25 @@ export default function SessionGraph({
                         );
                       }
                       const response = draft
-                        ? await fetch(
-                            `/api/handoffs/${encodeURIComponent(draft.id)}?token=${encodeURIComponent(token)}`,
+                        ? await apiFetch(
+                            `/api/handoffs/${encodeURIComponent(draft.id)}`,
+                            undefined,
+                            token,
                           )
-                        : await fetch(`/api/handoffs?token=${encodeURIComponent(token)}`, {
-                            method: "POST",
-                            headers: { "content-type": "application/json" },
-                            body: JSON.stringify({
-                              backendId,
-                              source: edge.source,
-                              target: edge.target,
-                              mode,
-                            }),
-                          });
+                        : await apiFetch(
+                            "/api/handoffs",
+                            {
+                              method: "POST",
+                              headers: { "content-type": "application/json" },
+                              body: JSON.stringify({
+                                backendId,
+                                source: edge.source,
+                                target: edge.target,
+                                mode,
+                              }),
+                            },
+                            token,
+                          );
                       if (!response.ok) {
                         const body = (await response.json()) as { message?: string };
                         throw new Error(body.message ?? "Could not prepare handoff.");

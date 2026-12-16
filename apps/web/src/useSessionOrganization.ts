@@ -1,6 +1,7 @@
 import type { SessionGraphOperation, SessionGraphState } from "@agent-workbench/protocol";
 import { emptySessionGraph } from "@agent-workbench/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { apiFetch, isAuthError } from "./auth";
 
 export interface SessionOrganization {
   graph: SessionGraphState;
@@ -36,12 +37,18 @@ export function useSessionOrganization(backendId: string, token: string): Sessio
     async (signal?: AbortSignal): Promise<void> => {
       const version = ++reads.current,
         generation = epoch.current;
-      const response = await fetch(
-        `/api/session-graph?backendId=${encodeURIComponent(backendId)}&token=${encodeURIComponent(token)}`,
+      const response = await apiFetch(
+        `/api/session-graph?backendId=${encodeURIComponent(backendId)}`,
         { signal },
+        token,
       );
       if (!response.ok)
-        throw new Error("Could not load Stacks and tags. Use Refresh to try again.");
+        throw Object.assign(
+          new Error("Could not load Stacks and tags. Use Refresh to try again."),
+          {
+            status: response.status,
+          },
+        );
       const next = (await response.json()) as SessionGraphState;
       if (!signal?.aborted && version === reads.current && generation === epoch.current) {
         graphRef.current = next;
@@ -60,14 +67,18 @@ export function useSessionOrganization(backendId: string, token: string): Sessio
     setBusy(false);
     setError(undefined);
     const controller = new AbortController();
+    let pollingStopped = false;
     const refresh = () => {
-      if (!busyRef.current && !locks.current)
-        void load(controller.signal).catch((failure: unknown) => {
-          if (!controller.signal.aborted) setError(message(failure));
-        });
+      if (pollingStopped || busyRef.current || locks.current) return;
+      void load(controller.signal).catch((failure: unknown) => {
+        if (isAuthError(failure)) pollingStopped = true;
+        if (!controller.signal.aborted) setError(message(failure));
+      });
     };
     refresh();
-    const timer = window.setInterval(refresh, 10000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 10000);
     window.addEventListener("focus", refresh);
     return () => {
       epoch.current++;
@@ -94,11 +105,15 @@ export function useSessionOrganization(backendId: string, token: string): Sessio
       setError(undefined);
       reads.current++;
       try {
-        const response = await fetch(`/api/session-graph?token=${encodeURIComponent(token)}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ backendId, revision: graphRef.current.revision, operation }),
-        });
+        const response = await apiFetch(
+          "/api/session-graph",
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ backendId, revision: graphRef.current.revision, operation }),
+          },
+          token,
+        );
         if (!response.ok) {
           const failure = (await response.json()) as { message?: string };
           if (response.status === 409) {

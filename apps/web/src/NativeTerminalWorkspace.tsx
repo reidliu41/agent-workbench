@@ -2,6 +2,7 @@ import type { SessionQuestion, SessionQuestionListResponse, Task } from "@agent-
 import { Alert, Badge, Button } from "@madronis/react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
+import { apiFetch } from "./auth";
 import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
 import { SessionSummary } from "./SessionSummary";
@@ -97,13 +98,31 @@ export default function NativeTerminalWorkspace({
     if (!questionsOpen || !["codex", "claude", "opencode"].includes(task.backendId)) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    let stopped = false;
     async function refresh(): Promise<void> {
+      if (stopped) return;
+      if (document.visibilityState !== "visible") {
+        timer = window.setTimeout(() => void refresh(), 4000);
+        return;
+      }
       setQuestionsLoading(true);
       try {
-        const response = await fetch(
-          `/api/sessions/${task.id}/questions?token=${encodeURIComponent(token)}`,
+        const response = await apiFetch(
+          `/api/sessions/${task.id}/questions`,
           { signal: controller.signal },
+          token,
         );
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          stopped = true;
+          if (!controller.signal.aborted) {
+            setQuestionsError(
+              response.status === 404
+                ? "Questions are not available for this session."
+                : "Questions are no longer authorized for this session.",
+            );
+          }
+          return;
+        }
         if (!response.ok) throw new Error("Could not load questions. Please try again.");
         const result = (await response.json()) as SessionQuestionListResponse;
         if (!controller.signal.aborted) {
@@ -117,12 +136,13 @@ export default function NativeTerminalWorkspace({
       } finally {
         if (!controller.signal.aborted) {
           setQuestionsLoading(false);
-          timer = window.setTimeout(() => void refresh(), 4000);
+          if (!stopped) timer = window.setTimeout(() => void refresh(), 4000);
         }
       }
     }
     void refresh();
     return () => {
+      stopped = true;
       controller.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };

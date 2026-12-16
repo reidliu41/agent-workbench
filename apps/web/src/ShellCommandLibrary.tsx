@@ -21,6 +21,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { apiFetch } from "./auth";
 import { LibraryContentPreview } from "./LibraryContentPreview";
 import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
 import { LibraryPinButton } from "./LibraryPinButton";
@@ -67,8 +68,8 @@ export function ShellCommandLibrary({
 
   const request = useCallback(
     async <T,>(path = "", method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> => {
-      const response = await fetch(
-        `/api/shell-commands${path}?token=${encodeURIComponent(token)}`,
+      const response = await apiFetch(
+        `/api/shell-commands${path}`,
         {
           method,
           signal,
@@ -77,6 +78,7 @@ export function ShellCommandLibrary({
             ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
             : {}),
         },
+        token,
       );
       const result = (await response.json().catch(() => ({}))) as T & { message?: string };
       if (!response.ok) {

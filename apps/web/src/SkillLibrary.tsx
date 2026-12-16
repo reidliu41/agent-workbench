@@ -30,6 +30,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { apiFetch } from "./auth";
 import { LibraryContentPreview } from "./LibraryContentPreview";
 import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
 
@@ -75,14 +76,18 @@ export function SkillLibrary({ task, token }: { task: Task; token: string }): Re
 
   const request = useCallback(
     async <T,>(suffix = "", method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> => {
-      const response = await fetch(`${url}${suffix}?token=${encodeURIComponent(token)}`, {
-        method,
-        signal,
-        cache: "no-store",
-        ...(body
-          ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
-          : {}),
-      });
+      const response = await apiFetch(
+        `${url}${suffix}`,
+        {
+          method,
+          signal,
+          cache: "no-store",
+          ...(body
+            ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+            : {}),
+        },
+        token,
+      );
       if (!response.ok) {
         if (response.status === 404 && !suffix) {
           throw new Error(

@@ -19,6 +19,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { apiFetch } from "./auth";
 import { copyText } from "./clipboard";
 import { LibraryContentPreview } from "./LibraryContentPreview";
 import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
@@ -87,7 +88,7 @@ export function PromptLibrary({
     const controller = new AbortController();
     setLoading(true);
     setError(undefined);
-    void fetch(`/api/prompts?token=${encodeURIComponent(token)}`, { signal: controller.signal })
+    void apiFetch("/api/prompts", { signal: controller.signal }, token)
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load prompts. Close and reopen to retry.");
         const result = (await response.json()) as SavedPrompt[];
@@ -275,13 +276,14 @@ export function PromptLibrary({
     setBusy(true);
     setError(undefined);
     try {
-      const response = await fetch(
-        `/api/prompts${draft.id ? `/${encodeURIComponent(draft.id)}` : ""}?token=${encodeURIComponent(token)}`,
+      const response = await apiFetch(
+        `/api/prompts${draft.id ? `/${encodeURIComponent(draft.id)}` : ""}`,
         {
           method: draft.id ? "PUT" : "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ title: draft.title.trim(), content: draft.content }),
         },
+        token,
       );
       if (!response.ok) {
         const result = (await response.json()) as { message?: string };
@@ -311,13 +313,14 @@ export function PromptLibrary({
     setBusy(true);
     setError(undefined);
     try {
-      const response = await fetch(
-        `/api/prompts/${encodeURIComponent(prompt.id)}/pin?token=${encodeURIComponent(token)}`,
+      const response = await apiFetch(
+        `/api/prompts/${encodeURIComponent(prompt.id)}/pin`,
         {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ pinned: !prompt.pinned }),
         },
+        token,
       );
       const saved = (await response.json()) as SavedPrompt & { message?: string };
       if (!response.ok)
@@ -337,9 +340,10 @@ export function PromptLibrary({
     setBusy(true);
     setError(undefined);
     try {
-      const response = await fetch(
-        `/api/prompts/${encodeURIComponent(deleting.id)}?token=${encodeURIComponent(token)}`,
+      const response = await apiFetch(
+        `/api/prompts/${encodeURIComponent(deleting.id)}`,
         { method: "DELETE" },
+        token,
       );
       if (!response.ok && response.status !== 404) {
         throw new Error("Could not delete the prompt. Please try again.");

@@ -112,6 +112,35 @@ export interface StartedServer {
   };
 }
 
+export function redactTokenFromUrl(url: string): string {
+  return url.replace(/([?&]token=)[^&#]*/gi, "$1[REDACTED]");
+}
+
+export const workbenchLoggerOptions = {
+  redact: {
+    paths: [
+      "req.headers.authorization",
+      "req.headers.cookie",
+      "req.headers.referer",
+      'req.headers["proxy-authorization"]',
+      'res.headers["set-cookie"]',
+    ],
+    censor: "[REDACTED]",
+  },
+  serializers: {
+    req(request: FastifyRequest) {
+      return {
+        id: request.id,
+        method: request.method,
+        url: redactTokenFromUrl(request.url),
+        host: request.headers.host,
+        remoteAddress: request.ip,
+        remotePort: request.socket?.remotePort,
+      };
+    },
+  },
+};
+
 export async function createWorkbenchServer(options: ServerOptions = {}): Promise<StartedServer> {
   const host = options.host ?? process.env.AGENT_WORKBENCH_HOST ?? "127.0.0.1";
   const port = options.port ?? numberFromEnv("AGENT_WORKBENCH_PORT", 3030);
@@ -133,7 +162,8 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   const handoffs = new SessionHandoffs(store, orchestrator, (id) => terminals.ensureClaudeHandoffTarget(id));
   await handoffs.init();
 
-  const app = Fastify({ logger: options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1" });
+  const loggerEnabled = options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1";
+  const app = Fastify({ logger: loggerEnabled ? workbenchLoggerOptions : false });
   await app.register(websocket, {
     options: {
       maxPayload: 256 * 1024,

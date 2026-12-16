@@ -3,6 +3,7 @@ import { Alert, Button, Textarea } from "@madronis/react";
 import type React from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { apiFetch } from "./auth";
 import type { TerminalTextSelection } from "./terminalSelection";
 
 export function TerminalShellAction({
@@ -72,13 +73,13 @@ export function ShellSelectionDialog({
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
-  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection?token=${encodeURIComponent(token)}`;
+  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection`;
 
   const destination = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
       setLoading(true);
       try {
-        const response = await fetch(endpoint, { signal, cache: "no-store" });
+        const response = await apiFetch(endpoint, { signal, cache: "no-store" }, token);
         if (response.status === 404) {
           throw new Error(
             "Run in Shell requires the updated gateway. Restart Workbench when active CLI and Shell tasks can be interrupted.",
@@ -99,7 +100,7 @@ export function ShellSelectionDialog({
         if (mounted.current && !signal?.aborted) setLoading(false);
       }
     },
-    [endpoint],
+    [endpoint, token],
   );
 
   useEffect(() => {
@@ -157,11 +158,15 @@ export function ShellSelectionDialog({
         };
       }
       const { requestId } = attempt.current;
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ requestId, content, target }),
-      });
+      const response = await apiFetch(
+        endpoint,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ requestId, content, target }),
+        },
+        token,
+      );
       const body = await response.json();
       if (!response.ok) {
         // A changed destination requires another explicit review/click. Never
