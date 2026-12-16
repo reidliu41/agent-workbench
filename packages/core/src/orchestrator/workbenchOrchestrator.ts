@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { access, appendFile, lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, appendFile, lstat, mkdir, open, readFile, readdir, realpath, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { populateSessionBoard } from "@agent-workbench/protocol";
@@ -155,6 +156,9 @@ interface QueuedTurn {
 
 const BRAINSTORM_BACKEND_ID = "brainstorm-mix";
 const BRAINSTORM_TIMEOUT_MS = Number.parseInt(process.env.AGENT_WORKBENCH_BRAINSTORM_TIMEOUT_MS ?? "180000", 10);
+const MAX_SESSION_FILE_BYTES = 5 * 1024 * 1024;
+const SESSION_FILE_READ_CHUNK_BYTES = 64 * 1024;
+const SESSION_FILE_TEXT_PREFIX_BYTES = 8 * 1024;
 
 export class WorkbenchOrchestrator {
   private readonly activeTurns = new Map<string, string>();
@@ -2654,26 +2658,35 @@ export class WorkbenchOrchestrator {
     const resolved = resolveSessionFilePath(worktreePath, filePath);
     try {
       const verifiedPath = await assertPathWithinWorktree(worktreePath, resolved.absolutePath, false);
-      const [buffer, metadata] = await Promise.all([
-        readFile(verifiedPath),
-        stat(verifiedPath),
-      ]);
-      const mimeType = fileMimeType(resolved.relativePath);
-      const kind = sessionFileKind(resolved.relativePath, buffer, mimeType);
-      return {
-        content: kind === "text" ? buffer.toString("utf8") : "",
-        encoding: kind === "text" ? "utf8" : "binary",
-        kind,
-        mimeType,
-        path: resolved.relativePath,
-        size: metadata.size,
-        updatedAt: metadata.mtime.toISOString(),
-      };
-    } catch (error) {
-      if (isNodeError(error, "ENOENT")) {
-        throw new Error(`Session file not found: ${resolved.relativePath}`);
+      const handle = await open(verifiedPath, sessionFileReadFlags());
+      try {
+        const metadata = await handle.stat();
+        if (!metadata.isFile()) {
+          throw sessionFileTypeError(resolved.relativePath);
+        }
+        if (metadata.size > MAX_SESSION_FILE_BYTES) {
+          throw sessionFileTooLargeError(resolved.relativePath);
+        }
+        const buffer = await readFilePrefix(handle, MAX_SESSION_FILE_BYTES + 1);
+        if (buffer.length > MAX_SESSION_FILE_BYTES) {
+          throw sessionFileTooLargeError(resolved.relativePath);
+        }
+        const mimeType = fileMimeType(resolved.relativePath);
+        const kind = sessionFileKind(resolved.relativePath, buffer, mimeType);
+        return {
+          content: kind === "text" ? buffer.toString("utf8") : "",
+          encoding: kind === "text" ? "utf8" : "binary",
+          kind,
+          mimeType,
+          path: resolved.relativePath,
+          size: buffer.length,
+          updatedAt: metadata.mtime.toISOString(),
+        };
+      } finally {
+        await handle.close();
       }
-      throw error;
+    } catch (error) {
+      throw mapSessionFileOpenError(error, resolved.relativePath);
     }
   }
 
@@ -2689,24 +2702,27 @@ export class WorkbenchOrchestrator {
     const resolved = resolveSessionFilePath(worktreePath, filePath);
     try {
       const verifiedPath = await assertPathWithinWorktree(worktreePath, resolved.absolutePath, false);
-      const [buffer, metadata] = await Promise.all([
-        readFile(verifiedPath),
-        stat(verifiedPath),
-      ]);
-      const mimeType = fileMimeType(resolved.relativePath);
-      return {
-        absolutePath: verifiedPath,
-        kind: sessionFileKind(resolved.relativePath, buffer, mimeType),
-        mimeType,
-        path: resolved.relativePath,
-        size: metadata.size,
-        updatedAt: metadata.mtime.toISOString(),
-      };
-    } catch (error) {
-      if (isNodeError(error, "ENOENT")) {
-        throw new Error(`Session file not found: ${resolved.relativePath}`);
+      const handle = await open(verifiedPath, sessionFileReadFlags());
+      try {
+        const metadata = await handle.stat();
+        if (!metadata.isFile()) {
+          throw sessionFileTypeError(resolved.relativePath);
+        }
+        const buffer = await readFilePrefix(handle, SESSION_FILE_TEXT_PREFIX_BYTES);
+        const mimeType = fileMimeType(resolved.relativePath);
+        return {
+          absolutePath: verifiedPath,
+          kind: sessionFileKind(resolved.relativePath, buffer, mimeType),
+          mimeType,
+          path: resolved.relativePath,
+          size: metadata.size,
+          updatedAt: metadata.mtime.toISOString(),
+        };
+      } finally {
+        await handle.close();
       }
-      throw error;
+    } catch (error) {
+      throw mapSessionFileOpenError(error, resolved.relativePath);
     }
   }
 
@@ -4608,6 +4624,68 @@ function resolveSessionFilePath(worktreePath: string, filePath: string): { absol
     absolutePath,
     relativePath: relativePath.split(sep).join("/"),
   };
+}
+
+function sessionFileReadFlags(): number {
+  return constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+}
+
+function sessionFileTypeError(path: string): Error {
+  return Object.assign(new Error(`Session path is not a regular file: ${path}`), {
+    statusCode: 400,
+    code: "INVALID_SESSION_FILE",
+  });
+}
+
+function sessionFileTooLargeError(path: string): Error {
+  return Object.assign(new Error(`Session file is too large. Limit is 5 MiB: ${path}`), {
+    statusCode: 400,
+    code: "SESSION_FILE_TOO_LARGE",
+  });
+}
+
+export function mapSessionFileOpenError(error: unknown, relativePath: string): unknown {
+  if (isNodeError(error, "ENOENT")) {
+    return Object.assign(new Error(`Session file not found: ${relativePath}`), {
+      statusCode: 404,
+      code: "NOT_FOUND",
+    });
+  }
+  if (isNodeError(error, "ELOOP")) {
+    return Object.assign(new Error(`Session file cannot be opened through a symbolic link: ${relativePath}`), {
+      statusCode: 403,
+      code: "PATH_ESCAPE",
+    });
+  }
+  if (isNodeError(error, "EISDIR") || isNodeError(error, "ENXIO") || isNodeError(error, "ENOTDIR")) {
+    return sessionFileTypeError(relativePath);
+  }
+  return error;
+}
+
+export async function readFilePrefix(handle: FileHandle, maxBytes: number): Promise<Buffer> {
+  if (maxBytes <= 0) {
+    return Buffer.alloc(0);
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const chunkSize = Math.min(SESSION_FILE_READ_CHUNK_BYTES, maxBytes - total);
+    const chunk = Buffer.allocUnsafe(chunkSize);
+    const { bytesRead } = await handle.read(chunk, 0, chunkSize, total);
+    if (bytesRead === 0) {
+      break;
+    }
+    chunks.push(bytesRead === chunkSize ? chunk : chunk.subarray(0, bytesRead));
+    total += bytesRead;
+  }
+  if (chunks.length === 0) {
+    return Buffer.alloc(0);
+  }
+  if (chunks.length === 1) {
+    return chunks[0]!;
+  }
+  return Buffer.concat(chunks, total);
 }
 
 async function assertPathWithinWorktree(worktreePath: string, targetPath: string, allowMissing: boolean): Promise<string> {

@@ -2,14 +2,17 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, mkdtemp, open, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
-import { EventBus, GitClient, LocalStore, WorkbenchOrchestrator, extractToken, sanitizePathSegment, sanitizedChildEnv, tokenMatches } from "@agent-workbench/core";
-import { createWorkbenchServer, rejectSocket } from "@agent-workbench/server";
+import { EventBus, GitClient, LocalStore, WorkbenchOrchestrator, extractToken, mapSessionFileOpenError, readFilePrefix, sanitizePathSegment, sanitizedChildEnv, stripWorkbenchToken, tokenMatches } from "@agent-workbench/core";
+import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
+import { createWorkbenchServer, rejectSocket, TerminalManager } from "@agent-workbench/server";
 
 const execFileAsync = promisify(execFile);
 
@@ -43,6 +46,363 @@ async function wsCloseCode(url, headers = {}) {
   });
 }
 
+const ProbeBackends = [ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, QwenTerminalBackend, GeminiAcpBackend, GeminiBackend];
+
+async function adapterSecuritySmoke(tempDir) {
+  const command = join(tempDir, "security-probe-cli");
+  await writeFile(command, `#!/usr/bin/env node
+if (process.env.AW_SECURITY_PROBE_MODE === "large") {
+  process.stdout.write("x".repeat(128 * 1024));
+} else if (process.env.AW_SECURITY_PROBE_MODE === "hang") {
+  setInterval(() => {}, 1000);
+} else {
+  console.log(JSON.stringify({
+    upper: process.env.AGENT_WORKBENCH_TOKEN,
+    lower: process.env.agent_workbench_token,
+    mixed: process.env.AgEnT_WoRkBeNcH_ToKeN,
+  }));
+}
+`, { mode: 0o700 });
+  const previousMode = process.env.AW_SECURITY_PROBE_MODE;
+  try {
+    for (const Backend of ProbeBackends) {
+      const status = await new Backend(command).detect();
+      assert.equal(status.available, true, `${Backend.name}: ${status.details}`);
+      const environment = JSON.parse(status.version);
+      assert.deepEqual(environment, {}, `${Backend.name} leaked a workbench token into its probe`);
+    }
+
+    process.env.AW_SECURITY_PROBE_MODE = "large";
+    for (const Backend of ProbeBackends) {
+      const status = await new Backend(command).detect();
+      assert.equal(status.available, false, `${Backend.name} must reject an oversized probe response`);
+    }
+
+    process.env.AW_SECURITY_PROBE_MODE = "hang";
+    const startedAt = Date.now();
+    const status = await new ClaudeTerminalBackend(command).detect();
+    const elapsed = Date.now() - startedAt;
+    assert.equal(status.available, false, "a hung probe must time out");
+    assert(elapsed >= 8000 && elapsed < 15000, `probe timeout should be about 10s, got ${elapsed}ms`);
+  } finally {
+    if (previousMode === undefined) delete process.env.AW_SECURITY_PROBE_MODE;
+    else process.env.AW_SECURITY_PROBE_MODE = previousMode;
+  }
+}
+
+let nextFakeTerminalPid = 40000;
+
+function fakeTerminalHandle(task, options = {}) {
+  const handle = {
+    activityDisposals: 0,
+    buffer: [],
+    channel: options.channel ?? "agent",
+    cols: options.cols ?? 120,
+    command: options.command ?? "sleep 1",
+    cwd: options.cwd ?? "/tmp",
+    disposals: 0,
+    inputRevision: 0,
+    kills: 0,
+    mouseEncoding: () => "",
+    process: {
+      pid: nextFakeTerminalPid++,
+      kill: () => { handle.kills += 1; },
+      resize: () => undefined,
+      write: () => undefined,
+    },
+    rows: options.rows ?? 32,
+    screen: {
+      clear: () => undefined,
+      dispose: () => { handle.disposals += 1; },
+      resize: () => undefined,
+      write: (_data, callback) => callback?.(),
+    },
+    serializer: { serialize: () => "FAKE-REPLAY" },
+    shellId: `shell-${task.id}`,
+    subscribers: new Set(),
+    task,
+    activity: { dispose: () => { handle.activityDisposals += 1; } },
+  };
+  return handle;
+}
+
+async function terminalManagerSecuritySmoke() {
+  const now = new Date().toISOString();
+  const makeContext = (id, backendId = "generic-pty") => ({
+    task: {
+      id,
+      projectId: "security-project",
+      backendId,
+      title: id,
+      prompt: "",
+      status: "created",
+      createdAt: now,
+      updatedAt: now,
+      workspaceKind: "native",
+      worktreePath: "/tmp",
+      ...(backendId === "claude" ? { agentSessionId: "claude-native-target" } : {}),
+    },
+    worktreePath: "/tmp",
+  });
+  const openContext = makeContext("concurrent-open");
+  const handoffContext = makeContext("concurrent-handoff", "claude");
+  const terminalStarts = [];
+  const recordedStarts = [];
+  const orchestrator = {
+    openNativeSession: async () => handoffContext.task,
+    sessionTerminalContext: async (taskId) => {
+      if (taskId === "missing-open") throw new Error("session lookup failed");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return taskId === openContext.task.id ? openContext : handoffContext;
+    },
+    recordTerminalStarted: async (taskId) => { recordedStarts.push(taskId); },
+  };
+  const manager = new TerminalManager(orchestrator);
+  manager.start = (key, channel, taskId, task, cwd, cols, rows, command) => {
+    const handle = fakeTerminalHandle(task, { channel, cols, rows, command, cwd });
+    manager.sessions.set(key, handle);
+    terminalStarts.push({ key, handle });
+    return handle;
+  };
+  const socketMessages = () => {
+    const messages = [];
+    return { messages, socket: { send: (data) => messages.push(JSON.parse(data)) } };
+  };
+  const left = socketMessages(), right = socketMessages();
+  await Promise.all([
+    manager.open(openContext.task.id, left.socket, { command: "sleep 1", cols: 80, rows: 24 }),
+    manager.open(openContext.task.id, right.socket, { command: "sleep 1", cols: 80, rows: 24 }),
+  ]);
+  assert.equal(terminalStarts.filter(({ key }) => key === openContext.task.id).length, 1, "concurrent opens must share one start");
+  const openHandle = manager.sessions.get(openContext.task.id);
+  assert.equal(openHandle.subscribers.size, 2, "both callers must still receive the shared terminal");
+  assert(left.messages.some((message) => message.data === "FAKE-REPLAY"));
+  assert(right.messages.some((message) => message.data === "FAKE-REPLAY"));
+
+  const [handoffPid, duplicateHandoffPid] = await Promise.all([
+    manager.ensureClaudeHandoffTarget("claude-native-target"),
+    manager.ensureClaudeHandoffTarget("claude-native-target"),
+  ]);
+  assert.equal(handoffPid, duplicateHandoffPid);
+  assert.equal(terminalStarts.filter(({ key }) => key === handoffContext.task.id).length, 1, "concurrent handoffs must share one start");
+  assert.deepEqual(recordedStarts.sort(), [handoffContext.task.id, openContext.task.id].sort());
+
+  const failed = await Promise.allSettled([
+    manager.open("missing-open", left.socket),
+    manager.open("missing-open", right.socket),
+  ]);
+  assert(failed.every((result) => result.status === "rejected"));
+  assert.equal(manager.pendingAgentOpens.size, 0, "pending opens must be cleaned in finally");
+
+  openHandle.diffRefresh = setTimeout(() => undefined, 60000);
+  openHandle.sessionLinkRefresh = setInterval(() => undefined, 60000);
+  await manager.close();
+  assert.equal(manager.sessions.size, 0, "close must remove every terminal handle");
+  for (const { handle } of terminalStarts) {
+    assert.equal(handle.kills, 1, "close must kill each live PTY once");
+    assert.equal(handle.disposals, 1, "close must dispose each screen once");
+    assert.equal(handle.activityDisposals, 1, "close must dispose each activity tracker");
+    assert.equal(handle.obsolete, true);
+    assert.equal(handle.subscribers.size, 0);
+  }
+  assert.equal(openHandle.diffRefresh, undefined);
+  assert.equal(openHandle.sessionLinkRefresh, undefined);
+
+  const detachManager = new TerminalManager({});
+  const exited = fakeTerminalHandle(openContext.task);
+  exited.exited = { exitCode: 0 };
+  exited.subscribers.add(left.socket);
+  exited.subscribers.add(right.socket);
+  detachManager.sessions.set(openContext.task.id, exited);
+  detachManager.detach(left.socket);
+  assert.equal(detachManager.sessions.get(openContext.task.id), exited, "remaining subscribers keep exited scrollback replayable");
+  assert.equal(exited.disposals, 0);
+  detachManager.detach(right.socket);
+  assert.equal(detachManager.sessions.has(openContext.task.id), false, "last detach must evict an exited handle");
+  assert.equal(exited.disposals, 1);
+  assert.equal(exited.kills, 0, "an already exited PTY must not be killed again");
+  await detachManager.close();
+
+  const removeManager = new TerminalManager({});
+  const agent = fakeTerminalHandle(openContext.task);
+  const shell = fakeTerminalHandle(openContext.task, { channel: "project-shell" });
+  agent.diffRefresh = setTimeout(() => undefined, 60000);
+  shell.sessionLinkRefresh = setInterval(() => undefined, 60000);
+  removeManager.sessions.set(openContext.task.id, agent);
+  removeManager.sessions.set(`${openContext.task.id}:project-shell`, shell);
+  removeManager.remove(openContext.task.id);
+  assert.equal(removeManager.sessions.size, 0, "deletion must remove agent and project-shell handles");
+  for (const handle of [agent, shell]) {
+    assert.equal(handle.kills, 1);
+    assert.equal(handle.disposals, 1);
+    assert.equal(handle.obsolete, true);
+  }
+  assert.equal(agent.diffRefresh, undefined);
+  assert.equal(shell.sessionLinkRefresh, undefined);
+  await removeManager.close();
+
+  const nodePty = createRequire(import.meta.url)("node-pty");
+  const originalSpawn = nodePty.spawn;
+  let orphanManager, orphanHandle, dataListener, spawnOptions;
+  const fakePty = {
+    pid: nextFakeTerminalPid++,
+    kill: () => undefined,
+    resize: () => undefined,
+    write: () => undefined,
+    onData: (listener) => { dataListener = listener; return { dispose: () => undefined }; },
+    onExit: () => ({ dispose: () => undefined }),
+  };
+  try {
+    nodePty.spawn = (_executable, _args, options) => { spawnOptions = options; return fakePty; };
+    orphanManager = new TerminalManager({
+      recordTerminalNativeSessionCandidate: async () => undefined,
+      recordTerminalExited: async () => undefined,
+      refreshSessionDiff: async () => undefined,
+    });
+    orphanHandle = orphanManager.start(
+      openContext.task.id,
+      "agent",
+      openContext.task.id,
+      openContext.task,
+      "/tmp",
+      80,
+      24,
+      "printf safe",
+      undefined,
+      {
+        AGENT_WORKBENCH_TOKEN: "upper-secret",
+        agent_workbench_token: "lower-secret",
+        AgEnT_WoRkBeNcH_ToKeN: "mixed-secret",
+      },
+    );
+    assert.equal(Object.keys(spawnOptions.env).some((key) => key.toLowerCase() === "agent_workbench_token"), false, "PTY environment must strip every token-key casing");
+    const replacement = fakeTerminalHandle(openContext.task);
+    const replacementMessages = [];
+    replacement.subscribers.add({ send: (data) => replacementMessages.push(data) });
+    orphanManager.sessions.set(openContext.task.id, replacement);
+    assert.equal(orphanHandle.obsolete, undefined, "this test exercises identity rather than the obsolete flag");
+    dataListener("ORPHANED-OUTPUT");
+    assert.deepEqual(replacementMessages, [], "an orphaned PTY must not broadcast into its replacement");
+    assert.equal(orphanHandle.buffer.join("").includes("ORPHANED-OUTPUT"), false);
+    orphanManager.disposeHandle(openContext.task.id, replacement, true);
+    orphanManager.disposeHandle(openContext.task.id, replacement, true);
+    assert.equal(replacement.kills, 1, "disposeHandle must be idempotent");
+    assert.equal(replacement.disposals, 1);
+    assert.equal(replacement.activityDisposals, 1);
+  } finally {
+    if (orphanManager) {
+      if (orphanHandle && !orphanHandle.obsolete) orphanManager.disposeHandle(openContext.task.id, orphanHandle, true);
+      await orphanManager.close();
+    }
+    nodePty.spawn = originalSpawn;
+  }
+
+  // F-09 race guards: epoch bumps on remove/restart, closed flag, and stale attachSocket callback.
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  {
+    const gate = deferred();
+    const ctx = makeContext("remove-mid-open");
+    let starts = 0;
+    const mgr = new TerminalManager({
+      sessionTerminalContext: async () => gate.promise,
+      recordTerminalStarted: async () => undefined,
+    });
+    mgr.start = () => { starts += 1; return fakeTerminalHandle(ctx.task); };
+    const sock = socketMessages();
+    const pending = mgr.open(ctx.task.id, sock.socket);
+    mgr.remove(ctx.task.id);
+    assert.equal(mgr.pendingAgentOpens.size, 0, "remove must drop pending agent open");
+    gate.resolve(ctx);
+    await pending;
+    assert.equal(starts, 0, "stale open aborted by remove must not spawn a PTY");
+    assert.equal(mgr.sessions.size, 0);
+    assert.deepEqual(sock.messages, []);
+    await mgr.close();
+  }
+  {
+    const firstGate = deferred();
+    const secondGate = deferred();
+    const ctx = makeContext("restart-mid-open");
+    let call = 0;
+    const startedHandles = [];
+    const mgr = new TerminalManager({
+      sessionTerminalContext: async () => (++call === 1 ? firstGate.promise : secondGate.promise),
+      recordTerminalStarted: async () => undefined,
+    });
+    mgr.start = (key, channel, _taskId, task) => {
+      const h = fakeTerminalHandle(task, { channel });
+      mgr.sessions.set(key, h);
+      startedHandles.push(h);
+      return h;
+    };
+    const oldSock = socketMessages(), newSock = socketMessages();
+    const firstOpen = mgr.open(ctx.task.id, oldSock.socket);
+    const restarted = mgr.restart(ctx.task.id, newSock.socket);
+    const secondPending = mgr.pendingAgentOpens.get(ctx.task.id);
+    assert(secondPending, "restart must register its own pending open");
+    firstGate.resolve(ctx);
+    await firstOpen;
+    assert.equal(mgr.pendingAgentOpens.get(ctx.task.id), secondPending, "stale open finally must not wipe restart's pending entry");
+    assert.equal(startedHandles.length, 0, "stale open must not spawn after restart");
+    secondGate.resolve(ctx);
+    await restarted;
+    assert.equal(startedHandles.length, 1, "restart must spawn exactly one PTY");
+    assert.equal(startedHandles[0].subscribers.has(newSock.socket), true);
+    assert.equal(startedHandles[0].subscribers.has(oldSock.socket), false);
+    await mgr.close();
+  }
+  {
+    const openGate = deferred();
+    const handoffGate = deferred();
+    const shellGate = deferred();
+    const openCtx = makeContext("close-open");
+    const handoffCtx = makeContext("close-handoff", "claude");
+    const shellCtx = makeContext("close-shell");
+    let starts = 0;
+    const mgr = new TerminalManager({
+      openNativeSession: async () => handoffGate.promise,
+      sessionTerminalContext: async (id) => (id === openCtx.task.id ? openGate.promise : shellGate.promise),
+      recordTerminalStarted: async () => undefined,
+    });
+    const origStart = mgr.start.bind(mgr);
+    mgr.start = () => { starts += 1; return fakeTerminalHandle(openCtx.task); };
+    const pOpen = mgr.open(openCtx.task.id, socketMessages().socket);
+    const pHandoff = mgr.ensureClaudeHandoffTarget("claude-close");
+    const pShell = mgr.openProjectShell(shellCtx.task.id, socketMessages().socket);
+    const closing = mgr.close();
+    assert.equal(mgr.pendingAgentOpens.size, 0, "close must clear pending agent opens");
+    openGate.resolve(openCtx);
+    handoffGate.resolve(handoffCtx.task);
+    shellGate.resolve(shellCtx);
+    const [, handoffResult] = await Promise.allSettled([pOpen, pHandoff, pShell, closing]);
+    assert.equal(handoffResult.status, "rejected");
+    assert.equal(handoffResult.reason?.name, "TerminalOpenAbortedError");
+    await Promise.all([pOpen, pShell, closing]);
+    assert.equal(starts, 0, "in-flight opens must not spawn after close");
+    await assert.rejects(() => mgr.sharedAgentOpen("after-close", async () => fakeTerminalHandle(openCtx.task)), { name: "TerminalOpenAbortedError" });
+    assert.throws(() => origStart("after-close", "agent", "after-close", openCtx.task, "/tmp", 80, 24, "true"), { name: "TerminalOpenAbortedError" });
+  }
+  {
+    const mgr = new TerminalManager({});
+    let writeCb;
+    const handle = fakeTerminalHandle(openContext.task);
+    handle.screen.write = (_data, cb) => { writeCb = cb; };
+    mgr.sessions.set(openContext.task.id, handle);
+    const sock = socketMessages();
+    const attaching = mgr.attachSocket(openContext.task.id, handle, sock.socket);
+    mgr.sessions.delete(openContext.task.id);
+    writeCb();
+    await attaching;
+    assert.equal(handle.subscribers.size, 0, "stale attachSocket callback must not subscribe after replacement");
+    assert.deepEqual(sock.messages, []);
+    await mgr.close();
+  }
+}
+
 async function main() {
   const tempDir = await mkdtemp(join(tmpdir(), "aw-security-smoke-"));
   const storePath = join(tempDir, "state", "store.json");
@@ -72,17 +432,30 @@ async function main() {
   }
   assert.equal(extractToken({ authorization: "Bearer header-tok", queryToken: ["a", "b"] }), "header-tok");
 
-  // 1b. sanitizedChildEnv scrubs AGENT_WORKBENCH_TOKEN
-  const prevTokenEnv = process.env.AGENT_WORKBENCH_TOKEN;
-  process.env.AGENT_WORKBENCH_TOKEN = "secret-env-token";
+  // 1b. F-04: child environments strip every casing of AGENT_WORKBENCH_TOKEN.
+  const tokenKeys = ["AGENT_WORKBENCH_TOKEN", "agent_workbench_token", "AgEnT_WoRkBeNcH_ToKeN"];
+  const previousTokenEnvironment = Object.fromEntries(tokenKeys.map((key) => [key, process.env[key]]));
+  for (const key of tokenKeys) process.env[key] = `secret-${key}`;
   try {
+    const source = { ...Object.fromEntries(tokenKeys.map((key) => [key, `secret-${key}`])), CUSTOM_VAR: "unchanged" };
+    const original = { ...source };
+    const stripped = stripWorkbenchToken(source);
+    assert.deepEqual(source, original, "stripWorkbenchToken must not mutate its input");
+    assert.equal(stripped.CUSTOM_VAR, "unchanged");
     const scrubbed = sanitizedChildEnv({ CUSTOM_VAR: "ok" });
-    assert.equal(scrubbed.AGENT_WORKBENCH_TOKEN, undefined, "sanitizedChildEnv must strip AGENT_WORKBENCH_TOKEN");
+    for (const key of tokenKeys) {
+      assert.equal(stripped[key], undefined, `stripWorkbenchToken missed ${key}`);
+      assert.equal(scrubbed[key], undefined, `sanitizedChildEnv missed ${key}`);
+    }
     assert.equal(scrubbed.CUSTOM_VAR, "ok");
+    await adapterSecuritySmoke(tempDir);
   } finally {
-    if (prevTokenEnv === undefined) delete process.env.AGENT_WORKBENCH_TOKEN;
-    else process.env.AGENT_WORKBENCH_TOKEN = prevTokenEnv;
+    for (const key of tokenKeys) {
+      if (previousTokenEnvironment[key] === undefined) delete process.env[key];
+      else process.env[key] = previousTokenEnvironment[key];
+    }
   }
+  await terminalManagerSecuritySmoke();
 
   // 2. Private storage directory & file permissions (0700 / 0600) + atomic backup
   const store = new LocalStore(storePath);
@@ -402,6 +775,123 @@ async function main() {
     assert.equal(rawHtml.status, 200);
     assert.equal(rawHtml.headers["content-security-policy"], "default-src 'none'; sandbox");
     assert.equal(rawHtml.headers["x-content-type-options"], "nosniff");
+
+    // F-06: previews/raw streams reject special files, cap buffered reads, and sniff only 8 KiB.
+    const nonRegularPaths = ["not-regular.txt"];
+    await mkdir(join(session.worktreePath, "not-regular.txt"));
+    if (process.platform !== "win32") {
+      await execFileAsync("mkfifo", [join(session.worktreePath, "named-pipe.txt")]);
+      nonRegularPaths.push("named-pipe.txt");
+    }
+    for (const path of nonRegularPaths) {
+      for (const endpoint of ["files", "files/raw"]) {
+        const response = await fetch(`http://127.0.0.1:${port}/api/sessions/${session.id}/${endpoint}?path=${path}`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(3000),
+        });
+        const body = await response.text();
+        assert.equal(response.status, 400, `${endpoint} must reject ${path}: ${body}`);
+        assert(body.includes("not a regular file"), body);
+      }
+    }
+
+    const oversized = Buffer.alloc(5 * 1024 * 1024 + 1, 65);
+    await writeFile(join(session.worktreePath, "oversized.txt"), oversized);
+    const oversizedPreview = await fetch(`http://127.0.0.1:${port}/api/sessions/${session.id}/files?path=oversized.txt`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const oversizedError = await oversizedPreview.text();
+    assert.equal(oversizedPreview.status, 400, oversizedError);
+    assert(oversizedError.includes("Limit is 5 MiB"), oversizedError);
+    const oversizedRaw = await rawRequest(port, `/api/sessions/${session.id}/files/raw?path=oversized.txt`, {
+      authorization: `Bearer ${token}`,
+    });
+    assert.equal(oversizedRaw.status, 200, "raw downloads must remain streamed rather than capped");
+    assert.equal(oversizedRaw.body.length, oversized.length);
+
+    await writeFile(join(session.worktreePath, "prefix.dat"), Buffer.concat([Buffer.alloc(8192, 65), Buffer.from([0])]));
+    const fileProbeStore = new LocalStore(storePath);
+    await fileProbeStore.init();
+    const fileProbeOrchestrator = new WorkbenchOrchestrator({
+      store: fileProbeStore,
+      git: new GitClient(),
+      eventBus: new EventBus(),
+      backends: [new CodexTerminalBackend()],
+    });
+    const prefixInfo = await fileProbeOrchestrator.sessionFileReadInfo(session.id, "prefix.dat");
+    assert.equal(prefixInfo.kind, "text", "raw metadata must classify from only the first 8 KiB");
+    const rawPrefix = await rawRequest(port, `/api/sessions/${session.id}/files/raw?path=prefix.dat`, {
+      authorization: `Bearer ${token}`,
+    });
+    assert.equal(rawPrefix.status, 200);
+    assert.equal(rawPrefix.body.length, 8193, "the raw descriptor must stream the complete file from offset zero");
+
+    // F-06: errno mapping hides absolute paths & preserves HTTP status/code; readFilePrefix reads bounded chunks.
+    const fakeAbs = "/secret/abs/host/path/file.txt";
+    for (const [errno, expectedStatus, expectedCode] of [
+      ["ENOENT", 404, "NOT_FOUND"],
+      ["ELOOP", 403, "PATH_ESCAPE"],
+      ["EISDIR", 400, "INVALID_SESSION_FILE"],
+      ["ENXIO", 400, "INVALID_SESSION_FILE"],
+      ["ENOTDIR", 400, "INVALID_SESSION_FILE"],
+    ]) {
+      const mapped = mapSessionFileOpenError(Object.assign(new Error(`${errno}: open '${fakeAbs}'`), { code: errno }), "rel/file.txt");
+      assert.equal(mapped.statusCode, expectedStatus, errno);
+      assert.equal(mapped.code, expectedCode, errno);
+      assert(mapped.message.includes("rel/file.txt"), mapped.message);
+      assert(!mapped.message.includes(fakeAbs), `must not leak abs path for ${errno}: ${mapped.message}`);
+    }
+    if (process.platform !== "win32" && constants.O_NOFOLLOW) {
+      await assert.rejects(
+        () => open(join(session.worktreePath, "escape-link.txt"), constants.O_RDONLY | constants.O_NOFOLLOW),
+        (err) => {
+          const mapped = mapSessionFileOpenError(err, "escape-link.txt");
+          assert.equal(mapped.statusCode, 403);
+          assert.equal(mapped.code, "PATH_ESCAPE");
+          assert(mapped.message.includes("escape-link.txt"));
+          assert(!mapped.message.includes(tempDir), `ELOOP leaked tempDir: ${mapped.message}`);
+          return true;
+        },
+      );
+    }
+    await mkdir(join(session.worktreePath, "origin-dir.txt"));
+    await symlink("loop-b.txt", join(session.worktreePath, "loop-a.txt"));
+    await symlink("loop-a.txt", join(session.worktreePath, "loop-b.txt"));
+    for (const [relPath, expectedStatus, expectedCode] of [
+      ["does-not-exist.txt", 404, "NOT_FOUND"],
+      ["preview.html/child", 400, "INVALID_SESSION_FILE"],
+      ["origin-dir.txt", 400, "INVALID_SESSION_FILE"],
+      ["loop-a.txt", 403, "PATH_ESCAPE"],
+    ]) {
+      for (const endpoint of ["files", "files/raw"]) {
+        const res = await fetch(`http://127.0.0.1:${port}/api/sessions/${session.id}/${endpoint}?path=${encodeURIComponent(relPath)}`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        const text = await res.text();
+        assert.equal(res.status, expectedStatus, `${endpoint} ${relPath}: ${text}`);
+        assert.equal(JSON.parse(text).code, expectedCode, `${endpoint} ${relPath}: ${text}`);
+        assert(!text.includes(tempDir), `${endpoint} ${relPath} leaked tempDir: ${text}`);
+        assert(!text.includes(session.worktreePath), `${endpoint} ${relPath} leaked worktreePath: ${text}`);
+      }
+    }
+    const maxBytes = 5 * 1024 * 1024;
+    let maxChunkRequested = 0;
+    const streamingHandle = {
+      read: async (buf, offset, length, position) => {
+        maxChunkRequested = Math.max(maxChunkRequested, length);
+        const remaining = maxBytes + 100 - position;
+        if (remaining <= 0) return { bytesRead: 0, buffer: buf };
+        const n = Math.min(length, 32 * 1024, remaining);
+        buf.fill(66, offset, offset + n);
+        return { bytesRead: n, buffer: buf };
+      },
+    };
+    const capped = await readFilePrefix(streamingHandle, maxBytes + 1);
+    assert.equal(capped.length, maxBytes + 1, "readFilePrefix must stop at maxBytes");
+    assert(maxChunkRequested <= 64 * 1024, `readFilePrefix must read in bounded chunks, got ${maxChunkRequested}`);
+    await writeFile(join(session.worktreePath, "empty.txt"), "");
+    const emptyPreview = await fileProbeOrchestrator.readSessionFile(session.id, "empty.txt");
+    assert.equal(emptyPreview.size, 0);
 
     const symlinkRead = await fetch(`http://127.0.0.1:${port}/api/sessions/${session.id}/files?path=escape-link.txt`, {
       headers: { authorization: `Bearer ${token}` },

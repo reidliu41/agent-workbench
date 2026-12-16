@@ -2,8 +2,8 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import websocket from "@fastify/websocket";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { access, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { constants, createReadStream } from "node:fs";
+import { access, open, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { createRequire as createModuleRequire } from "node:module";
 import { homedir, networkInterfaces } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -37,7 +37,7 @@ import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol"
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { EventBus, GitClient, OPENCODE_SESSION_ID, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, openCodeSessionWorking, sanitizedChildEnv, tokenMatches } from "@agent-workbench/core";
+import { EventBus, GitClient, OPENCODE_SESSION_ID, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
@@ -371,7 +371,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const taskIds = (await orchestrator.listTasks()).filter((task) => task.projectId === params.id).map((task) => task.id);
     const result = await orchestrator.deleteProject(params.id);
     for (const taskId of taskIds) {
-      setImmediate(() => terminals.stop(taskId));
+      terminals.remove(taskId);
     }
     return { ok: true, ...result };
   });
@@ -542,7 +542,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const { confirmedSessionId } = request.body as { confirmedSessionId: string };
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     const result = await orchestrator.deleteNativeCodexSession(sessionId);
-    for (const id of result.deletedTaskIds) { terminals.stop(id); terminals.stopProjectShell(id); }
+    for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
 
@@ -557,7 +557,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     await terminals.stopClaudeSession(sessionId);
     const result = await orchestrator.deleteNativeClaudeSession(sessionId);
-    for (const id of result.deletedTaskIds) terminals.stopProjectShell(id);
+    for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
 
@@ -571,7 +571,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const { confirmedSessionId } = request.body as { confirmedSessionId: string };
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     const result = await orchestrator.deleteNativeOpenCodeSession(sessionId);
-    for (const id of result.deletedTaskIds) { terminals.stop(id); terminals.stopProjectShell(id); }
+    for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
 
@@ -782,7 +782,26 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const file = await orchestrator.sessionFileReadInfo(params.id, query.path);
     reply.header("cache-control", "no-store");
     reply.header("content-security-policy", "default-src 'none'; sandbox");
-    return reply.type(file.mimeType).send(createReadStream(file.absolutePath));
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await open(file.absolutePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    } catch (error) {
+      throw mapSessionFileOpenError(error, file.path);
+    }
+    try {
+      const metadata = await handle.stat();
+      if (!metadata.isFile()) {
+        throw Object.assign(new Error(`Session path is not a regular file: ${file.path}`), {
+          statusCode: 400,
+          code: "INVALID_SESSION_FILE",
+        });
+      }
+      // ReadStream takes ownership of the descriptor and closes it on end/error.
+      return reply.type(file.mimeType).send(createReadStream(file.absolutePath, { fd: handle, autoClose: true }));
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw mapSessionFileOpenError(error, file.path);
+    }
   });
 
   app.get("/api/sessions/:id/tree", async (request): Promise<SessionTreeEntry[]> => {
@@ -973,14 +992,14 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.post("/api/sessions/:id/discard", async (request) => {
     const params = request.params as { id: string };
     await orchestrator.deleteSession(params.id);
-    setImmediate(() => terminals.stop(params.id));
+    terminals.remove(params.id);
     return { ok: true };
   });
 
   app.delete("/api/sessions/:id", async (request) => {
     const params = request.params as { id: string };
     await orchestrator.deleteSession(params.id);
-    setImmediate(() => terminals.stop(params.id));
+    terminals.remove(params.id);
     return { ok: true };
   });
 
@@ -1220,6 +1239,14 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
+  if (
+    typeof source.statusCode === "number" &&
+    source.statusCode >= 400 &&
+    (code === "NOT_FOUND" || code === "PATH_ESCAPE" || code === "INVALID_SESSION_FILE" || code === "SESSION_FILE_TOO_LARGE" || code === "INVALID_PATH")
+  ) {
+    return apiError(source.statusCode, code, simplifyServerError(rawMessage));
+  }
+
   if (rawMessage.startsWith("Missing required field:")) {
     return apiError(400, "BAD_REQUEST", rawMessage, "Check the request payload and include the required field.");
   }
@@ -1284,6 +1311,7 @@ interface TerminalHandle {
   command: string;
   cwd: string;
   diffRefresh?: NodeJS.Timeout;
+  disposed?: boolean;
   exited?: {
     exitCode: number;
   };
@@ -1301,8 +1329,18 @@ interface TerminalHandle {
   task: Task;
 }
 
-class TerminalManager {
+class TerminalOpenAbortedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TerminalOpenAbortedError";
+  }
+}
+
+export class TerminalManager {
+  private closed = false;
+  private readonly epochs = new Map<string, number>();
   private readonly sessions = new Map<string, TerminalHandle>();
+  private readonly pendingAgentOpens = new Map<string, Promise<TerminalHandle>>();
   private readonly activitySubscribers = new Map<TerminalSocket, string>();
   private readonly codexHistory = new CodexHistoryBridge();
   private readonly shellInputrc = new ShellInputrc();
@@ -1310,10 +1348,57 @@ class TerminalManager {
 
   constructor(private readonly orchestrator: WorkbenchOrchestrator) {}
 
+  private epoch(key: string): number {
+    return this.epochs.get(key) ?? 0;
+  }
+
+  private bumpEpoch(key: string): number {
+    const next = this.epoch(key) + 1;
+    this.epochs.set(key, next);
+    return next;
+  }
+
+  private isStale(key: string, startEpoch: number): boolean {
+    return this.closed || this.epoch(key) !== startEpoch;
+  }
+
+  private assertActiveOpen(key: string, startEpoch: number): void {
+    if (this.closed) {
+      throw new TerminalOpenAbortedError("Terminal manager is closed.");
+    }
+    if (this.epoch(key) !== startEpoch) {
+      throw new TerminalOpenAbortedError("Terminal session was closed or restarted while opening.");
+    }
+  }
+
   async close(): Promise<void> {
+    this.closed = true;
+    for (const key of new Set([...this.sessions.keys(), ...this.pendingAgentOpens.keys(), ...this.epochs.keys()])) {
+      this.bumpEpoch(key);
+    }
+    this.pendingAgentOpens.clear();
     this.activitySubscribers.clear();
-    for (const handle of this.sessions.values()) handle.activity?.dispose();
+    for (const [key, handle] of [...this.sessions]) {
+      this.disposeHandle(key, handle, true);
+    }
+    this.sessions.clear();
+    this.selectionRequests.clear();
     await Promise.all([this.codexHistory.close(), this.shellInputrc.close()]);
+  }
+
+  private sharedAgentOpen(key: string, operation: (startEpoch: number) => Promise<TerminalHandle>): Promise<TerminalHandle> {
+    if (this.closed) return Promise.reject(new TerminalOpenAbortedError("Terminal manager is closed."));
+    const existing = this.sessions.get(key);
+    if (existing && !existing.exited) return Promise.resolve(existing);
+    const pending = this.pendingAgentOpens.get(key);
+    if (pending) return pending;
+    const startEpoch = this.epoch(key);
+    const opening = operation(startEpoch);
+    const tracked = opening.finally(() => {
+      if (this.pendingAgentOpens.get(key) === tracked) this.pendingAgentOpens.delete(key);
+    });
+    this.pendingAgentOpens.set(key, tracked);
+    return tracked;
   }
 
   watchActivity(socket: TerminalSocket, backendId?: string): void {
@@ -1340,59 +1425,109 @@ class TerminalManager {
   }
 
   async ensureClaudeHandoffTarget(sessionId: string): Promise<number> {
+    if (this.closed) throw new TerminalOpenAbortedError("Terminal manager is closed.");
     const task = await this.orchestrator.openNativeSession({ backendId: "claude", sessionId });
-    const context = await this.orchestrator.sessionTerminalContext(task.id);
-    const key = terminalKey(task.id, "agent"), existing = this.sessions.get(key);
-    if (existing && !existing.exited) return existing.process.pid;
-    if (existing?.exited) existing.screen.dispose();
-    const executable = process.env.CLAUDE_CODE_COMMAND ?? "claude", args = ["--resume", sessionId];
-    const handle = this.start(key, "agent", task.id, context.task, context.worktreePath, 120, 32, [executable, ...args].map(shellQuote).join(" "), args);
-    handle.recordedStart = true;
-    void this.orchestrator.recordTerminalStarted(task.id, handle.command, handle.cwd).catch(() => undefined);
+    if (this.closed) throw new TerminalOpenAbortedError("Terminal manager is closed.");
+    const key = terminalKey(task.id, "agent");
+    const startEpoch = this.epoch(key);
+    const handle = await this.sharedAgentOpen(key, async (openEpoch) => {
+      const context = await this.orchestrator.sessionTerminalContext(task.id);
+      this.assertActiveOpen(key, openEpoch);
+      const existing = this.sessions.get(key);
+      if (existing && !existing.exited) return existing;
+      const executable = process.env.CLAUDE_CODE_COMMAND ?? "claude", args = ["--resume", sessionId];
+      return this.start(key, "agent", task.id, context.task, context.worktreePath, 120, 32, [executable, ...args].map(shellQuote).join(" "), args);
+    });
+    this.assertActiveOpen(key, startEpoch);
+    if (handle.obsolete || this.sessions.get(key) !== handle) {
+      throw new TerminalOpenAbortedError("Terminal session was closed or restarted while opening.");
+    }
+    if (!handle.recordedStart) {
+      handle.recordedStart = true;
+      void this.orchestrator.recordTerminalStarted(task.id, handle.command, handle.cwd).catch(() => undefined);
+    }
     return handle.process.pid;
   }
 
   async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
-    const context = await this.orchestrator.sessionTerminalContext(taskId);
-    const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
-      ? context.task.backendId === "codex"
-        ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, (socket) => this.codexHistory.socket(socket))
-        : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId]
-        : context.task.backendId === "opencode" && OPENCODE_SESSION_ID.test(context.task.agentSessionId) ? ["-s", context.task.agentSessionId] : undefined
-      : undefined;
-    const cols = clampTerminalSize(size.cols, 2, 240, 120);
-    const rows = clampTerminalSize(size.rows, 1, 80, 32);
     const key = terminalKey(taskId, "agent");
-    const existing = this.sessions.get(key);
-    const executable = context.task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
-    const command = nativeArgs ? [executable, ...nativeArgs].map(shellQuote).join(" ")
-      : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
-    if (existing?.exited) existing.screen.dispose();
-    const handle = existing && !existing.exited ? existing : this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
-    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resize(taskId, cols, rows);
+    const startEpoch = this.epoch(key);
+    let handle: TerminalHandle;
+    try {
+      handle = await this.sharedAgentOpen(key, (openEpoch) => this.prepareAgentOpen(taskId, key, size, openEpoch));
+    } catch (error) {
+      if (error instanceof TerminalOpenAbortedError) return;
+      throw error;
+    }
+    if (this.isStale(key, startEpoch) || handle.obsolete || this.sessions.get(key) !== handle) return;
     if (!handle.recordedStart) {
       handle.recordedStart = true;
       void this.orchestrator.recordTerminalStarted(taskId, handle.command, handle.cwd).catch(() => undefined);
     }
+    const cols = clampTerminalSize(size.cols, 2, 240, 120);
+    const rows = clampTerminalSize(size.rows, 1, 80, 32);
+    if (!handle.exited && (handle.cols !== cols || handle.rows !== rows)) this.resize(taskId, cols, rows);
     await this.attachSocket(taskId, handle, socket);
+  }
+
+  private async prepareAgentOpen(taskId: string, key: string, size: { command?: string; cols?: number; rows?: number }, startEpoch: number): Promise<TerminalHandle> {
+    this.assertActiveOpen(key, startEpoch);
+    const context = await this.orchestrator.sessionTerminalContext(taskId);
+    this.assertActiveOpen(key, startEpoch);
+    const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
+      ? context.task.backendId === "codex"
+        ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, async (socket) => {
+          this.assertActiveOpen(key, startEpoch);
+          return this.codexHistory.socket(socket);
+        })
+        : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId]
+        : context.task.backendId === "opencode" && OPENCODE_SESSION_ID.test(context.task.agentSessionId) ? ["-s", context.task.agentSessionId] : undefined
+      : undefined;
+    this.assertActiveOpen(key, startEpoch);
+    const cols = clampTerminalSize(size.cols, 2, 240, 120);
+    const rows = clampTerminalSize(size.rows, 1, 80, 32);
+    const executable = context.task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
+    const command = nativeArgs ? [executable, ...nativeArgs].map(shellQuote).join(" ")
+      : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
+    const existing = this.sessions.get(key);
+    if (existing && !existing.exited) return existing;
+    return this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
+  }
+
+  remove(taskId: string): void {
+    for (const channel of ["agent", "project-shell"] as const) {
+      const key = terminalKey(taskId, channel);
+      this.bumpEpoch(key);
+      this.pendingAgentOpens.delete(key);
+      const handle = this.sessions.get(key);
+      if (handle) this.disposeHandle(key, handle, true);
+    }
+  }
+
+  private disposeHandle(key: string, handle: TerminalHandle, kill: boolean): void {
+    if (handle.disposed) return;
+    handle.disposed = true;
+    handle.obsolete = true;
+    if (this.sessions.get(key) === handle) this.sessions.delete(key);
+    if (handle.diffRefresh) {
+      clearTimeout(handle.diffRefresh);
+      handle.diffRefresh = undefined;
+    }
+    this.clearSessionLinkRefresh(handle);
+    handle.activity?.dispose();
+    if (kill && !handle.exited) {
+      try { handle.process.kill(); } catch { /* The PTY may already be gone. */ }
+    }
+    handle.screen.dispose();
+    handle.subscribers.clear();
   }
 
   async restart(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
     const key = terminalKey(taskId, "agent");
+    this.bumpEpoch(key);
+    this.pendingAgentOpens.delete(key);
     const existing = this.sessions.get(key);
-    if (existing && !existing.exited) {
-      existing.obsolete = true;
-      existing.activity?.dispose();
-      existing.subscribers.delete(socket);
-      if (existing.diffRefresh) {
-        clearTimeout(existing.diffRefresh);
-        existing.diffRefresh = undefined;
-      }
-      this.clearSessionLinkRefresh(existing);
-      existing.process.kill();
-      existing.screen.dispose();
-    }
-    this.sessions.delete(key);
+    if (existing) this.disposeHandle(key, existing, true);
     await this.open(taskId, socket, size);
   }
 
@@ -1435,8 +1570,11 @@ class TerminalManager {
 
   detach(socket: TerminalSocket): void {
     this.activitySubscribers.delete(socket);
-    for (const handle of this.sessions.values()) {
+    for (const [key, handle] of [...this.sessions]) {
       handle.subscribers.delete(socket);
+      if (handle.exited && handle.subscribers.size === 0) {
+        this.disposeHandle(key, handle, false);
+      }
     }
   }
 
@@ -1447,30 +1585,42 @@ class TerminalManager {
       this.clearSessionLinkRefresh(handle);
       const timer = setTimeout(() => { exit.dispose(); handle.obsolete = false; reject(new Error("Claude did not stop. The conversation was not deleted. Try again after it exits.")); }, 2000);
       const exit = handle.process.onExit(({ exitCode }) => {
-        clearTimeout(timer); exit.dispose(); handle.exited = { exitCode }; handle.activity?.dispose(); handle.screen.dispose();
-        this.sessions.delete(terminalKey(handle.task.id, "agent")); resolve();
+        clearTimeout(timer); exit.dispose(); handle.exited = { exitCode };
+        this.disposeHandle(terminalKey(handle.task.id, "agent"), handle, false); resolve();
       });
       handle.process.kill();
     })));
   }
 
   async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
-    const handle = await this.projectShell(taskId, size);
+    const key = terminalKey(taskId, "project-shell");
+    const startEpoch = this.epoch(key);
+    let handle: TerminalHandle;
+    try {
+      handle = await this.projectShell(taskId, size);
+    } catch (error) {
+      if (error instanceof TerminalOpenAbortedError) return;
+      throw error;
+    }
+    if (this.isStale(key, startEpoch) || handle.obsolete || this.sessions.get(key) !== handle) return;
     await this.attachSocket(taskId, handle, socket);
   }
 
   private async projectShell(taskId: string, size: { cols?: number; rows?: number } = {}): Promise<TerminalHandle> {
+    const key = terminalKey(taskId, "project-shell");
+    const startEpoch = this.epoch(key);
+    this.assertActiveOpen(key, startEpoch);
     const context = await this.orchestrator.sessionTerminalContext(taskId);
+    this.assertActiveOpen(key, startEpoch);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
-    const key = terminalKey(taskId, "project-shell");
     let existing = this.sessions.get(key);
     const shell = process.env.SHELL || "/bin/bash";
     const command = process.env.AGENT_WORKBENCH_PROJECT_SHELL_COMMAND?.trim() || `exec ${shellQuote(shell)} -l`;
     const inputrc = existing && !existing.exited ? undefined : await this.shellInputrc.path();
+    this.assertActiveOpen(key, startEpoch);
     // A simultaneous socket attachment and confirmed run must share one PTY.
     existing = this.sessions.get(key);
-    if (existing?.exited) existing.screen.dispose();
     const handle = existing && !existing.exited ? existing : this.start(key, "project-shell", taskId, context.task, context.worktreePath, cols, rows, command, undefined, { INPUTRC: inputrc! });
     if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows);
     return handle;
@@ -1533,14 +1683,9 @@ class TerminalManager {
 
   async restartProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
     const key = terminalKey(taskId, "project-shell");
+    this.bumpEpoch(key);
     const existing = this.sessions.get(key);
-    if (existing && !existing.exited) {
-      existing.obsolete = true;
-      existing.subscribers.delete(socket);
-      existing.process.kill();
-      existing.screen.dispose();
-    }
-    this.sessions.delete(key);
+    if (existing) this.disposeHandle(key, existing, true);
     await this.openProjectShell(taskId, socket, size);
   }
 
@@ -1582,13 +1727,16 @@ class TerminalManager {
   }
 
   private start(key: string, channel: "agent" | "project-shell", taskId: string, task: Task, cwd: string, cols: number, rows: number, command: string, nativeArgs?: string[], extraEnv: Record<string, string> = {}): TerminalHandle {
+    if (this.closed) throw new TerminalOpenAbortedError("Terminal manager is closed.");
+    const existing = this.sessions.get(key);
+    if (existing && !existing.exited) return existing;
+    if (existing) this.disposeHandle(key, existing, false);
     const shell = process.env.SHELL || "/bin/bash";
     const nativeWorkspace = task.workspaceKind === "native";
     const guardedCommand = terminalWorktreeCommand(command, cwd, channel === "project-shell" ? "session worktree" : "isolated worktree", nativeWorkspace);
-    let env = { ...process.env, ...extraEnv };
+    let env = sanitizedChildEnv(extraEnv);
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
-    delete env.AGENT_WORKBENCH_TOKEN;
     const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode"].includes(task.backendId);
     if (nativeAgent && task.backendId === "codex") env = codexBrowserEnvironment(env);
     if (nativeAgent && !task.agentSessionId) throw new Error("The agent session has no native session ID.");
@@ -1658,21 +1806,20 @@ class TerminalManager {
     }
 
     processHandle.onData((data) => {
-      if (handle.obsolete) return;
+      if (handle.obsolete || this.sessions.get(key) !== handle) return;
       appendTerminalBuffer(handle, data);
       if (channel === "agent") {
         this.captureNativeSessionFromTerminal(taskId, handle);
         if (!nativeWorkspace) this.scheduleDiffRefresh(taskId, handle);
       }
       screen.write(data, () => {
+        if (handle.obsolete || this.sessions.get(key) !== handle) return;
         this.broadcast(key, { type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data });
         handle.activity?.output();
       });
     });
     processHandle.onExit(({ exitCode }) => {
-      if (handle.obsolete) {
-        return;
-      }
+      if (handle.obsolete || this.sessions.get(key) !== handle) return;
       handle.exited = { exitCode };
       handle.activity?.dispose();
       if (handle.diffRefresh) {
@@ -1686,6 +1833,7 @@ class TerminalManager {
         this.captureNativeSessionFromTerminal(taskId, handle);
       }
       screen.write(message, () => {
+        if (handle.obsolete || this.sessions.get(key) !== handle) return;
         this.broadcast(key, { type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data: message });
         this.broadcastStatus(taskId, handle);
       });
@@ -1699,7 +1847,15 @@ class TerminalManager {
   }
 
   private attachSocket(taskId: string, handle: TerminalHandle, socket: TerminalSocket): Promise<void> {
+    const key = terminalKey(taskId, handle.channel);
+    if (this.closed || handle.obsolete || handle.disposed || this.sessions.get(key) !== handle) {
+      return Promise.resolve();
+    }
     return new Promise((resolve) => handle.screen.write("", () => {
+      if (this.closed || handle.obsolete || handle.disposed || this.sessions.get(key) !== handle) {
+        resolve();
+        return;
+      }
       this.sendStatus(socket, taskId, handle);
       this.send(socket, {
         type: handle.channel === "project-shell" ? "shell.output" : "terminal.output",
@@ -1833,6 +1989,7 @@ class TerminalManager {
       }
       void this.orchestrator.recordTerminalNativeSessionCandidate(taskId).catch(() => undefined);
     }, 5000);
+    handle.sessionLinkRefresh.unref();
   }
 
   private clearSessionLinkRefresh(handle: TerminalHandle): void {

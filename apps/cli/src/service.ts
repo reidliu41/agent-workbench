@@ -5,7 +5,7 @@ import { chmod, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { createLocalToken } from "@agent-workbench/core";
+import { createLocalToken, sanitizedChildEnv } from "@agent-workbench/core";
 import { createAccessUrls } from "@agent-workbench/server";
 
 const exec = promisify(execFile);
@@ -76,7 +76,7 @@ export class WorkbenchService {
 
   private async systemctl(args: string[], allowMissing = false): Promise<string> {
     if (process.platform !== "linux") throw new Error("Background management currently requires Linux with systemd --user. Use aw serve for a foreground server on this platform.");
-    try { return (await exec("systemctl", ["--user", ...args], { timeout: 30000, maxBuffer: 1024 * 1024 })).stdout; }
+    try { return (await exec("systemctl", ["--user", ...args], { timeout: 30000, maxBuffer: 1024 * 1024, env: sanitizedChildEnv() })).stdout; }
     catch (error) {
       const result = error as { stdout?: string };
       if (allowMissing && result.stdout?.includes("LoadState=not-found")) return result.stdout;

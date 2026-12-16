@@ -154,7 +154,11 @@ export async function deleteNativeCodexThread(id: string): Promise<void> {
   try {
     // The UI already confirmed this exact UUID. Use Codex's own deletion and
     // normal shared-daemon selection; never unlink history or project files.
-    await promisify(execFile)(process.env.CODEX_CLI_COMMAND ?? "codex", ["delete", id, "--force"], { timeout: 30_000, maxBuffer: 1024 * 1024 });
+    await promisify(execFile)(process.env.CODEX_CLI_COMMAND ?? "codex", ["delete", id, "--force"], {
+      timeout: 30_000,
+      maxBuffer: 1024 * 1024,
+      env: sanitizedChildEnv(),
+    });
   } catch (error) {
     const failure = error as Error & { stderr?: string };
     throw new Error(failure.stderr?.trim() || failure.message);

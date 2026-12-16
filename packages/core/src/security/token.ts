@@ -13,10 +13,18 @@ export function tokenMatches(provided: unknown, expected: string): boolean {
   return timingSafeEqual(providedDigest, expectedDigest);
 }
 
-export function sanitizedChildEnv(overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...overrides };
-  delete env.AGENT_WORKBENCH_TOKEN;
+export function stripWorkbenchToken(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...source };
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === "agent_workbench_token") {
+      delete env[key];
+    }
+  }
   return env;
+}
+
+export function sanitizedChildEnv(overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return stripWorkbenchToken({ ...process.env, ...overrides });
 }
 
 export function extractToken(input: {
