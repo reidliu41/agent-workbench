@@ -37,13 +37,16 @@ Prompts and saved commands each support **Pin to top**. In Prompts, the small pi
 
 ### Learn
 
-[**Watch “What is an AI agent?” with sound**][learn-video] · 48 seconds · 1.2 MB
+Open **Learn** in a session, choose **Quick**, and ask “What is an AI agent?” Click **Teach me** to follow a three-step whiteboard lesson and try the quiz.
 
-Open **Learn** in a session, choose **Quick**, enter a question, and click **Teach me**. This recording follows a live Codex session from the question through a three-step whiteboard lesson and a quiz. It includes the wait for generation. English narration starts at 0:23 using a local Kokoro voice configured on the recording machine.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/learn-agent.webp">
+  <img src="docs/assets/learn-agent.gif" alt="A live Codex session shows how an AI agent checks calendars and asks for approval before booking a meeting.">
+</picture>
 
-[![The Learn panel opens alongside the Codex session and illustrates the meeting example. Click to watch the recording.](docs/assets/learn-agent.webp)][learn-video]
+This 20-second preview skips the wait for generation. [Watch the full 48-second recording][learn-video] with English narration starting at 0:23.
 
-[learn-video]: https://raw.githubusercontent.com/reidliu41/agent-workbench/main/docs/assets/learn-agent.mp4
+[learn-video]: https://cdn.jsdelivr.net/gh/reidliu41/agent-workbench@v0.3.9/docs/assets/learn-agent.mp4
 
 ### Board
 
