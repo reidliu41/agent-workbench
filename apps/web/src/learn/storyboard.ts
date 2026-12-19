@@ -34,6 +34,10 @@ export function storyboard(step: Step, parts: string[]) {
   events.sort((a, b) => a.at - b.at);
   const visible = new Set<string>(), drawn = new Set<number>();
   const values = new Map<string, string>();
+  // Until a changing counter is mentioned, use its initial value.
+  for (const [phrase, key, value] of step.draft ? [] : step.updates ?? []) {
+    if (!values.has(key) && step.updates!.some(u => u[1] === key && u[0] !== phrase)) values.set(key, value);
+  }
   const frames = events.map(({ at, key, link, value }) => {
     if (value !== undefined) values.set(key, value);
     visible.add(key);

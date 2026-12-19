@@ -1,5 +1,8 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { Board, Editor } from "./Board";
+import Whiteboard from "./Whiteboard";
+import { appendChapter, depths, type Depth } from "./depth";
+import { splitNarration } from "./narration";
+import { Editor } from "./Board";
 import { example, finishedSteps, makeRequest, parseLesson, type Lesson, type Point, type Request, type Step } from "./lesson";
 import { useLibrary } from "./useLibrary";
 import { usePlayback } from "./usePlayback";
@@ -9,6 +12,7 @@ import { storyboard } from "./storyboard";
 import { sampleSession } from "../sampleSession";
 import { SIDE_QUOTE_LIMIT } from "@agent-workbench/protocol";
 import "./learn.css";
+import "./whiteboard.css";
 
 interface Props {
   taskId: string; token: string; enabled: boolean; selection?: string;
@@ -16,7 +20,19 @@ interface Props {
   close: () => void; sendToMain?: (text: string, signal: AbortSignal) => Promise<void>;
 }
 
-const LessonBoard = React.memo(Board);
+function Quiz({ step, pause }: { step: Step; pause: () => void }) {
+  const [choice, answer] = useState<number>();
+  if (!step.choices) return <details className="learn-quiz" onToggle={e => { if (e.currentTarget.open) pause(); }}>
+    <summary>{step.question}</summary>{step.answer && <p>{step.answer}</p>}
+  </details>;
+  return <section className="learn-quiz">
+    <strong>{step.question}</strong>
+    {step.choices.map((label,i) => <button className="secondary" key={i} aria-pressed={choice === i}
+      data-result={choice === i ? choice === step.correct ? "right" : "wrong" : undefined}
+      onClick={() => { pause(); answer(i); }}>{String.fromCharCode(65+i)} · {label}</button>)}
+    {choice !== undefined && <p role="status">{choice === step.correct ? "✓ " + (step.answer || "Correct") : "Try again"}</p>}
+  </section>;
+}
 
 function Narration({ lesson, index, player, disabled, full, setFull }: {
   lesson: Lesson; index: number; player: ReturnType<typeof usePlayback>; disabled: boolean; full: boolean; setFull: (v: boolean) => void;
@@ -67,14 +83,28 @@ export default function LearnPanel({ taskId, token, enabled, selection, close, c
     : !codex.sample && refreshed.sideChat !== 1 ? "This gateway needs Side Chat support. Restart AW when it is safe to interrupt active tasks."
     : "";
   const library = useLibrary(taskId);
-  const { lessons, lesson, index, pending } = library;
+  const { lessons, lesson, index, pending, depth } = library;
+  const course = lesson?.course;
+  const chapters = course && depths[course.depth].chapters;
+  const chapter = course?.starts.filter(start => start <= index).length ?? 0;
+  const upcoming = chapters?.[chapter];
+  const savedNext = course?.starts[chapter];
   const step = lesson?.steps[index];
+  const [wide, expand] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = panel.current!;
+    if (!wide || !el.showPopover) return;
+    el.setAttribute("popover", "manual");
+    el.showPopover();
+    return () => { el.hidePopover(); el.removeAttribute("popover"); };
+  }, [wide]);
   const [full, setFull] = useState(false);
   const [point, select] = useState<Point>();
   const [editing, edit] = useState(false);
   const [topic, setTopic] = useState("");
-  const [{ error, partial }, setIssue] = useState<{ error: string; partial?: Lesson }>({ error: "" });
-  function report(error: string, partial?: Lesson) { setIssue({ error, partial }); }
+  const [{ error, partial, recovery }, setIssue] = useState<{ error: string; partial?: Lesson; recovery?: Request }>({ error: "" });
+  function report(error: string, partial?: Lesson, recovery?: Request) { setIssue({ error, partial, recovery }); }
   const [preview, show] = useState<Request>();
   const [sending, setSending] = useState(false);
   const submission = useRef<AbortController | undefined>(undefined);
@@ -105,14 +135,29 @@ export default function LearnPanel({ taskId, token, enabled, selection, close, c
   function update(step: Step) {
     if (lesson) library.store({ ...lesson, steps: lesson.steps.map((s, i) => i === index ? step : s) });
   }
-  function accept(value?: Lesson) {
+  function accept(value?: Lesson, request = pending) {
+    if (value && request?.extend) {
+      if (lesson?.id !== request.extend) throw new Error("The original lesson is unavailable.");
+      const combined = appendChapter(lesson, value);
+      reset();
+      library.store(combined, lesson.steps.length);
+      return;
+    }
     reset();
     if (value) { library.store(value); setTopic(""); }
     else library.request();
   }
   function build(review = false) {
-    return makeRequest(topic, lesson && { lesson, index, point, sentence: player.sentence, review,
-      line: player.parts[player.sentence], values: frame && Object.fromEntries(frame.values) }, !!codex);
+    return makeRequest(topic, lesson && { lesson, index, point, sentence: player.sentence, offset: player.offset, full, review,
+      line: player.parts[player.sentence], values: frame && Object.fromEntries(frame.values) }, !!codex, depth);
+  }
+  function nextChapter() {
+    if (!lesson || !upcoming) return;
+    if (savedNext !== undefined) return jump(lesson.id, savedNext);
+    player.pause();
+    const next = makeRequest("", undefined, !!codex, depth, lesson);
+    if (unavailable) show(next);
+    else void submit(next);
   }
   async function submit(req: Request, main = false) {
     if (pending || submission.current || (main ? !sendToMain : unavailable)) return;
@@ -131,14 +176,19 @@ export default function LearnPanel({ taskId, token, enabled, selection, close, c
         question: req.instructions, quote: req.material, history: [],
       }, controller.signal, chunk => { if (streamed.length <= 65536) streamed += chunk; });
       if (controller.signal.aborted) return;
-      try { accept(parseLesson(text, req)); }
+      try {
+        const part = parseLesson(text, req);
+        if (req.course && part.steps.length < 2) {
+          report("Only one step arrived for this chapter. Retry for both steps or keep this one.", part, req);
+        } else accept(part, req);
+      }
       catch { report("Codex returned an incomplete drawing. Try again or simplify the question."); }
     } catch (e) {
       if (controller.signal.aborted) return;
       if (!main && streamed) {
         const recovered = finishedSteps(streamed, req);
         report(recovered ? "Codex stopped early. Open the finished steps or try again for a full lesson."
-          : "Codex stopped before finishing a step. Try a narrower question.", recovered);
+          : "Codex stopped before finishing a step. Try a narrower question.", recovered, req);
         return;
       }
       report(e instanceof Error && e.message || "The CLI changed before sending. Check it and try again.");
@@ -163,8 +213,8 @@ export default function LearnPanel({ taskId, token, enabled, selection, close, c
 
   const playbackLabel = player.playing ? "Pause" : !player.finished ? player.offset ? "Resume" : "Play"
     : !lastLine ? "Next →" : lesson && index + 1 < lesson.steps.length ? "Next step →" : "Replay line";
-  return <div className="learn" data-playing={player.playing} data-started={player.playing || player.sentence > 0 || player.offset > 0}
-    onKeyDown={e => { if (e.key === "Escape") player.pause(); }}>
+  return <div ref={panel} className="learn" data-wide={wide} data-playing={player.playing} data-started={player.playing || player.sentence > 0 || player.offset > 0}
+    onKeyDown={e => { if (e.key === "Escape") { player.pause(); expand(false); } }}>
     <header className="learn-bar">
       <strong>Learn</strong>
       <select aria-label="Lesson library" disabled={blocked} value={lesson?.id ?? ""} onChange={e => jump(e.target.value || undefined)}>
@@ -172,9 +222,11 @@ export default function LearnPanel({ taskId, token, enabled, selection, close, c
         {lessons.map(item => <option key={item.id} value={item.id}>{item.parent ? "↳ " : ""}{item.title}</option>)}
       </select>
       <button className="secondary" disabled={blocked} onClick={() => jump()}>+ New</button>
+      <button className="secondary" aria-label={wide ? "Dock Learn" : "Expand Learn"} title={wide ? "Dock Learn" : "Expand Learn"}
+        onClick={() => expand(!wide)}>{wide ? "↙" : "⤢"}</button>
       <button className="secondary" aria-label="Close lesson panel" onClick={close}>×</button>
     </header>
-    <div ref={content} className="learn-scroll">
+    <div ref={content} className="learn-scroll" data-lesson={!!lesson && !editing}>
       {!canImport && !codex && <small role="status">Restart AW when it’s safe to interrupt tasks to enable manual reply detection.</small>}
       {library.error && <p role="alert">{library.error}</p>}
       {!library.ready ? <p>Opening notebook…</p> : <>
@@ -192,46 +244,62 @@ export default function LearnPanel({ taskId, token, enabled, selection, close, c
           <p>Start with the last conversation or ask about a concept. Pause on any step, change the drawing or ask why.</p>
         </div>}
         {lesson && step && <>
-          {parent && <button className="secondary learn-return" disabled={blocked} onClick={() => {
-            jump(parent.id, lesson.parent!.index);
-            player.rewind(lesson.parent!.sentence);
-          }}>‹ Resume · {parent.title} · {lesson.parent!.index + 1}</button>}
-          {lesson.parent && <p className="learn-context">{lesson.parent.question}</p>}
-          <div className="learn-progress">
-            {lesson.steps.map((s, i) => <button key={i} disabled={blocked} aria-label={"Step " + (i + 1)} title={s.title}
-              aria-current={index === i ? "step" : undefined} data-done={i < index} onClick={() => jump(lesson.id, i)}/>)}
-          </div>
-          <h2><small>{index + 1} / {lesson.steps.length}</small>{step.title}</h2>
-          {editing ? <Editor step={step} finish={changed => { if (changed) update(changed); edit(false); }}/> : <>
-            <LessonBoard key={lesson.id + index} step={step} frame={frame} point={point} select={blocked ? undefined : pick}/>
-            <div className="learn-bar learn-controls">
-              <button className="secondary" aria-label="Previous step" disabled={!index || blocked} onClick={() => jump(lesson.id,index - 1)}>‹</button>
-              <button className="learn-play" disabled={blocked} onClick={() => {
-                if (player.playing) player.pause();
-                else { show(undefined); select(undefined); player.start(); }
-              }}>{playbackLabel}</button>
-              <button className="secondary" aria-label="Next step" disabled={index + 1 === lesson.steps.length || blocked} onClick={() => { jump(lesson.id,index + 1); player.start(true); }}>›</button>
-              <button className="secondary" aria-label="Replay from start" disabled={blocked} onClick={() => { jump(lesson.id, 0); player.start(true); }}>↺</button>
-              <button className="secondary" title="Continue automatically between lines" aria-pressed={player.continuous} onClick={() => player.setContinuous(!player.continuous)}>Auto</button>
-              <button className="secondary" title="Read aloud with a local device voice" aria-pressed={player.voice} onClick={player.toggleVoice}>Voice</button>
-              <select aria-label="Playback speed" value={player.rate} onChange={e => player.setRate(Number(e.target.value))}>
-                {[.5,.75,.85,.9,1,1.25,1.5,2].map(r => <option key={r} value={r}>{r}×</option>)}
-              </select>
+          <div className="learn-presentation">
+            {parent && <button className="secondary learn-return" disabled={blocked} onClick={() => {
+              const ref = lesson.parent!;
+              const line = splitNarration(parent.steps[ref.index]!.say)[ref.sentence ?? 0] || "";
+              jump(parent.id, ref.index);
+              setFull(!!ref.full);
+              player.rewind(ref.sentence, ref.offset, (ref.offset ?? 0) >= line.length);
+            }}>‹ Resume · {parent.title} · {lesson.parent!.index + 1}</button>}
+            {lesson.parent && <p className="learn-context">{lesson.parent.question}</p>}
+            <div className="learn-progress">
+              {lesson.steps.map((s, i) => <button key={i} disabled={blocked} aria-label={"Step " + (i + 1)} title={s.title}
+                aria-current={index === i ? "step" : undefined} data-done={i < index} onClick={() => jump(lesson.id, i)}/>)}
             </div>
-            {player.voice && player.voices.length > 0 && <label className="learn-speaker">Local voice
-              <select value={player.voices.some(v => v.voiceURI === player.preferred) ? player.preferred : ""}
-                onChange={e => player.chooseVoice(e.target.value)}>
-                <option value="">Auto · {player.voices[0]!.name}</option>
-                {player.voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
-              </select>
-            </label>}
-            {player.warning && <small role="status">{player.warning}</small>}
+            <h2 className="learn-step-label"><small>{index + 1} / {lesson.steps.length}</small>{step.title}</h2>
+            {editing ? <Editor step={step} finish={changed => { if (changed) update(changed); edit(false); }}/> : <>
+              <Whiteboard lesson={lesson} lessons={lessons} reached={library.reached} index={index}
+                caption={player.parts[player.sentence]?.slice(0, player.offset) || step.title}
+                frame={frame} point={point} select={pick} blocked={blocked} pause={player.pause}
+                save={paper => { show(undefined); update({ ...step, paper }); }}
+                open={(id, i) => { jump(id, i); setFull(true); }}/>
+              <div className="learn-bar learn-controls">
+                <button className="secondary" aria-label="Previous step" disabled={!index || blocked} onClick={() => jump(lesson.id,index - 1)}>‹</button>
+                <button className="learn-play" disabled={blocked} onClick={() => {
+                  if (player.playing) player.pause();
+                  else { show(undefined); select(undefined); player.start(); }
+                }}>{playbackLabel}</button>
+                <button className="secondary" aria-label="Next step" disabled={index + 1 === lesson.steps.length || blocked} onClick={() => { jump(lesson.id,index + 1); player.start(true); }}>›</button>
+                <button className="secondary" aria-label="Replay from start" disabled={blocked} onClick={() => { jump(lesson.id, 0); player.start(true); }}>↺</button>
+                <button className="secondary" title="Continue automatically between lines" aria-pressed={player.continuous} onClick={() => player.setContinuous(!player.continuous)}>Auto</button>
+                <button className="secondary" title="Read aloud with a local device voice" aria-pressed={player.voice} onClick={player.toggleVoice}>Voice</button>
+                <select aria-label="Playback speed" value={player.rate} onChange={e => player.setRate(Number(e.target.value))}>
+                  {[.5,.75,.85,.9,1,1.25,1.5,2].map(r => <option key={r} value={r}>{r}×</option>)}
+                </select>
+              </div>
+              {player.voice && player.voices.length > 0 && <label className="learn-speaker">Local voice
+                <select value={player.voices.some(v => v.voiceURI === player.preferred) ? player.preferred : ""}
+                  onChange={e => player.chooseVoice(e.target.value)}>
+                  <option value="">Auto · {player.voices[0]!.name}</option>
+                  {player.voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
+                </select>
+              </label>}
+              {player.warning && <small role="status">{player.warning}</small>}
+            </>}
+          </div>
+          {!editing && <>
+            {course && chapters && <div className="learn-chapter">
+              <div><small>{depths[course.depth].label} · Chapter {chapter} / {chapters.length}</small>
+                <strong>{chapters[chapter - 1]}</strong></div>
+              {upcoming && !blocked && <button className="secondary" type="button" title={savedNext === undefined ? "Generate · " + upcoming : upcoming}
+                onClick={nextChapter}>{unavailable && savedNext === undefined ? "Preview next chapter" : "Next chapter →"}</button>}
+            </div>}
             <Narration key={lesson.id} lesson={lesson} index={index} player={player} disabled={blocked} full={full} setFull={setFull}/>
             {step.draft && <small>Your drawing · Original narration</small>}
             {step.source && <small>Source · {step.source}</small>}
-            {step.question && <details key={"quiz-" + lesson.id + index} className="learn-quiz" onToggle={e => { if (e.currentTarget.open) player.pause(); }}>
-              <summary>{step.question}</summary>{step.answer && <p>{step.answer}</p>}
-            </details>}
+            {step.question && (full || !frame) && <Quiz key={lesson.id + index} step={step} pause={player.pause}/>}
+            {step.takeaway && !frame && <small className="learn-takeaway">✦ {step.takeaway}</small>}
             {!blocked && <>
               <div className="learn-bar">
                 <button className="secondary" onClick={() => { reset(); edit(true); }}>Edit drawing</button>
@@ -240,7 +308,10 @@ export default function LearnPanel({ taskId, token, enabled, selection, close, c
                   <button onClick={() => unavailable ? show(build(true)) : submit(build(true))}>Check drawing</button>
                 </>}
               </div>
-              {picked && <button className="secondary learn-return" onClick={() => { select(undefined); show(undefined); }}>× {picked}</button>}
+              {picked && <div className="learn-bar">
+                <button className="secondary learn-return" onClick={() => { select(undefined); show(undefined); }}>× {picked}</button>
+                {!topic && <button onClick={() => unavailable ? show(build()) : submit(build())}>Explain this</button>}
+              </div>}
             </>}
           </>}
         </>}
@@ -250,16 +321,24 @@ export default function LearnPanel({ taskId, token, enabled, selection, close, c
           <button className="secondary" onClick={() => { submission.current?.abort(); setSending(false); }}>Cancel</button>
         </div> : !editing && <>
           <form onSubmit={e => { e.preventDefault(); submit(preview ?? build()); }} className="learn-ask">
+            <div className="learn-depth" role="group" aria-label={lesson ? "Follow-up depth" : "Lesson depth"}>
+              <small>{lesson ? "Follow-up depth" : "Depth"}</small>
+              {(Object.keys(depths) as Depth[]).map(key => <button type="button" className="secondary" key={key}
+                aria-pressed={key === depth} onClick={() => { library.setDepth(key); show(undefined); report(""); }}>
+                {depths[key].label}
+              </button>)}
+            </div>
+            {!lesson && <small>{depths[depth].hint} {depth !== "quick" && "Generate one chapter at a time."}</small>}
             <textarea rows={2} maxLength={3000} aria-label={lesson ? "Follow-up question" : "Lesson topic"}
               placeholder={lesson ? "Ask about this step or select a character or arrow…" : "Leave blank to explain our last discussion…"}
               value={topic} onFocus={player.pause} onChange={e => { player.pause(); setTopic(e.target.value); report(""); show(undefined); }}/>
             <div className="learn-bar">
               {selection && <button type="button" className="secondary" onClick={() => { player.pause(); setTopic(selection.slice(0,3000)); report(""); show(undefined); }}>Use selection</button>}
               <button type="button" className="secondary" onClick={() => { player.pause(); show(preview ? undefined : build()); }}>{preview ? "Hide" : "Preview"}</button>
-              {codex && <button disabled={!!unavailable} type="submit">{lesson ? "Ask session" : "Teach me"}</button>}
+              {codex && <button disabled={!!unavailable} type="submit">{preview?.extend ? "Generate chapter" : lesson ? "Ask session" : "Teach me"}</button>}
             </div>
             {error && <small role="alert">{error}</small>}
-            {partial && <button type="button" className="secondary" onClick={() => accept(partial)}>
+            {partial && <button type="button" className="secondary" onClick={() => accept(partial, recovery)}>
               Open {partial.steps.length} finished {partial.steps.length === 1 ? "step" : "steps"}
             </button>}
             {preview && <>

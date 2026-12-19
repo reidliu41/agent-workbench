@@ -25,6 +25,11 @@
 .learn .learn-example { padding: 12px; color: var(--aw-accent); border-style: dashed; }
 .learn-ask, .learn-wait { border: 1px solid var(--aw-divider); background: var(--aw-panel); padding: 12px; gap: 10px; border-radius: 12px; }
 .learn-ask .learn-bar { justify-content: flex-end; }
+.learn-depth, .learn-chapter { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.learn-depth small { margin-right: auto; }
+.learn .learn-depth button { font-size: 12px; min-height: 29px; padding: 4px 8px; }
+.learn-chapter { justify-content: space-between; }
+.learn-chapter strong { color: var(--aw-mint); }
 .learn-ask small[role=alert], .learn [role=alert], .learn [role=status] { color: #ffd997; }
 .learn .learn-return { text-align: left; white-space: normal; color: var(--aw-mint); }
 .learn .learn-context { color: var(--aw-secondary); padding-left: 10px; border-left: 2px solid var(--aw-mint); }

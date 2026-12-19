@@ -284,6 +284,8 @@ mix-screenshots/
 # Local Learn exports can include private examples and notes.
 AW-Learn*.html
 aw-learn-*.png
+[Aa][Ww]-[Ll]earn*.mp4
+[Aa][Ww]-[Ll]earn*.webm
 # Split-session browser previews may be written to a custom directory.
 aw-split-preview/
 aw-split-*.png

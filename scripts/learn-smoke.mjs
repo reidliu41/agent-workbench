@@ -12,6 +12,8 @@ import { build } from "vite";
 import Database from "better-sqlite3";
 import { chromium } from "playwright-core";
 import { makeRequest, parseLesson, example, finishedSteps } from "../apps/web/src/learn/lesson.ts";
+import { appendChapter, depths } from "../apps/web/src/learn/depth.ts";
+import { arrow, branchPath, layout } from "../apps/web/src/learn/paper.ts";
 import { storyboard } from "../apps/web/src/learn/storyboard.ts";
 import { splitNarration, speechPlan, spokenText } from "../apps/web/src/learn/narration.ts";
 
@@ -31,7 +33,27 @@ const exampleLesson = { ...example(), id: topic.id };
 const good = JSON.stringify(exampleLesson);
 assert.equal(parseLesson("Answer\n" + good, topic).steps.length, 4);
 const compact = makeRequest("kv cache", undefined, true);
-assert.match(compact.instructions, /exactly 3 short steps/);
+assert.equal(compact.course.depth,"deep");
+assert.match(compact.instructions, /chapter 1 of 4/);
+assert.ok(!compact.instructions.includes("75 Chinese characters"));
+assert.match(makeRequest("kv cache", undefined, true, "quick").instructions,/exactly 3 short steps/);
+assert.match(makeRequest("kv cache", undefined, true, "guided").instructions,/chapter 1 of 2/);
+let series = parseLesson(good,topic);
+for (const name of depths.deep.chapters.slice(1)) {
+  const req = makeRequest("", undefined, true, "quick", series);
+  assert.ok(req.instructions.includes(name));
+  assert.ok(req.instructions.length < 4000);
+  assert.equal(req.extend, topic.id);
+  assert.equal(JSON.parse(req.material).question,"What is a cache?");
+  const next = parseLesson(JSON.stringify({id:req.id,title:name,steps:exampleLesson.steps.slice(0,2)}),req);
+  const combined = appendChapter(series, next);
+  assert.throws(()=>appendChapter(combined, next));
+  assert.equal(combined.steps.length,series.steps.length+2);
+  assert.equal(combined.steps[0],series.steps[0]);
+  series = combined;
+}
+assert.equal(series.id,topic.id);
+assert.deepEqual(series.course.starts,[0,4,6,8]);
 const part = JSON.stringify({ id: compact.id, title: "Lesson", steps: [
   { ...exampleLesson.steps[0], say: 'This "}" is in a string. A backslash \\ is safe.' }, ...exampleLesson.steps.slice(1)
 ] });
@@ -56,7 +78,27 @@ assert.equal(show(1, parts[1].indexOf("写入")).edges.length, 0);
 assert.deepEqual(show(1, parts[1].indexOf("写入") + 1).edges, [0]);
 assert.equal(show(2, parts[2].length), undefined);
 const secondStep = exampleLesson.steps[1];
+const parallel = [["a","b","read"],["a","b","write"],["b","a","return"]];
+const lanes = parallel.map((edge,i) => arrow(...(i === 2 ? [[422,155],[122,155]] : [[122,155],[422,155]]), parallel,i).y);
+assert.equal(new Set(lanes).size, 3);
+assert.equal(parseLesson(good, topic).steps[1].correct, 1);
+assert.equal(parseLesson(good.replace('"correct":1','"correct":9'), topic).steps[1].choices, undefined);
+const nestedQuiz = { question: "What can go wrong?", choices: ["Conflict", "Nothing"], correct: 0, answer: "A stale calendar." };
+const readQuiz = quiz => parseLesson(JSON.stringify({ ...exampleLesson, steps: [{ ...demo, quiz }] }), topic).steps[0];
+const parsedQuiz = readQuiz(nestedQuiz);
+for (const field of Object.keys(nestedQuiz)) assert.deepEqual(parsedQuiz[field], nestedQuiz[field]);
+assert.equal(readQuiz({ ...nestedQuiz, correct: 2 }).choices, undefined);
+const sub = { ...exampleLesson, id:"followup", parent:question.parent };
+const map = layout([sub,exampleLesson], sub, {[topic.id]:1});
+assert.equal(map.scenes.length,3);
+assert.equal(map.scenes[2].x, map.scenes[1].x);
+assert.ok(map.scenes[2].y > map.scenes[1].height);
+assert.equal(layout([sub,exampleLesson], sub, {}).scenes.length,3,"old progress includes the interrupted step");
+assert.equal(branchPath(map.scenes[2]).x,272,"question is attached to the selected action");
 const secondParts = splitNarration(secondStep.say);
+const initialState = JSON.stringify({ id:topic.id, title:"Counter", steps:[{...secondStep,
+  nodes:secondStep.nodes.map(n => n[0] === "block" ? ["block","7 号块","引用 1"] : n) }] });
+assert.equal(parseLesson(initialState,topic).steps[0].nodes[1][2],"引用 2");
 const change = storyboard(secondStep, secondParts);
 assert.equal(change(0, secondParts[0].length).values.get("block"), "引用 1");
 assert.equal(change(2, secondParts[2].length).values.get("block"), "引用 2");
@@ -95,6 +137,7 @@ daemon.on("connection", ws => ws.on("message", raw => {
     return;
   }
   const text = params.prompt.includes("invalid drawing") ? "{}" :
+    instruction.includes("exactly two illustrated steps") ? JSON.stringify({ ...exampleLesson, title:"Chapters", id:requestId, steps:exampleLesson.steps.slice(0,2) }) :
     JSON.stringify({ ...exampleLesson, id: requestId, title: "Answer", steps: [{ ...demo, say:"</p><script>throw 0</script>" }] });
   send({ sourceTurnId: "current", text });
 }));
@@ -248,9 +291,11 @@ try {
   assert.deepEqual(await page.evaluate(() => window.spoken[0].slice(1)), [0.85,true,"mandarin"]);
   assert.equal(await paragraphs.count(), 2);
   await boundary("写入");
-  assert.match(await paragraphs.nth(1).textContent(), /写/);
+  // React commits the speech callback asynchronously. Check before fallback pacing resumes.
+  await paragraphs.nth(1).filter({ hasText: "写" }).waitFor({ timeout: 750 });
   assert.equal(await board.locator(".learn-arrow").count(),1);
   await page.evaluate(() => window.speech.onend());
+  await paragraphs.nth(1).filter({ hasText: parts[1] }).waitFor();
   assert.equal(await paragraphs.nth(1).textContent(), parts[1]);
   await delay(650);
   assert.equal(await page.evaluate(() => window.spoken.length),1, "manual pacing waits after a spoken line");
@@ -278,6 +323,41 @@ try {
   await click("Auto");
   await click("Voice");
   if (process.env.AW_LEARN_SCREEN) await page.locator(".learn-panel").screenshot({path:process.env.AW_LEARN_SCREEN,animations:"disabled"});
+  await click("Expand Learn");
+  await page.locator(".learn:popover-open").waitFor();
+  await click("A · 能，A 已经结束");
+  await page.getByText("Try again", {exact:true}).waitFor();
+  await click("B · 不能，B 还在读");
+  await page.locator(".learn-quiz [role=status]").filter({hasText:"引用计数"}).waitFor();
+  await click("Fit");
+  assert.equal(await board.locator(".paper-scene").count(),2);
+  await click("Zoom in drawing");
+  await click("Zoom out drawing");
+  await click("Follow");
+  await delay(710);
+  const screen = await board.locator(".paper-viewport").boundingBox();
+  const transcript = await page.locator(".learn-transcript").boundingBox();
+  assert.ok(screen.width > 680 && transcript.x > screen.x + screen.width);
+  const node = board.locator(".learn-tile").first();
+  const target = await node.boundingBox();
+  const drag = async (x,y,dx,dy) => {
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:8}); await page.mouse.up();
+  };
+  await drag(target.x + target.width/2, target.y+target.height/2, 15, 25);
+  assert.ok((await node.boundingBox()).y > target.y + 12);
+  await node.click();
+  await click("Color 3");
+  await node.click();
+  const ink = board.locator(".paper-scene[data-current=true] polyline");
+  await click("✎ Pen");
+  await drag(screen.x + screen.width * .25, screen.y + screen.height * .51, 90, -3);
+  assert.equal(await ink.count(),1);
+  await click("Undo stroke");
+  assert.equal(await ink.count(),0);
+  await drag(screen.x + screen.width * .25, screen.y + screen.height * .51, 75, -10);
+  await click("✎ Pen");
+  await click("Dock Learn");
   if (process.env.AW_LEARN_EXAMPLE) {
     await page.locator(".learn-scroll details summary").last().click();
     const exampleFile = page.waitForEvent("download");
@@ -306,6 +386,7 @@ try {
   await click("Toggle Learn");
   await board.waitFor();
   assert.match(await board.textContent(), /My change/);
+  assert.equal(await ink.count(), 1, "saved ink survives closing Learn");
   await page.locator(".learn-links button").first().click();
   await page.getByLabel("Follow-up question").fill("Explain this link");
   await click("Preview");
@@ -313,6 +394,9 @@ try {
   assert.ok(!network.some(n => n.includes("/learn/")));
   await click("Ask session");
   await page.getByText("‹ Resume", { exact:false }).waitFor();
+  await click("Fit");
+  assert.equal(await board.locator(".paper-scene").count(),3);
+  await click("Follow");
   assert.equal(samples.length, 1);
   assert.equal(samples[0].threadId, threads[0].id);
   assert.match(samples[0].prompt, /Explain this link/);
@@ -358,12 +442,23 @@ try {
   assert.equal(await file.locator("article:visible").count(),1);
   await file.locator("#next").click();
   assert.match(await file.locator("article:visible").textContent(), /My change/);
+  assert.equal(await file.locator("article:visible polyline").count(),1);
   await file.close();
   await click("+ New");
   await page.locator(".native-terminal-surface").first().click();
   await page.keyboard.press("h");
   await page.locator(".xterm-rows").filter({ hasText: "Back to bottom" }).first().waitFor();
   await delay(220);
+  const depth = name => page.getByRole("button",{name,exact:true});
+  assert.equal(await depth("Deep dive").getAttribute("aria-pressed"), "true");
+  await click("Quick");
+  await click("Preview");
+  assert.match(await page.getByLabel("Learn request").inputValue(), /exactly 3 short steps/);
+  await click("Guided");
+  assert.equal(await page.getByLabel("Learn request").count(),0);
+  await click("Preview");
+  assert.match(await page.getByLabel("Learn request").inputValue(), /chapter 1 of 2/);
+  await click("Deep dive");
   await page.getByLabel("Lesson topic").fill("Explain a sample connector");
   await click("Preview");
   const nextId = (await page.getByLabel("Learn request").inputValue()).match(/"id":"([0-9a-f]{32})"/)[1];
@@ -373,7 +468,33 @@ try {
   const restored = (await log()).filter(e => e.kind === "tty.input").map(e => e.data).join("");
   assert.ok(!restored.includes("\x1b[1;5F") && !restored.includes("AW Learn"), "leave history and main input alone");
   assert.ok(samples[1].prompt.includes(nextId));
-  assert.match(samples[1].prompt, /exactly 3 short steps/);
+  assert.match(samples[1].prompt, /chapter 1 of 4/);
+  assert.equal(await page.locator(".learn-progress button").count(),2);
+  const savedId = await page.getByLabel("Lesson library").inputValue();
+  assert.equal(samples.length,2,"no automatic follow-on request");
+  await page.getByLabel("Follow-up question").fill("Save this question");
+  for (let i=2;i<=4;i++) {
+    await click("Next chapter →");
+    await page.locator(".learn-chapter").filter({hasText:"Chapter " + i + " / 4"}).waitFor();
+    assert.equal(await page.getByLabel("Lesson library").inputValue(),savedId);
+    assert.equal(await page.locator(".learn-progress button").count(),2*i);
+    assert.match(samples[i].prompt, /previousSteps/);
+    assert.match(samples[i].prompt, /Explain a sample connector/);
+    assert.equal(await page.getByLabel("Follow-up question").inputValue(), "Save this question");
+  }
+  assert.equal(await depth("Next chapter →").count(),0);
+  await click("Guided");
+  await click("Close lesson panel");
+  await click("Toggle Learn");
+  await page.locator(".learn-chapter").filter({hasText:"Chapter 4 / 4"}).waitFor();
+  assert.equal(await depth("Guided").getAttribute("aria-pressed"),"true");
+  await click("Step 1");
+  await page.locator(".learn-chapter").filter({hasText:"Chapter 1 / 4"}).waitFor();
+  assert.equal(await page.locator(".learn-progress button").count(),8);
+  await click("Next chapter →");
+  await page.locator(".learn-chapter").filter({hasText:"Chapter 2 / 4"}).waitFor();
+  assert.equal(samples.length,5,"returning to saved chapters requires no new sample");
+  await click("Deep dive");
   assert.match(await page.locator(".xterm-rows").first().textContent(), /Back to bottom/);
   await click("+ New");
   await page.getByLabel("Lesson topic").fill("invalid drawing");
@@ -446,10 +567,15 @@ try {
   await click("Play");
   await page.locator(".learn [role=status]").filter({hasText:"local voice"}).waitFor();
   await click("Pause");
+  const interruptedAt = await paragraphs.first().textContent();
+  await board.locator(".learn-tile").first().click();
+  await click("Explain this");
+  await page.getByText("‹ Resume", { exact:false }).click();
+  assert.equal(await paragraphs.first().textContent(), interruptedAt, "restore the exact spoken position");
   await click("Close lesson panel");
   assert.ok(await page.locator(".native-terminal-surface").first().isVisible());
   assert.deepEqual(errors,[]);
-  console.log("Learn passed: gateway refresh, transcript recovery, draft protection, local voice choice, speech sync, text-only playback, paragraph replay, interruption, isolated replies, lazy loading, edits, persistence, isolated sampling, no PTY input, follow-up, export, Shell and mobile.");
+  console.log("Learn passed: depth controls, chapter continuation and reload, camera, drag, ink and undo, quiz, resume at word, gateway refresh, transcript recovery, draft protection, local voice choice, speech sync, text-only playback, paragraph replay, interruption, isolated replies, lazy loading, edits, persistence, isolated sampling, no PTY input, follow-up, export, Shell and mobile.");
 } catch (error) {
   console.error(errors, await page?.locator(".learn").first().innerText({timeout:500}).catch(()=>""));
   throw error;

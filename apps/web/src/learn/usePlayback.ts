@@ -47,11 +47,11 @@ export function usePlayback(step: Step | undefined, advance: () => boolean) {
     cursor.current = end;
     setOffset(end);
   }
-  function rewind(position = 0) {
+  function rewind(position = 0, offset = 0, complete = false) {
     cancel.current();
     setSentence(position);
-    finish(false);
-    reveal(0);
+    finish(complete);
+    reveal(offset);
   }
   function start(replay = false) {
     warn("");
@@ -165,13 +165,13 @@ export function usePlayback(step: Step | undefined, advance: () => boolean) {
           speech.onboundary = event => {
             if (closed || event.name === "sentence" || event.charIndex < 0) return;
             begin();
-            // Reset the estimate at each native boundary, including on
-            // platforms that report a whole clause rather than each word.
+            // Follow the speaker when word timings are available. A short
+            // pause between spoken words must not draw the next object.
             let target = 0;
             while (target + 1 < words.length && words[target + 1]!.speech <= event.charIndex) target++;
             clearTimeout(timer);
             mark(target);
-            timer = window.setTimeout(tick, Math.max(380, words[index]!.delay * 1.4) / rate);
+            timer = window.setTimeout(tick, Math.max(850, words[index]!.delay * 1.6) / rate);
           };
           speech.onend = done;
           speech.onerror = fallback;

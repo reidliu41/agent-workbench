@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, copyFile, writeFile, stat, rm, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
+import WebSocket from "ws";
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { CaptureStore } from "@agent-workbench/core";
@@ -213,11 +215,14 @@ try {
   index.close();
   await browser?.close();
   // A browser disconnect leaves its native CLI alive. Stop only this fixture.
-  if (fixtureId) {
-    const socket = await server.app.injectWS("/ws?token=" + token);
+  if (fixtureId && server.app.server.listening) {
+    // Use a real upgrade so Sec-WebSocket-Version is sent as an HTTP string.
+    const socket = new WebSocket("ws://127.0.0.1:" + server.app.server.address().port + "/ws?token=" + token);
+    await once(socket, "open");
     socket.send(JSON.stringify({ type: "terminal.stop", taskId: fixtureId }));
     await new Promise(resolve => setTimeout(resolve, 350));
     socket.close();
+    await once(socket, "close");
   }
   await server?.app.close();
   await rm(root, { recursive: true, force: true });

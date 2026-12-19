@@ -8,7 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // lazy browser imports. No analysis output is written into the release folders.
 const bundles = await Promise.all([
   build({ absWorkingDir: root, entryPoints: ["apps/cli/src/index.ts"], bundle: true, platform: "node", format: "esm", external: ["node-pty", "playwright-core"], metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
-  build({ absWorkingDir: root, entryPoints: ["apps/web/src/main.tsx"], bundle: true, platform: "browser", format: "esm", metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
+  build({ absWorkingDir: root, entryPoints: ["apps/web/src/main.tsx"], bundle: true, platform: "browser", format: "esm", loader: { ".svg": "dataurl" }, metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
 ]);
 const packageRoots = new Set();
 for (const bundle of bundles) {

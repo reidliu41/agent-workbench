@@ -35,6 +35,16 @@ Prompts and saved commands each support **Pin to top**. In Prompts, the small pi
 
 ![Agent CLI and Shell with fictional test content](docs/assets/home-preview.png)
 
+### Learn
+
+[**Watch “What is an AI agent?” with sound**][learn-video] · 48 seconds · 1.2 MB
+
+Open **Learn** in a session, choose **Quick**, enter a question, and click **Teach me**. This recording follows a live Codex session from the question through a three-step whiteboard lesson and a quiz. It includes the wait for generation. English narration starts at 0:23 using a local Kokoro voice configured on the recording machine.
+
+[![The Learn panel opens alongside the Codex session and illustrates the meeting example. Click to watch the recording.](docs/assets/learn-agent.webp)][learn-video]
+
+[learn-video]: https://raw.githubusercontent.com/reidliu41/agent-workbench/main/docs/assets/learn-agent.mp4
+
 ### Board
 
 Sample sessions organized into To do, Doing and Done, with reusable tags and Stack membership.
@@ -388,12 +398,15 @@ This requires a running **Codex CLI** session using **Auto**, a shared daemon su
 Open **Learn** beside **Shell** in a Codex, Claude Code or OpenCode session. On mobile open **Tools → Learn**. **Try offline** plays a KV Cache example without sending anything.
 
 1. Leave the topic blank to illustrate the last discussion or type a topic. In a running Codex **Auto** session, **Teach me**, **Ask session** and **Check drawing** use the same isolated thread request as Side Chat. Your main prompt, transcript and reading position stay intact. This shares the CLI’s model quota. Wait for an outstanding Side Chat answer before sending another question.
-2. Press **Play**. The board sketches objects, draws arrows and changes values as the explanation reaches each cue. **Next** starts the next line. **Auto** continues until a prediction question or the end. Tap a line to replay it. **Full text** shows the whole step and drawing. Older lessons use label and action matches to estimate cues.
+2. Press **Play**. Use **Expand Learn** in the header for a larger board beside the transcript. The board sketches objects, draws arrows and changes values as the explanation reaches each cue. **Next** starts the next line. **Auto** continues until a prediction question or the end. Tap a line to replay it. **Full text** shows the whole step and drawing. Older lessons use label and action matches to estimate cues.
 3. **Voice** uses a local voice and remembers your selection for that language. The default speed is 0.85×, adjustable from 0.5× to 2×. Narration follows speech boundaries where supported. Other voices use estimated timing until the utterance ends. Text works without speech.
-4. Select a character or arrow to pause and ask about it. Use **Resume** to return from a follow-up lesson. **Edit drawing** lets you change values, nodes and arrows. **Check drawing** asks for a review. The original stays available.
-5. The library saves lessons, notes and progress locally in this browser for this session. **Notes & lesson options** exports the current illustrated lesson and notes as an offline HTML file or deletes the browser copy. Check for private content before sharing. Deleting the copy leaves the CLI conversation intact.
+4. Drag the paper to pan, use **Fit** to see visited steps and questions, or **Follow** to track the narration. Select a character or arrow to pause and ask about it. Follow-ups appear below their original step. **Resume** returns to the line and word where you stopped.
+5. Drag a character, choose a color or use **Pen** to mark the drawing. **Edit drawing** lets you change values, nodes and arrows. **Check drawing** asks for a review. Questions include the selected object, layout and a sample of recent pen strokes. Add text to explain what the marks mean. A multiple-choice question pauses automatic playback until you continue.
+6. The library saves lessons, notes and progress locally in this browser for this session. **Notes & lesson options** exports the current illustrated lesson and notes as an offline HTML file or deletes the browser copy. Check for private content before sharing. Deleting the copy leaves the CLI conversation intact.
 
-Codex can time out mid-drawing. Learn asks for three short steps and one step per follow-up. If a reply stops early, you can open its finished steps as a **Partial** lesson or retry with the original question. Partial lessons are saved only when you choose to open them.
+**Depth** is saved per session. **Quick** requests a short overview. **Guided** covers foundations and a worked example in two chapters. **Deep dive** is the default. It adds a chapter on how the mechanism works and a final chapter on limitations and practice. Each chapter requests two illustrated steps. Use **Next chapter** to continue on the same board. Each new chapter uses one CLI request with the original topic and a bounded recap. A follow-up uses the selected depth for a single answer without changing the parent course.
+
+Learn generates one chapter at a time. Playback never requests more chapters. If Codex stops early, you can retry or keep the finished steps. Partial results are saved only when you choose to open them.
 
 Closing Learn cancels an isolated request. An unavailable Codex connection never falls back to typing in the terminal. **Preview** also supports manual import. For Claude Code and OpenCode, **Preview → Send to main CLI** explicitly posts a normal turn in the terminal. Only manual or main CLI imports check the transcript for a matching reply while the panel is open. Verify model explanations against the source before relying on them.
 

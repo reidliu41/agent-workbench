@@ -27,7 +27,7 @@ function route(start: number, end: number, count: number) {
   return `M${a.x} ${a.y + dy * 52}V${a.y + dy * 60}H${x}V${b.y - dy * 60}H${b.x}V${b.y - dy * 58}`;
 }
 
-function icon(label: string, i: number): Sketch {
+export function icon(label: string, i: number): Sketch {
   if (/缓存|内存|卡片|存储|抽屉|块|cache|block|disk|store/i.test(label)) return "cache";
   if (/纸|文件|问题|书|答案|文档|file|page|note|answer/i.test(label)) return "note";
   if (/计算|处理|模型|引擎|CPU|GPU|kernel|model|server/i.test(label)) return "chip";
@@ -65,7 +65,7 @@ const strokes: Record<Sketch, string[]> = {
   ],
 };
 
-function SketchIcon({ kind }: { kind: Sketch }) {
+export function SketchIcon({ kind }: { kind: Sketch }) {
   const x = kind === "cache" ? 39 : 43;
   return <svg viewBox="0 0 86 68" className="learn-sketch" aria-hidden="true">
     <g fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

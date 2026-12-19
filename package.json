@@ -1,6 +1,6 @@
 {
   "name": "@agent-workbench/cli",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -27,6 +27,7 @@
     "docs/assets/agent-workbench-logo.svg",
     "docs/assets/agent-workbench-banner.webp",
     "docs/assets/home-preview.png",
+    "docs/assets/learn-agent.webp",
     "docs/assets/board-preview.png",
     "docs/assets/graph-preview.png",
     "docs/assets/mobile-login.webp",

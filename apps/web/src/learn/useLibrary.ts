@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import type { Depth } from "./depth";
 import type { Lesson, Request } from "./lesson";
 
-interface Room { active?: string; positions: Record<string, number>; pending?: Request }
+interface Room { depth?: Depth; active?: string; positions: Record<string, number>; reached?: Record<string, number>; pending?: Request }
 const unavailable = "Browser storage unavailable. Changes will only last while Learn stays open.";
 
 export function useLibrary(task: string) {
@@ -56,14 +57,27 @@ export function useLibrary(task: string) {
   }
   const lesson = lessons.find(item => item.id === room.active);
   const index = lesson && room.positions[lesson.id] || 0;
-  return { lessons, lesson, index, ready, error, pending: room.pending,
+  return { lessons, lesson, index, ready, error, pending: room.pending, reached: room.reached ?? room.positions,
+    depth: room.depth ?? "deep", setDepth: (depth: Depth) => save({ ...room, depth }),
     request: (pending?: Request) => save({ ...room, pending }),
-    open: (active?: string, step?: number) => save({ ...room, active, positions: active && step !== undefined ? { ...room.positions, [active]: step } : room.positions }),
-    store: (entry: Lesson) => save({ ...room, active: entry.id, pending: undefined }, entry),
+    open: (active?: string, step?: number) => {
+      if (!active || step === undefined) return save({ ...room, active });
+      const reached = room.reached ?? room.positions;
+      save({ ...room, active, positions: { ...room.positions, [active]: step },
+        reached: { ...reached, [active]: Math.max(step, reached[active] ?? 0) } });
+    },
+    store: (entry: Lesson, start?: number) => {
+      const progress = start === undefined ? {} : {
+        positions: { ...room.positions, [entry.id]: start },
+        reached: { ...(room.reached ?? room.positions), [entry.id]: start }
+      };
+      save({ ...room, ...progress, active: entry.id, pending: undefined }, entry);
+    },
     remove: (id: string) => {
       const positions = { ...room.positions };
-      delete positions[id];
-      save({ ...room, positions, active: undefined }, id);
+      const reached = { ...(room.reached ?? room.positions) };
+      delete positions[id]; delete reached[id];
+      save({ ...room, positions, reached, active: undefined }, id);
     }
   };
 }
