@@ -1,0 +1,197 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { VOICE_WINDOW_MS, approvalMode, parseVoicePreferences, voiceWindowMs, type ApprovalMode, type AutoYes, type NativeCliSession, type VoicePreferences } from "@agent-workbench/protocol";
+import type { GatewayFeatures } from "./useGatewayFeatures";
+import "./voiceApproval.css";
+
+const Listener = React.lazy(() => import("./VoiceListener"));
+const key = "agent-workbench.approvals.codex.v2";
+const off: VoicePreferences = { all: "off", overrides: {} };
+const enabled = (prefs: VoicePreferences) => prefs.all !== "off" || Object.values(prefs.overrides).some(mode => mode !== "off");
+const hasVoice = (prefs: VoicePreferences) => prefs.all === "voice" || Object.values(prefs.overrides).includes("voice");
+function read(): VoicePreferences {
+  try {
+    const saved = localStorage.getItem(key) ?? localStorage.getItem("agent-workbench.voice.codex.v1");
+    const prefs = saved && parseVoicePreferences(JSON.parse(saved), "popup");
+    if (prefs) return prefs;
+  } catch { /* Invalid or unavailable browser storage must not enable the mic. */ }
+  return { all: "popup", overrides: {} };
+}
+
+type AlertMode = Exclude<ApprovalMode, "off">;
+const modes = ["popup", "voice"] as const;
+const labels = { popup: "Popup only", voice: "Voice Approval" };
+interface Controls {
+  prefs: VoicePreferences;
+  automatic: ReadonlyMap<string, AutoYes>;
+  setAutomatic: (id: string, mode?: AutoYes) => void;
+  busy: boolean;
+  toggle: (mode: AlertMode, id?: string) => void;
+  stop: () => void;
+}
+
+const Voice = createContext<Controls | undefined>(undefined);
+
+export function VoiceProvider({ token, sessions, children }: {
+  token: string; sessions: NativeCliSession[]; children: React.ReactNode;
+}) {
+  const [prefs, setPrefs] = useState(read);
+  // Automatic approvals have no global default and never enter browser storage.
+  const [automatic, update] = useState(new Map<string, AutoYes>());
+  const setAutomatic = useCallback((id: string, mode?: AutoYes) => {
+    update(previous => {
+      if (previous.get(id) === mode) return previous;
+      const next = new Map(previous);
+      if (mode) next.set(id, mode);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const apply = useCallback((next: VoicePreferences) => {
+    update(previous => previous.size
+      ? new Map([...previous].filter(([id]) => approvalMode(next, id) !== "off")) : previous);
+    setPrefs(next);
+  }, []);
+  const [issue, setIssue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const revision = useRef(0);
+
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key !== key && event.key !== null) return;
+      revision.current++;
+      setBusy(false);
+      setIssue("");
+      apply(read());
+    };
+    window.addEventListener("storage", sync);
+    return () => { revision.current++; window.removeEventListener("storage", sync); };
+  }, [apply]);
+
+  const save = useCallback((next: VoicePreferences) => {
+    revision.current++;
+    setBusy(false);
+    setIssue("");
+    try { localStorage.setItem(key, JSON.stringify(next)); }
+    catch { setIssue("Settings could not be saved. Approval alerts are off in this tab."); apply(off); return; }
+    apply(next);
+  }, [apply]);
+
+  const toggle = useCallback(async (mode: AlertMode, id?: string) => {
+    const next = { all: prefs.all, overrides: { ...prefs.overrides } };
+    const current = id ? approvalMode(prefs, id) : prefs.all;
+    const target = current === mode ? "off" : mode;
+    if (id) {
+      if (target === prefs.all) delete next.overrides[id];
+      else next.overrides[id] = target;
+    } else next.all = target;
+    if (!hasVoice(prefs) && hasVoice(next)) {
+      const request = ++revision.current;
+      setBusy(true);
+      try {
+        const { prepareVoice } = await import("./voiceSpeech");
+        if (request !== revision.current) return;
+        await prepareVoice(true, () => request !== revision.current);
+      } catch (error) {
+        if (request === revision.current) {
+          setIssue(error instanceof Error ? error.message : "Check on-device speech and microphone access.");
+          setBusy(false);
+        }
+        return;
+      }
+      if (request !== revision.current) return;
+    }
+    save(next);
+  }, [prefs, save]);
+
+  useEffect(() => {
+    if (!issue) return;
+    const timer = setTimeout(() => setIssue(""), 9000);
+    return () => clearTimeout(timer);
+  }, [issue]);
+
+  const controls = useMemo(() => ({ prefs, busy, toggle, automatic, setAutomatic, stop: () => save(off) }),
+    [prefs, busy, toggle, save, automatic, setAutomatic]);
+  return <Voice.Provider value={controls}>
+    {children}
+    {enabled(prefs) && <React.Suspense fallback={null}>
+      <Listener prefs={prefs} token={token} sessions={sessions} warn={setIssue} automatic={automatic} setAutomatic={setAutomatic} />
+    </React.Suspense>}
+    {(issue || busy) && <div role="status" className="voice-toast">
+      {issue || "Checking local English speech and microphone access…"}
+      <button type="button" className="secondary compact-button" onClick={() => { revision.current++; setBusy(false); setIssue(""); }}>{busy ? "Cancel" : "Dismiss"}</button>
+    </div>}
+  </Voice.Provider>;
+}
+
+function Mic() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+    <rect x="9" y="2" width="6" height="13" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6" />
+  </svg>;
+}
+
+function PopupIcon() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+    <rect x="2.5" y="4" width="19" height="16" rx="3" /><path d="M3 9h18m-7 7h4" />
+  </svg>;
+}
+
+export function VoiceIndicator({ session }: { session: NativeCliSession }) {
+  const voice = useContext(Voice);
+  if (!supportsVoice(session) || !voice) return null;
+  const mode = voice.automatic.get(session.id);
+  return <>
+    {mode && <span className="auto-yes-indicator" title={mode === "timeout" ? "Auto Yes after 3 minutes" : "Auto Yes immediately"}>Auto Yes</span>}
+    {approvalMode(voice.prefs, session.id) === "voice" &&
+      <span className="voice-mic" title="Voice Approval enabled" aria-label="Voice Approval enabled" role="img"><Mic /></span>}
+  </>;
+}
+
+function supportsVoice(session: NativeCliSession) {
+  return session.backendId === "codex" && (session.customization?.launch?.network ?? "auto") === "auto";
+}
+
+export function VoiceMenuItem({ session, close }: { session: NativeCliSession; close: () => void }) {
+  const voice = useContext(Voice);
+  if (!voice || session.backendId !== "codex") return null;
+  const supported = supportsVoice(session);
+  const current = supported ? approvalMode(voice.prefs, session.id) : "off";
+  return <>{modes.map(mode => <button key={mode} type="button" role="menuitemcheckbox" aria-checked={current === mode}
+    disabled={voice.busy || !supported}
+    title={!supported ? "Approval alerts require Codex Auto with a shared daemon." : mode === "popup"
+      ? "Show command approvals without speech or a microphone." : "A nearby Yes can approve the current command once. Requires local English speech."}
+    onClick={() => { voice.toggle(mode, session.id); close(); }}>
+    {mode === "popup" ? <PopupIcon /> : <Mic />}{labels[mode]}<span className="voice-track" />
+  </button>)}
+    {voice.automatic.has(session.id) && <button type="button" role="menuitem"
+      onClick={() => { voice.setAutomatic(session.id); close(); }}>
+      <PopupIcon />Turn off Auto Yes
+    </button>}
+  </>;
+}
+
+function durationLabel(ms: number) {
+  return ms % 60_000 === 0 ? `${ms / 60_000} minutes` : `${ms / 1000} seconds`;
+}
+
+export function VoiceSettings({ features }: { features: GatewayFeatures }) {
+  const voice = useContext(Voice);
+  if (!voice) return null;
+  const count = Object.keys(voice.prefs.overrides).length;
+  const duration = features.voiceApproval === 1 ? voiceWindowMs(features.voiceWindowMs) : VOICE_WINDOW_MS;
+  return <section className="settings-section voice-settings">
+    <header>
+      <h3><PopupIcon />Codex approvals</h3>
+      <div className="voice-modes">{modes.map(mode => <button key={mode} className="secondary compact-button" type="button" disabled={voice.busy} role="switch"
+        aria-label={labels[mode] + " for all Codex sessions"} aria-checked={voice.prefs.all === mode} onClick={() => voice.toggle(mode)}>
+        {mode === "popup" ? <PopupIcon /> : <Mic />}{labels[mode]}<span className="voice-track" />
+      </button>)}</div>
+    </header>
+    <p>Show command requests for up to {durationLabel(duration)} in all Codex Auto sessions using the shared daemon. Change individual sessions in their ••• menu.</p>
+    {features.voiceApproval === 1 && features.approvalChoices !== 1 && <p>Restart the gateway when your sessions are safe to interrupt to enable popup approvals.</p>}
+    <small>Popup only is silent and needs no microphone. Voice Approval listens locally after announcing the session. A nearby “Yes” immediately approves once. Voice requires HTTPS or localhost and may download an English language pack.</small>
+    {enabled(voice.prefs) && <div>
+      <small>{count ? `${count} session override${count > 1 ? "s" : ""} · ` : ""}Saved in this browser</small>
+      <button type="button" className="secondary compact-button" onClick={voice.stop}>Turn off all</button>
+    </div>}
+  </section>;
+}

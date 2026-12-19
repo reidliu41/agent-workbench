@@ -97,8 +97,13 @@ async function folderSpace(rows) {
       const rect = dialog.querySelector(selector).getBoundingClientRect();
       return rect.top >= top && rect.bottom <= bottom && rect.height > 0;
     });
-    return { visible, height: list.clientHeight, row: list.querySelector("button")?.offsetHeight || 44 };
+    const path = dialog.querySelector("footer small").getBoundingClientRect();
+    const options = dialog.querySelector(".new-session-targets").getBoundingClientRect();
+    const cancel = dialog.querySelector("footer button").getBoundingClientRect();
+    const fits = path.right <= options.left && (options.bottom <= cancel.top || options.right <= cancel.left);
+    return { visible, fits, height: list.clientHeight, row: list.querySelector("button")?.offsetHeight || 44 };
   });
+  assert(room.fits, "The folder path, tab option and buttons must not overlap");
   assert(room.visible && room.height >= room.row * rows, "Folder picker should fit " + rows + " rows: " + JSON.stringify(room));
 }
 async function swipe(x, y, dx, dy) {
@@ -260,6 +265,7 @@ try {
   const launchToggle = ".new-session-connection", folder = '[aria-label="Folder path"]';
   await visible(phone, launchToggle + '[aria-expanded="false"]');
   await visible(phone, '.new-session-folder-list[aria-busy="false"]');
+  assert.deepEqual(await phone.$$eval(".new-session-targets label", labels => labels.map(el => el.textContent.trim())), ["Open in new tab"]);
   assert.equal(await phone.$eval(folder, input => document.activeElement === input), false);
   await folderSpace(5);
   await shot("new");

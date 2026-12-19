@@ -21,7 +21,8 @@ function decodeClipboardWrite(data: string): string | undefined {
   } catch { return undefined; }
 }
 
-export function attachTerminalClipboard(terminal: Terminal, onChange: (state?: TerminalClipboardState) => void) {
+export function attachTerminalClipboard(terminal: Terminal, onChange: (state?: TerminalClipboardState) => void,
+  onNativeCopy?: (text: string) => void) {
   let current: TerminalClipboardState | undefined;
   let disposed = false;
   let copying = false;
@@ -69,7 +70,10 @@ export function attachTerminalClipboard(terminal: Terminal, onChange: (state?: T
 
   const handler = terminal.parser.registerOscHandler(52, (data) => {
     const text = decodeClipboardWrite(data);
-    if (!disposed && text !== undefined) requestCopy(text);
+    if (!disposed && text !== undefined) {
+      requestCopy(text);
+      onNativeCopy?.(text);
+    }
     return true;
   });
 

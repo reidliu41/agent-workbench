@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
-const { base, token, project, statePath, home } = JSON.parse(process.argv[2]);
+const { base, token, project, statePath, home, logPath } = JSON.parse(process.argv[2]);
 const backend = statePath ? "codex" : "claude";
 const api = async (path) => {
   const response = await fetch(`${base}${path}${path.includes("?") ? "&" : "?"}token=${token}`);
@@ -27,6 +27,9 @@ const browser = await puppeteer.launch({ executablePath: process.env.AGENT_WORKB
   defaultViewport: { width: 1500, height: 950 }, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const page = await browser.newPage(); page.setDefaultTimeout(10000);
 const dialog = ".new-native-session-dialog", nameInput = '[aria-label="Session name"]';
+const tabOption = ".new-session-targets label:first-child", splitOption = ".new-session-targets label:nth-child(2)";
+const submit = `${dialog} footer button:last-child`;
+const panes = () => page.$$eval(".session-pane", items => items.map(el => [el.dataset.sessionId, el.dataset.active]));
 const errors = [], creations = [], renames = [], directoryReads = [];
 let phase = "discovery", failCreation = false, failName = false;
 page.on("pageerror", (error) => errors.push(error.message));
@@ -74,21 +77,42 @@ async function open() {
   assert.equal(await value('[aria-label="Folder path"]'), project);
   assert.equal(await value(nameInput), "New session");
   assert.equal(await page.$eval(nameInput, (element) => element.maxLength), 200);
+  await page.waitForSelector(`${submit}:not(:disabled)`);
+  assert.equal(await page.$eval(tabOption, el => el.textContent.trim()), "Open in new tab");
+  assert.equal(await page.$(".new-session-targets input:checked"), null);
 }
 async function title(id, text) {
   await page.waitForFunction(({ id, text }) => document.querySelector('.native-session-heading code')?.textContent === id &&
     document.querySelector('.native-session-heading h2')?.textContent === text &&
     document.querySelector(`.native-session-row[data-session-id="${id}"] strong`)?.textContent === text, {}, { id, text });
 }
-async function create(text) {
+async function create(text, inSplit = false) {
   const response = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/native-sessions/open" &&
     response.request().method() === "POST" && JSON.parse(response.request().postData()).cwd && response.status() === 200);
   // Two clicks in one task must still create only one native session.
-  await page.$eval(`${dialog} footer button:last-child`, (button) => { button.click(); button.click(); });
+  await page.$eval(submit, (button) => { button.click(); button.click(); });
   const task = await (await response).json();
   await page.waitForSelector(dialog, { hidden: true });
-  await title(task.agentSessionId ?? task.id, text ?? task.title);
+  const id = task.agentSessionId ?? task.id;
+  if (inSplit) await page.waitForSelector(`.is-split .session-pane[data-session-id="${id}"][data-active="true"] .xterm-rows`);
+  else await title(id, text ?? task.title);
   return task;
+}
+async function createInTab(name) {
+  const destination = browser.waitForTarget(target => target.type() === "page" && target !== page.target() &&
+    target.url().startsWith(base + "/") && new URL(target.url()).searchParams.has("session"), { timeout: 10000 });
+  await page.click(submit);
+  const child = await (await destination).page();
+  child.setDefaultTimeout(10000);
+  await child.bringToFront();
+  const session = (await catalog()).sessions.find(item => item.displayName === name);
+  assert.equal(new URL(child.url()).searchParams.get("session"), session.id);
+  assert.equal(new URL(child.url()).searchParams.get("backend"), backend);
+  await child.waitForFunction(({id, name}) => document.querySelector(".native-session-heading code")?.textContent === id &&
+    document.querySelector(".native-session-heading h2")?.textContent === name &&
+    document.querySelector(".native-agent-controls .terminal-status")?.textContent === "running", {}, { id: session.id, name });
+  assert.equal(await child.evaluate(() => window.opener === null), true);
+  return { child, id: session.id };
 }
 async function rename(id, text) {
   await page.click(`.native-session-row[data-session-id="${id}"] .session-actions-button`);
@@ -106,6 +130,7 @@ try {
   }
   assert.equal(creations.length, 0); assert.equal(renames.length, 0);
   await open(); const reads = directoryReads.length;
+  assert.equal(await page.$(splitOption), null, "no split without an open session");
   await fill(nameInput, "  Sample task  ");
   assert.equal(directoryReads.length, reads, "editing a name must not browse directories");
   phase = "creation failure preserves editable name";
@@ -144,8 +169,69 @@ try {
   for (const [path, contents] of nativeFiles) assert.equal(await readFile(path, "utf8"), contents, "original native transcript was changed");
   await open(); await page.screenshot({ path: `/tmp/aw-new-session-name-${backend}.png` });
   await page.click(`${dialog} [aria-label="Close"]`); assert.equal(creations.length, 5);
+
+  phase = "split appends panes, clearing the option replaces only the active pane";
+  const expected = [[failedId, "true"]];
+  for (const append of [true, true, false]) {
+    await open();
+    assert.equal(await page.$eval(splitOption, el => el.textContent.trim()), "Open to the right");
+    await page.click(splitOption);
+    if (!append) await page.click(splitOption);
+    const task = await create(undefined, true);
+    if (append) expected.at(-1)[1] = "false";
+    else expected.pop();
+    expected.push([task.agentSessionId ?? task.id, "true"]);
+    assert.deepEqual(await panes(), expected);
+  }
+  assert.equal(creations.length, 8);
+  phase = "open in a new tab from a split workspace";
+  const sourceUrl = page.url();
+  const sourcePanes = await panes();
+  await open(); await fill(nameInput, "Separate tab");
+  await page.click(tabOption);
+  assert.equal(await page.$(splitOption + " input:checked"), null);
+  phase = "blocked pop-up must not create a session";
+  await page.evaluate(() => { window.originalOpen = window.open; window.open = () => null; });
+  await page.click(submit);
+  await page.waitForFunction(() => document.querySelector('.new-native-session-dialog [role="alert"]')?.textContent.includes("blocked"));
+  assert.equal(creations.length, 8);
+  assert.equal(await value(nameInput), "Separate tab");
+  phase = "close the reserved tab on creation failure";
+  await page.evaluate(() => { window.open = (...args) => (window.pendingTab = window.originalOpen(...args)); });
+  failCreation = true;
+  await page.click(submit);
+  await page.waitForFunction(() => window.pendingTab?.closed &&
+    document.querySelector('.new-native-session-dialog [role="alert"]')?.textContent.includes("creation failure"));
+  await page.evaluate(() => { window.open = window.originalOpen; });
+  phase = "retry opens exactly one new session and preserves the original split";
+  const { child, id: tabId } = await createInTab("Separate tab");
+  await child.close(); await page.bringToFront();
+  await page.waitForSelector(`.native-session-row[data-session-id="${tabId}"]`);
+  assert.equal(page.url(), sourceUrl);
+  assert.deepEqual(await panes(), sourcePanes);
+  assert.equal(creations.length, 10);
+  assert.equal((await catalog()).sessions.length, final.length + 4);
+
+  phase = "both options share one new session, terminal and output";
+  await open(); await fill(nameInput, "Shared session");
+  await page.click(splitOption); await page.click(tabOption);
+  assert.equal((await page.$$(".new-session-targets input:checked")).length, 2);
+  const shared = await createInTab("Shared session");
+  await shared.child.focus(".native-session-output .xterm-helper-textarea");
+  await shared.child.keyboard.type("shared-draft");
+  await shared.child.waitForFunction(() => document.querySelector(".xterm-rows")?.textContent.includes("shared-draft"));
+  await page.bringToFront();
+  await page.waitForFunction(() => document.querySelector('.session-pane[data-active="true"] .xterm-rows')?.textContent.includes("shared-draft"));
+  assert.deepEqual(await panes(), [...sourcePanes.map(([id]) => [id, "false"]), [shared.id, "true"]]);
+  assert.equal(creations.length, 11);
+  assert.equal((await catalog()).sessions.length, final.length + 5);
+  const events = (await readFile(logPath ?? `${statePath}.log`, "utf8")).trim().split("\n").map(JSON.parse);
+  assert.equal(events.filter(e => e.id === shared.id && e.kind === (statePath ? "tty.start" : "start")).length, 1);
+  await shared.child.close();
+  await open();
+  await page.click(`${dialog} [aria-label="Close"]`);
   assert.deepEqual(errors, []);
-  console.log(`${backend} session names passed: native discovery unchanged, editable default, trimmed private aliases, duplicate protection, creation retry, reload/Board/Rename persistence, blank fallback and partial-failure recovery.`);
+  console.log(`${backend} session naming, creation retry, duplicate protection, active pane replacement, splitting and new tabs passed.`);
 } catch (error) {
   await page.screenshot({ path: `/tmp/aw-session-name-failure-${backend}.png` }).catch(() => undefined);
   throw new Error(`Session name browser phase: ${backend} ${phase}`, { cause: error });

@@ -1,4 +1,5 @@
 export * from "./mix.js";
+export * from "./sideChat.js";
 export * from "./capture.js";
 export { TERMINAL_SCROLLBACK, TERMINAL_THEME } from "./terminal.js";
 export { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, stackUsesStepOrder, matchesSessionTags, SessionGraphError } from "./sessionGraph.js";
@@ -982,3 +983,5 @@ export interface ClientMessage {
   rows?: number;
 }
 export * from "./handoffs.js";
+
+export * from "./voiceApproval.js";

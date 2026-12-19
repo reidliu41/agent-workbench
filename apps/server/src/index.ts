@@ -12,12 +12,15 @@ import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { codexResumeArgs } from "./codexTerminal.js";
 import { CodexHistoryBridge } from "./codexHistoryBridge.js";
+import { VoiceApprovals } from "./voiceApprovals.js";
+import { connectSideChat } from "./sideChat.js";
 import { trackMouseEncoding } from "./terminalMouseEncoding.js";
 import { ShellInputrc } from "./shellInputrc.js";
 import { inspectSelectionShell } from "./shellSelection.js";
 import { ShellPromptReadiness } from "./shellPrompt.js";
-import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
+import { SHELL_SELECTION_LIMIT, VOICE_WINDOW_MS, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
+import { readLessonReply } from "./learnReplies.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
 import { registerCaptures } from "./captures.js";
@@ -155,7 +158,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { mix: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, capture: 1 },
+    features: { mix: 1, learn: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
     storagePath: store.path,
   }));
 
@@ -482,6 +485,21 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/tasks", async () => orchestrator.listTasks());
 
   app.get("/api/sessions", async () => orchestrator.listTasks());
+
+  app.get("/api/sessions/:id/learn/:requestId", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id, requestId } = request.params as { id: string; requestId: string };
+    if (!/^[a-f0-9]{32}$/.test(requestId)) return reply.code(400).send({ message: "Invalid lesson request." });
+    const task = await store.getTask(id);
+    if (!task) return reply.code(404).send({ message: "Session not found." });
+    if (!task.agentSessionId) return {};
+    const { version } = request.query as { version?: string };
+    try {
+      return await readLessonReply(task.backendId, task.agentSessionId, requestId, version);
+    } catch {
+      return reply.code(503).send({ message: "The native session transcript is unavailable." });
+    }
+  });
 
   app.get("/api/sessions/:id/questions", async (request) => {
     const { id } = request.params as { id: string };
@@ -1083,6 +1101,18 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return statuses.find((status) => status.id === "gemini-acp");
   });
 
+  app.get("/ws/side-chat/:id", { websocket: true }, (socket, request) => {
+    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
+    if (provided !== token) return socket.close(1008, "Unauthorized");
+    terminals.sideChat((request.params as { id: string }).id, socket);
+  });
+
+  app.get("/ws/voice", { websocket: true }, (socket, request) => {
+    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
+    if (provided !== token) return socket.close(1008, "Unauthorized");
+    terminals.voice.connect(socket);
+  });
+
   app.get("/ws", { websocket: true }, (connection, request) => {
     const query = request.query as { token?: string; activity?: string; mobile?: string };
     const provided = extractToken({
@@ -1286,6 +1316,8 @@ function codexSessionBusy(message: string): Error {
 }
 
 interface TerminalHandle {
+  codexSocket?: string;
+  cancelSideChat?: () => void;
   activity?: AgentActivity;
   privateCodex?: boolean;
   working?: boolean;
@@ -1348,7 +1380,8 @@ class TerminalManager {
     }
   }
   private readonly activitySubscribers = new Map<TerminalSocket, string>();
-  private readonly codexHistory = new CodexHistoryBridge();
+  readonly voice = new VoiceApprovals();
+  private readonly codexHistory = new CodexHistoryBridge(this.voice);
   private readonly shellInputrc = new ShellInputrc();
   private readonly selectionRequests = new Map<string, { signature: string; result: Promise<{ sent: true }> }>();
 
@@ -1356,7 +1389,10 @@ class TerminalManager {
 
   async close(): Promise<void> {
     this.activitySubscribers.clear();
-    for (const handle of this.sessions.values()) handle.activity?.dispose();
+    for (const handle of this.sessions.values()) {
+      handle.cancelSideChat?.();
+      handle.activity?.dispose();
+    }
     await Promise.all([this.codexHistory.close(), this.shellInputrc.close()]);
   }
 
@@ -1397,13 +1433,16 @@ class TerminalManager {
     const current = this.sessions.get(key);
     if (current && !current.exited) return current;
     const native = task.workspaceKind === "native" && agentSessionId && ["codex", "claude", "opencode"].includes(backendId);
-    let args: string[] | undefined, env: NodeJS.ProcessEnv | undefined, command: string;
+    let args: string[] | undefined, env: NodeJS.ProcessEnv | undefined, command: string, codexSocket: string | undefined;
     if (native && agentSessionId) {
       await this.captures?.beforeLaunch(backendId);
       const launch = await this.orchestrator.nativeLaunch(backendId, agentSessionId);
       env = launch.env;
       args = backendId === "codex"
-        ? await codexResumeArgs(cwd, agentSessionId, undefined, socket => this.codexHistory.socket(socket), launch)
+        ? await codexResumeArgs(cwd, agentSessionId, undefined, (socket, legacy) => {
+          codexSocket = socket;
+          return this.codexHistory.socket(socket, legacy);
+        }, launch)
         : backendId === "claude" ? [...launch.args, task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", agentSessionId]
         : [...launch.args, "-s", agentSessionId];
       const executable = agentExecutable(backendId);
@@ -1417,8 +1456,18 @@ class TerminalManager {
     if (existing && !existing.exited) return existing;
     existing?.screen.dispose();
     const handle = this.start(key, "agent", task.id, task, cwd, cols, rows, command, args, env);
+    handle.codexSocket = codexSocket;
     void this.orchestrator.recordTerminalStarted(task.id, handle.command, handle.cwd).catch(() => undefined);
     return handle;
+  }
+
+  sideChat(taskId: string, client: Parameters<typeof connectSideChat>[0]): void {
+    const handle = this.sessions.get(terminalKey(taskId, "agent"));
+    if (!handle?.codexSocket || handle.task.backendId !== "codex" || !handle.task.agentSessionId ||
+        handle.obsolete || handle.exited) return client.close(1008, "Side Chat requires a running Codex Auto session.");
+    if (handle.cancelSideChat) return client.close(1013, "A side question is already running in this session.");
+    handle.cancelSideChat = connectSideChat(client, handle.codexSocket, handle.task.agentSessionId,
+      () => { handle.cancelSideChat = undefined; });
   }
 
   async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
@@ -1777,6 +1826,7 @@ class TerminalManager {
       });
     });
     processHandle.onExit(({ exitCode }) => {
+      handle.cancelSideChat?.();
       if (handle.obsolete) {
         return;
       }

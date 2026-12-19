@@ -180,7 +180,7 @@ export class WorkbenchService {
     }
   }
 
-  private async ready(state: ServiceStatus): Promise<boolean> {
+  async ready(state: ServiceStatus): Promise<boolean> {
     const env = await this.environment();
     if (!env.AGENT_WORKBENCH_TOKEN) return false;
     let host = state.host === "0.0.0.0" ? "127.0.0.1" : state.host === "::" || state.host === "[::]" ? "::1" : state.host;
@@ -204,7 +204,7 @@ export function servicePort(value: string | number): number {
   return port;
 }
 
-function quoteUnit(value: string, expandEnvironment = false): string {
+export function quoteUnit(value: string, expandEnvironment = false): string {
   if (/[\0\r\n]/.test(value)) throw new Error("Service paths cannot contain control characters.");
   const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%");
   return '"' + (expandEnvironment ? escaped.replace(/\$/g, () => "$$") : escaped) + '"';

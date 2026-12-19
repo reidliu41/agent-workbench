@@ -1,0 +1,236 @@
+import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
+import {
+  VOICE_WINDOW_MS, approvalMode, parseVoicePreferences,
+  type ApprovalOptions, type VoiceAction, type VoiceEvent, type VoicePreferences, type VoicePrompt,
+} from "@agent-workbench/protocol";
+import type { WebSocket } from "ws";
+import { allowsAutoYes } from "./autoYes.js";
+
+const ANNOUNCEMENT_TIMEOUT_MS = 15_000;
+const CONFIRM_TIMEOUT_MS = 3000;
+
+type RequestId = number | string;
+interface Pending {
+  prompt: VoicePrompt & { options: ApprovalOptions; mode: "popup" | "voice" };
+  owner: WebSocket;
+  source: WebSocket;
+  request: RequestId;
+  turn: string;
+  item: string;
+  expires: number;
+  listening?: boolean;
+  armed?: boolean;
+  elapsed?: boolean;
+}
+
+function validPrefix(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= 1024 &&
+    value.every(arg => typeof arg === "string" && arg.trim() && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(arg)) &&
+    value.join(" ").length <= 32768;
+}
+
+// A proposed prefix is not permission to use it if Codex supplied an
+// explicit decision list. Never infer a policy from the displayed command.
+function approvalOptions(params: Record<string, unknown>): ApprovalOptions | undefined {
+  const offered = params.availableDecisions;
+  const proposed = params.proposedExecpolicyAmendment;
+  if (offered == null) {
+    return { no: "cancel", remember: validPrefix(proposed) ? { kind: "prefix", prefix: proposed } : undefined };
+  }
+  if (!Array.isArray(offered) || !offered.includes("accept")) return;
+  const options: ApprovalOptions = {
+    no: offered.includes("cancel") ? "cancel" : offered.includes("decline") ? "decline" : undefined,
+  };
+  const policies = offered.filter(d => d && typeof d === "object" && "acceptWithExecpolicyAmendment" in d);
+  if (offered.includes("acceptForSession")) {
+    options.remember = { kind: "session" };
+  } else if (policies.length === 1) {
+    const prefix = policies[0].acceptWithExecpolicyAmendment?.execpolicy_amendment;
+    if (validPrefix(prefix) && (proposed == null || (validPrefix(proposed) && proposed.length === prefix.length &&
+        proposed.every((arg, i) => arg === prefix[i])))) {
+      options.remember = { kind: "prefix", prefix };
+    }
+  }
+  return options;
+}
+
+function decisionFor(action: VoiceAction, options: ApprovalOptions) {
+  if (action.type === "yes") return "accept";
+  if (action.type !== "choose") return;
+  if (action.choice === "once") return "accept";
+  if (action.choice === "no") return options.no;
+  if (action.choice !== "remember" || !options.remember) return;
+  return options.remember.kind === "session" ? "acceptForSession" :
+    { acceptWithExecpolicyAmendment: { execpolicy_amendment: options.remember.prefix } };
+}
+
+// One queue per gateway, even when multiple browsers can see the same CLI.
+// A ticket only refers to a live RPC on its original private connection.
+// With no listener, nothing is stored and no requests are replayed on enable.
+export class VoiceApprovals {
+  private readonly listeners = new Map<WebSocket, VoicePreferences>();
+  private readonly queue: Pending[] = [];
+  private timer?: NodeJS.Timeout;
+  private deadline = 0;
+
+  get enabled(): boolean { return this.listeners.size > 0; }
+  get pending(): boolean { return this.queue.length > 0; }
+
+  connect(socket: WebSocket): void {
+    socket.on("close", () => {
+      this.listeners.delete(socket);
+      this.remove(p => p.owner === socket);
+    });
+    socket.on("message", raw => {
+      let action: VoiceAction;
+      try { action = JSON.parse(String(raw)); } catch { return; }
+      if (action?.type === "subscribe") {
+        const prefs = parseVoicePreferences(action.modes ?? action.preferences);
+        if (!prefs) return;
+        this.listeners.set(socket, prefs);
+        this.remove(p => p.owner === socket && approvalMode(prefs, p.prompt.thread) !== p.prompt.mode);
+        this.send(socket, { type: "ready" });
+        return;
+      }
+      const current = this.queue[0];
+      if (!current || current.owner !== socket || current.prompt.id !== action?.id) return;
+      const now = performance.now();
+      if (action.type === "skip" || now >= current.expires) return this.remove(p => p === current);
+      if (action.type === "armTimeout") {
+        if (!current.prompt.supportsAutoYes || action.thread !== current.prompt.thread || typeof action.enabled !== "boolean") return;
+        if (current.elapsed || (this.deadline && now >= this.deadline)) return this.remove(p => p === current);
+        current.armed = action.enabled;
+        return;
+      }
+      if (!this.deadline && (action.type === "displayed" || (action.type === "listening" && current.prompt.mode === "voice"))) {
+        current.listening = action.type === "listening";
+        this.deadline = now + VOICE_WINDOW_MS;
+        this.timeout(current, Math.min(VOICE_WINDOW_MS, current.expires - now));
+        return;
+      }
+      if (action.type === "yes" && !current.listening) return;
+      if (action.type === "autoYes") {
+        if (!current.prompt.supportsAutoYes || action.thread !== current.prompt.thread) return;
+        if (action.when === "timeout") {
+          if (!current.armed || !current.elapsed || now < this.deadline) return;
+        } else if (action.when !== "immediate" || (this.deadline && now >= this.deadline)) return;
+      } else if (this.deadline && now >= this.deadline && !(current.elapsed && action.type === "choose" && action.choice === "no")) {
+        return this.remove(p => p === current);
+      }
+      // Only the original RPC supplies the arguments, never the browser.
+      const decision = action.type === "autoYes" ? "accept" : decisionFor(action, current.prompt.options);
+      if (!decision) return;
+      if (current.source.readyState === current.source.OPEN && socket.readyState === socket.OPEN) {
+        current.source.send(JSON.stringify({ id: current.request, result: { decision } }));
+      }
+      this.remove(p => p === current);
+    });
+  }
+
+  request(source: WebSocket, thread: string, request: RequestId, params: Record<string, unknown>): void {
+    if (!this.enabled || !thread || params.threadId !== thread) return;
+    if (typeof request === "string" ? !request : !Number.isSafeInteger(request)) return;
+    // Each RPC id is scoped to a single connection. Ambiguous duplicates
+    // must stay manual, even if the replacement isn't eligible for voice.
+    if (this.queue.some(p => p.source === source && p.request === request)) {
+      this.answered(source, request);
+      return;
+    }
+    if (this.queue.length >= 32 || (params.kind != null && params.kind !== "command") ||
+        (params.environmentId != null && params.environmentId !== "local") ||
+        params.networkApprovalContext || params.additionalPermissions || params.proposedNetworkPolicyAmendments ||
+        typeof params.turnId !== "string" || !params.turnId || typeof params.itemId !== "string" || !params.itemId ||
+        typeof params.command !== "string" || !params.command.trim() || params.command.length > 32768 ||
+        /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(params.command)) return;
+    const options = approvalOptions(params);
+    if (!options) return;
+    // A silent default on another device must not steal an opted-in voice request.
+    for (const mode of ["voice", "popup"] as const) {
+      const owner = this.ownerFor(thread, mode);
+      if (!owner) continue;
+      const prompt: Pending["prompt"] = {
+        id: randomUUID(), thread, command: params.command, windowMs: VOICE_WINDOW_MS, mode, options,
+        supportsAutoYes: allowsAutoYes(params.command),
+        cwd: typeof params.cwd === "string" ? params.cwd : undefined,
+        reason: typeof params.reason === "string" ? params.reason : undefined,
+      };
+      // Reserve the full window for every request ahead of this one.
+      const expires = performance.now() + (this.queue.length + 1) * (ANNOUNCEMENT_TIMEOUT_MS + VOICE_WINDOW_MS + CONFIRM_TIMEOUT_MS);
+      this.queue.push({ prompt, owner, source, request, turn: params.turnId, item: params.itemId, expires });
+      if (this.queue.length === 1) this.next();
+      return;
+    }
+  }
+
+  private ownerFor(thread: string, mode: "voice" | "popup") {
+    for (const [owner, prefs] of this.listeners) {
+      if (owner.readyState === owner.OPEN && approvalMode(prefs, thread) === mode) return owner;
+    }
+  }
+
+  answered(source: WebSocket, id: RequestId): void {
+    this.remove(p => p.source === source && p.request === id);
+  }
+
+  completed(source: WebSocket, thread: string, turn?: string, item?: string): void {
+    this.remove(p => p.source === source && p.prompt.thread === thread &&
+      (!turn || p.turn === turn) && (!item || p.item === item));
+  }
+
+  disconnect(source: WebSocket): void {
+    this.remove(p => p.source === source);
+  }
+
+  private remove(matches: (p: Pending) => boolean): void {
+    const first = this.queue[0];
+    if (!first) return;
+    for (let i = this.queue.length - 1; i >= 0; --i) {
+      if (matches(this.queue[i]!)) this.queue.splice(i, 1);
+    }
+    if (this.queue[0] === first) return;
+    clearTimeout(this.timer);
+    this.deadline = 0;
+    this.send(first.owner, { type: "clear", id: first.prompt.id });
+    this.next();
+  }
+
+  private next(): void {
+    while (this.queue[0]) {
+      const first = this.queue[0];
+      if (first.owner.readyState === first.owner.OPEN && first.source.readyState === first.source.OPEN &&
+          first.expires > performance.now()) {
+        first.expires = Math.min(first.expires, performance.now() + ANNOUNCEMENT_TIMEOUT_MS + VOICE_WINDOW_MS + CONFIRM_TIMEOUT_MS);
+        this.send(first.owner, { type: "prompt", prompt: first.prompt });
+        this.timeout(first, Math.min(ANNOUNCEMENT_TIMEOUT_MS, first.expires - performance.now()));
+        return;
+      }
+      this.queue.shift();
+    }
+  }
+
+  private timeout(first: Pending, ms: number): void {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      if (first !== this.queue[0]) return;
+      // A timer alone can never authorize a command. Ask the same live tab
+      // to confirm its session choice, after the full countdown has elapsed.
+      if (first.armed && this.deadline && !first.elapsed && this.deadline <= first.expires) {
+        const now = performance.now();
+        if (now < this.deadline) return this.timeout(first, Math.ceil(this.deadline - now));
+        first.expires = Math.min(first.expires, this.deadline + CONFIRM_TIMEOUT_MS);
+        if (now < first.expires) {
+          first.elapsed = true;
+          this.send(first.owner, { type: "elapsed", id: first.prompt.id, thread: first.prompt.thread });
+          return this.timeout(first, first.expires - now);
+        }
+      }
+      this.remove(p => p === first);
+    }, ms);
+    this.timer.unref();
+  }
+
+  private send(socket: WebSocket, event: VoiceEvent): void {
+    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(event));
+  }
+}

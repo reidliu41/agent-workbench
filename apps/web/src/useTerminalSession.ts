@@ -9,6 +9,7 @@ import { locateTerminalQuestions, type TerminalQuestionEntry } from "./terminalQ
 import { invalidateNativeQuestionNavigation, isPassiveTerminalInput, jumpToNativeQuestion, nativeFindEditing, nativeTranscriptReading } from "./nativeTranscriptNavigation";
 import { attachTerminalClipboard, type TerminalClipboardState } from "./terminalClipboard";
 import { attachTerminalWheel } from "./terminalWheel";
+import { matchesComposer } from "./terminalShortcuts";
 import { createMenuController, type AgentMenu, type MenuAction } from "./terminalMenus";
 import { useActivityLookup } from "./SessionActivity";
 import { claudeTranscriptViewing, jumpToClaudeQuestion } from "./nativeClaudeNavigation";
@@ -26,6 +27,7 @@ interface TerminalConnection {
   stop: () => void;
   focus: () => void;
   insertPrompt: (content: string, submit?: boolean, inline?: boolean) => void;
+  sendLesson: (content: string, signal: AbortSignal) => Promise<void>;
   scrollToBottom: () => void;
   updateQuestions: (questions: SessionQuestion[]) => void;
   jumpToQuestion: (id: string) => boolean | Promise<boolean>;
@@ -62,6 +64,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
   const [questionEntries, setQuestionEntries] = useState<TerminalQuestionEntry[]>([]);
   const [clipboardState, setClipboardState] = useState<TerminalClipboardState>();
   const [selection, setSelection] = useState<TerminalTextSelection>();
+  const [textSelection, setTextSelection] = useState<TerminalTextSelection>();
   const [selectionBox, setSelectionBox] = useState<TerminalSelectionBox>();
   const [selectionError, setSelectionError] = useState<string>();
   updateRef.current = onTaskUpdated;
@@ -142,8 +145,9 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     terminal.loadAddon(fit);
     terminal.open(container);
     fit.fit();
-    const clipboard = attachTerminalClipboard(terminal, setClipboardState);
-    const selectionReader = selectionActions ? attachTerminalSelection(terminal, setSelection, setSelectionBox, setSelectionError, clipboard.copySelection) : undefined;
+    const clipboard = attachTerminalClipboard(terminal, setClipboardState, text => selectionReader?.nativeCopy(text));
+    const selectionReader = selectionActions ? attachTerminalSelection(terminal, setSelection, setSelectionBox, setSelectionError,
+      clipboard.copySelection, nativeCodex ? setTextSelection : undefined) : undefined;
     const inputTrace = attachTerminalInputTrace(terminal, channel);
     const ime = createTerminalImeGuard(terminal, inputTrace?.record);
     const links = previewLinks ? attachTerminalWebLinks(terminal, previewLinks) : undefined;
@@ -181,6 +185,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     setIsAtBottom(true);
     setQuestionEntries([]);
     setClipboardState(undefined);
+    setTextSelection(undefined);
     setSelection(undefined);
     setSelectionBox(undefined); setSelectionError(undefined);
 
@@ -478,16 +483,19 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     }
     const paste = (event: ClipboardEvent) => { void pasteImage(event); };
     container.addEventListener("paste", paste, true);
+    async function drainOutput() {
+      // A wheel gesture can enqueue another repaint while xterm drains the
+      // first batch. Only wait on explicit clicks, never on normal output.
+      const deadline = performance.now() + 250;
+      while (!disposed && writes > 0 && performance.now() < deadline) {
+        await new Promise<void>(resolve => terminal.write("", resolve));
+      }
+    }
     connectionRef.current = {
       async runCommand(command) {
         // Let xterm finish the current output batch before reading the live prompt.
         if (nativeCodex && command === "/status" && writes > 0) {
-          // A wheel gesture can enqueue another repaint while xterm drains the
-          // first batch. Only wait on explicit clicks, never on normal output.
-          const deadline = performance.now() + 250;
-          while (!disposed && writes > 0 && performance.now() < deadline) {
-            await new Promise<void>(resolve => terminal.write("", resolve));
-          }
+          await drainOutput();
           if (writes > 0) return "Codex is still redrawing the terminal. Try Status again.";
         }
         if (!menus || (command !== "dismiss-models" && performance.now() - lastInput < 180)) return "Wait for the CLI to finish processing your input.";
@@ -521,6 +529,29 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       dismissClipboard: clipboard.dismiss,
       readInputTrace: () => inputTrace?.read(),
       focus: () => terminal.focus(),
+      async sendLesson(content, signal) {
+        const original = socket, input = lastInput;
+        function check() {
+          if (signal.aborted || disposed || socket !== original || socket?.readyState !== WebSocket.OPEN || document.hidden)
+            throw new Error("The session changed. Reopen Learn and try again.");
+          if (working({ id: task.agentSessionId ?? task.id, taskId: task.id }))
+            throw new Error("The agent is still working. Wait for its reply, then try again.");
+          if (navigation || writes || !terminal.modes.bracketedPasteMode)
+            throw new Error("The CLI is still updating. Try again when the prompt appears.");
+          if (input !== lastInput || ime.hasPendingInput() || performance.now() - lastInput < 180)
+            throw new Error("CLI input changed. Check your draft before trying again.");
+        }
+        if (!menus || new RegExp(PROMPT_CONTROL_PATTERN).test(content)) throw new Error("Invalid lesson request.");
+        wheel.reset();
+        if (writes) await drainOutput();
+        check();
+        await menus.prepareLesson();
+        check();
+        if (!matchesComposer(terminal, task.backendId)) throw new Error("The CLI prompt changed. Check it before trying again.");
+        lastInput = performance.now();
+        terminal.paste(content);
+        send("input", { data: "\r" });
+      },
       insertPrompt: (content, submit = false, inline = false) => {
         if (disposed || socket?.readyState !== WebSocket.OPEN) throw new Error("The terminal is not connected. Reconnect and try again.");
         if (new RegExp(PROMPT_CONTROL_PATTERN).test(content)) throw new Error("Prompts cannot contain terminal control characters.");
@@ -655,7 +686,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
 
   useEffect(() => { connectionRef.current?.setFontSize(fontSize); }, [fontSize]);
 
-  return { containerRef, connectionRef, status, agentMenu, captureVersion, cwd, error, isAtBottom, questionEntries, clipboardState, selection, selectionBox, selectionError };
+  return { containerRef, connectionRef, status, agentMenu, captureVersion, cwd, error, isAtBottom, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError };
 }
 
 function isTerminalReply(data: string): boolean {

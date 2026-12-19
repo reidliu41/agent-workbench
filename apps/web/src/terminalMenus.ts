@@ -1,5 +1,6 @@
 import type { Terminal } from "@xterm/xterm";
 import { agentCommands, codexHistoryVisible, matchesComposer, type AgentCommand } from "./terminalShortcuts";
+import { claudeTranscriptViewing } from "./nativeClaudeNavigation";
 
 export interface ModelOption {
   name: string;
@@ -179,7 +180,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
     }
     return menu;
   }
-  let activeAction: MenuAction | undefined;
+  let activeAction: MenuAction | "learn" | undefined;
   const liveStatus = () => backend === "codex" && activeAction === "/status";
   const blocked = () => options.blocked(liveStatus());
   const unavailable = () => liveStatus()
@@ -314,6 +315,29 @@ export function createMenuController(terminal: Terminal, backend: string, option
 
   return {
     parsed, cancel, reset,
+    // An explicit Learn request can leave a known history view, but never
+    // paste into a hidden draft or send Enter based on the old screen.
+    async prepareLesson() {
+      if (activeAction || shown || blocked()) throw new Error("Finish the current CLI action before asking Learn.");
+      activeAction = "learn";
+      try {
+        const buffer = terminal.buffer.active;
+        if (buffer.viewportY < buffer.baseY) terminal.scrollToBottom();
+        if (read()) throw new Error("Close the CLI dialog before asking Learn.");
+        const reading = () => backend === "codex" ? codexHistoryVisible(terminal)
+          : backend === "claude" && claudeTranscriptViewing(terminal);
+        if (reading()) {
+          // The follow banner can disappear a frame before the editor returns.
+          await step(backend === "codex" ? "\x1b[1;5F" : "\x0f",
+            menu => !!menu || (!reading() && matchesComposer(terminal, backend)));
+        }
+        if (blocked() || read() || !matchesComposer(terminal, backend)) {
+          throw new Error("Learn could not verify an empty CLI prompt. Finish any draft or close the dialog, then try again.");
+        }
+      } finally {
+        activeAction = undefined;
+      }
+    },
     // In the Workbench picker, Enter and a click have the same scope.
     // Leave a manually opened native /model menu's bindings untouched.
     enterKey() {

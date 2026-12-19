@@ -281,6 +281,9 @@ aw-iphone-*/
 /mix-*.png
 /mix-*.webp
 mix-screenshots/
+# Local Learn exports can include private examples and notes.
+AW-Learn*.html
+aw-learn-*.png
 # Split-session browser previews may be written to a custom directory.
 aw-split-preview/
 aw-split-*.png
@@ -302,6 +305,13 @@ agent-workbench.service
 agent-workbench.service.d/
 aw-tailscale.service
 aw-tailscale.service.*
+
+# Optional LAN HTTPS user service, private CA and exported trust certificates.
+aw-https.service
+aw-https.service.*
+aw-https/
+aw-root-ca.crt
+aw-root-ca.crt.*
 
 # Private mobile gateway binaries, device credentials, sign-in links and local copies.
 aw-tailscale

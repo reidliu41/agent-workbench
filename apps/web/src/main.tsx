@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
   LaunchOptions,
-  MixSettings,
   MixMemberOptions,
   BackendStatus,
   NativeCliBackendId,
@@ -32,10 +31,10 @@ import { SessionTimestamp } from "./SessionTimestamp";
 import { useSessionPanes } from "./useSessionPanes";
 import { revealOpenPane, SessionPane, usePaneDrag } from "./SessionPane";
 import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
-import type { LaunchPatch } from "./SessionLaunchFields";
-import { NewSessionDialog } from "./NewSessionDialog";
+import { NewSessionDialog, type NewSessionOptions } from "./NewSessionDialog";
 import { HandoffCenter } from "./HandoffCenter";
 import { PinIcon, SessionActionButton, SessionActionsMenu, type SessionMenuAnchor, type SessionMenuHandler } from "./SessionActions";
+import { VoiceProvider, VoiceSettings } from "./VoiceApproval";
 import "./styles.css";
 import "./theme.css";
 import { mobile, mobileTokenKey, prepareMobile } from "./mobile";
@@ -70,6 +69,30 @@ function sessionPageUrl(session: NativeCliSession): string {
   url.searchParams.set("backend", session.backendId);
   url.searchParams.set("session", session.id);
   return url.href;
+}
+
+// Open during the click while the browser still permits it. The session ID
+// arrives asynchronously, and the user may leave the loading page meanwhile.
+function reserveSessionTab() {
+  const tab = window.open("about:blank", "_blank");
+  if (!tab) throw new Error("The browser blocked the new tab. Allow pop-ups or uncheck “Open in new tab” and try again.");
+  tab.opener = null;
+  const placeholder = tab.document;
+  placeholder.title = "Opening session…";
+  placeholder.body.style.cssText = "background:#0f1416;color:#c7d4ce;font:14px system-ui;margin:24px";
+  placeholder.body.textContent = placeholder.title;
+  const pending = () => {
+    try { return !tab.closed && tab.document === placeholder; }
+    catch { return false; } // The tab navigated to another origin.
+  };
+  return {
+    open(session: NativeCliSession) {
+      if (!pending()) return false;
+      tab.location.replace(sessionPageUrl(session));
+      return true;
+    },
+    close() { if (pending()) tab.close(); },
+  };
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -262,13 +285,15 @@ function App(): React.JSX.Element {
     if (split && view === "session") revealOpenPane(session.id);
   }
 
-  async function createSession(cwd: string, name?: string, settings?: MixSettings, launch?: LaunchPatch): Promise<void> {
+  async function createSession({ cwd, name, settings, launch, openInNewTab, openToRight }: NewSessionOptions): Promise<void> {
     if (creatingRef.current) return;
     creatingRef.current = true;
     const sourceEntry = navigation.getEntryId();
     setCreating(true);
     setError(undefined);
+    let tab: ReturnType<typeof reserveSessionTab> | undefined;
     try {
+      if (openInNewTab) tab = reserveSessionTab();
       const task = await api<Task>("/api/native-sessions/open", {
         method: "POST", body: JSON.stringify({ backendId, cwd, ...(mix ? { title: name, mix: settings } : launch) }),
       });
@@ -286,7 +311,6 @@ function App(): React.JSX.Element {
       }
       if (navigation.getEntryId() !== sourceEntry) return;
       setFolderDialog(false);
-      setCreationWarning(nameError ? { backendId: task.backendId, sessionId: task.agentSessionId ?? task.id, message: nameError } : undefined);
       const session: NativeCliSession = {
         backendId: backendId as NativeCliBackendId,
         backendName: backends.find((backend) => backend.id === backendId)?.name ?? "Codex CLI",
@@ -302,9 +326,22 @@ function App(): React.JSX.Element {
         messageCount: 0,
       };
       setSessions((current) => [session, ...current.filter(item => item.id !== session.id && item.taskId !== task.id)]);
-      layout.select(session.id, false, { session, task });
+      if (!openInNewTab || openToRight) {
+        setCreationWarning(nameError ? { backendId: task.backendId, sessionId: session.id, message: nameError } : undefined);
+        layout.select(session.id, openToRight, { session, task });
+      }
+      if (tab) {
+        const opened = tab.open(session);
+        tab = undefined;
+        if (!openToRight && !opened) setError("Session created. The new tab was closed or changed. Open the session from Sessions.");
+        else if (!openToRight && nameError) setError(nameError);
+      }
       void refreshSessions(true, true);
-    } finally { creatingRef.current = false; setCreating(false); }
+    } finally {
+      tab?.close();
+      creatingRef.current = false;
+      setCreating(false);
+    }
   }
 
   async function saveNotes(task: Task, notes: string): Promise<Task> {
@@ -373,6 +410,7 @@ function App(): React.JSX.Element {
   }, [tabTitle]);
 
   return (
+    <VoiceProvider token={token} sessions={sessions}>
     <SessionActivityProvider backendId={backendId} token={token}>
     <main className="app-shell native-shell" data-mobile-view={mobile ? view === "session" && sessionId ? "detail" : view : undefined}>
       <aside className="sidebar native-sidebar">
@@ -464,7 +502,7 @@ function App(): React.JSX.Element {
                       ? <MixWorkspace id={task.id} visible={view === "session"} title={session.displayName}
                         notes={<SessionNotesPanel task={task} onSave={text => saveNotes(task, text)} />} token={token} api={api}
                         onDeleted={() => { layout.remove(new Set([session.id])); void refreshSessions(true); }} />
-                      : <NativeTerminalWorkspace features={terminalFeatures} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
+                      : <NativeTerminalWorkspace visible={view === "session"} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
                         task={{ ...task, title: session.displayName, worktreePath: session.cwd }} token={token} />}
                   </React.Suspense>}
               </SessionPane>
@@ -496,10 +534,11 @@ function App(): React.JSX.Element {
         }} onEditTags={(session) => { setSessionMenu(undefined); organization.clearError(); setTagEditor({ session }); }} session={menuSession} /> : null}
       {tagEditor ? <TagEditor key={tagEditor.session?.id ?? "library"} onClose={() => { setTagEditor(undefined); organization.clearError(); }} organization={organization} session={tagEditor.session} /> : null}
       {folderDialog ? <NewSessionDialog key={backendId} backendId={backendId} loadLaunchOptions={loadLaunchOptions} loadMixOptions={mix ? () => api<MixMemberOptions>("/api/mix/member-options") : undefined} backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId} creating={creating}
-        onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
+        canSplit={canSplit} onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
       <HandoffCenter backendId={backendId} token={token} />
     </main>
     </SessionActivityProvider>
+    </VoiceProvider>
   );
 }
 
@@ -553,6 +592,7 @@ function SettingsWorkspace({
           <p className="empty">Refresh to load runtime configuration.</p>
         )}
 
+        <VoiceSettings features={features} />
         {features.capture === 1 && <React.Suspense fallback={null}><CapturePanel token={token} /></React.Suspense>}
         {config ? (
           <section className="settings-section">

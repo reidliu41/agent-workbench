@@ -3,6 +3,9 @@ import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { get } from "node:https";
+import { X509Certificate } from "node:crypto";
+import WebSocket from "ws";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -50,12 +53,13 @@ try {
     await symlink(entry, join(bin, name));
     assert.equal((await command(["--version"], true, name)).stdout.trim(), manifest.version);
     const help = (await command(["--help"], true, name)).stdout;
-    for (const sub of ["start", "stop", "restart", "status", "url", "serve", "doctor", "mobile", "completion"]) assert.ok(help.includes(sub));
+    for (const sub of ["start", "stop", "restart", "status", "url", "serve", "doctor", "https", "mobile", "completion"]) assert.ok(help.includes(sub));
   }
   await checkCompletions();
   if (process.platform !== "linux") { console.log("CLI aliases passed; Linux user-service lifecycle skipped on this platform."); }
   else {
     assert.match((await command(["status"])).stdout, /not installed/);
+    assert.match((await command(["https", "on", "--address", "127.0.0.1"], false)).stderr, /Start the managed Workbench/);
     assert.match((await command(["start", "--port", "3031x"], false)).stderr, /Port must be an integer/);
     assert.match((await command(["start", "--port", "0"], false)).stderr, /Port must be an integer/);
     const port = await freePort();
@@ -81,6 +85,9 @@ try {
     assert.ok(status.includes(String(first.pid))); assert.equal(status.includes(saved.AGENT_WORKBENCH_TOKEN), false);
     const urls = (await command(["url"])).stdout;
     assert.ok(urls.includes(`127.0.0.1:${port}`)); assert.ok(urls.includes(encodeURIComponent(saved.AGENT_WORKBENCH_TOKEN)));
+    await checkHttps(port, saved.AGENT_WORKBENCH_TOKEN);
+    assert.equal((await state()).pid, first.pid);
+    assert.equal(await readFile(unitPath, "utf8"), unit);
     await command(["start"]); await Promise.all([command(["start"]), command(["start"])]);
     assert.equal((await state()).pid, first.pid); assert.equal((await state()).starts, 1, "repeated and concurrent starts must reuse the running service");
     const otherPort = await freePort();
@@ -167,6 +174,7 @@ try {
     console.log("CLI registration passed: direct Node launchers, argument forwarding, private legacy backup, idempotence and command-collision rejection.");
   }
 } finally {
+  if (process.platform === "linux") await command(["https", "off"]).catch(() => undefined);
   await command(["stop"]).catch(() => undefined);
   if (foreign) await new Promise((done) => foreign.close(done));
   await rm(root, { recursive: true, force: true });
@@ -174,6 +182,7 @@ try {
 
 async function checkCompletions() {
   const cases = [
+    ["aw https ce", "cert"], ["agent-workbench https on --a", "--address"],
     ["aw mob", "mobile"], ["agent-workbench mobile stat", "status"],
     ["aw mobile on --d", "--duration"], ["aw mobile on --duration 2", "2h"],
     ["aw mobile uninstall --purge --y", "--yes"], ["aw start --host localhost --p", "--port"],
@@ -213,4 +222,111 @@ async function checkCompletions() {
     }
   }
   assert.match((await command(["completion", "invalid"], false)).stderr, /invalid/);
+}
+
+async function checkHttps(httpPort, token) {
+  const https = (...args) => command(["https", ...args]).then(r => r.stdout);
+  const fails = (...args) => command(["https", ...args], false).then(r => r.stderr);
+  const port = await freePort(), origin = "https://127.0.0.1:" + port;
+  const start = ["on", "--address", "127.0.0.1", "--port", String(port)];
+  const unit = join(dirname(unitPath), "aw-https.service");
+  const dir = join(home, ".local/state/aw-https");
+  const pub = join(dir, "authority/aw-root-ca.crt");
+  const secret = join(dir, "authority/aw-root-ca.key");
+  const mobile = join(dirname(unit), "aw-tailscale.service");
+  const originalMobile = "# Unrelated mobile service\n";
+  await writeFile(mobile, originalMobile);
+  assert.match(await https("status"), /inactive/);
+  assert.match(await fails("url"), /offline/);
+  assert.match(await fails("cert"), /No local CA/);
+  for (const address of ["0.0.0.0", "100.64.0.1", "203.0.113.1", "example.invalid"]) {
+    assert.match(await fails("on", "--address", address), /private IPv4/);
+  }
+  assert.match(await fails("on", "--address", "127.0.0.1", "--port", String(httpPort)), /different HTTPS port/);
+  const other = "[Unit]\nDescription=Another service\n";
+  await writeFile(unit, other);
+  assert.match(await fails(...start), /unrelated/);
+  assert.match(await fails("off"), /unrelated/);
+  assert.equal(await readFile(unit, "utf8"), other);
+  await writeFile(unit, "");
+  assert.match(await fails(...start), /unrelated/);
+  await unlink(unit);
+  await symlink(mobile, unit);
+  assert.match(await fails(...start), /configuration file/);
+  await unlink(unit);
+  const output = await https(...start);
+  const status = await https("status");
+  assert.ok(status.includes(origin) && output.includes(pub));
+  const ca = await readFile(pub, "utf8");
+  const rootCert = new X509Certificate(ca);
+  assert.ok(rootCert.ca && output.includes(rootCert.fingerprint256));
+  for (const path of [dir, dirname(pub), secret]) assert.equal((await lstat(path)).mode & 0o077, 0);
+  const exported = join(root, "aw-root-ca.crt");
+  const certInfo = await https("cert", "--out", exported);
+  assert.equal(await readFile(exported, "utf8"), ca);
+  assert.match(await fails("cert", "--out", exported), /EEXIST/);
+  assert.match(await fails("on", "--port", String(httpPort)), /already running/);
+  await https("on");
+  assert.equal(JSON.parse(await readFile(statePath + ".https", "utf8")).starts, 1);
+  const publicOutput = output + status + ca + certInfo + await readFile(unit, "utf8");
+  assert.doesNotMatch(publicOutput, /PRIVATE KEY|proxy\.invalid|\?token=/);
+  assert.equal(publicOutput.includes(token), false);
+  const url = new URL((await https("url")).trim());
+  assert.equal(url.origin, origin);
+  assert.equal(url.searchParams.get("token"), token);
+  const headers = { authorization: "Bearer " + token, origin };
+  const request = (path, options = {}) => new Promise((resolve, reject) => {
+    get(origin + path, { ca, agent: false, signal: AbortSignal.timeout(3000), ...options }, res => {
+      const peer = new X509Certificate(res.socket.getPeerCertificate().raw);
+      res.resume();
+      resolve({ status: res.statusCode, peer });
+    }).on("error", reject);
+  });
+  await assert.rejects(request("/", { ca: undefined }), /certificate|issuer|verify/i);
+  const first = await request("/");
+  assert.equal(first.status, 200);
+  assert.ok(first.peer.checkIP("127.0.0.1"));
+  assert.equal(first.peer.checkIP("127.0.0.2"), undefined);
+  assert.equal((await request("/api/runtime/config")).status, 401);
+  assert.equal((await request("/api/runtime/config", { headers })).status, 200);
+  assert.equal((await request("/api/runtime/config", { headers: { ...headers, origin: "https://other.invalid" } })).status, 403);
+  async function socket(path, message) {
+    const ws = new WebSocket(origin.replace("https", "wss") + path, { ca, origin });
+    try {
+      return await new Promise((resolve, reject) => {
+        ws.on("error", reject);
+        ws.on("open", () => { if (message) ws.send(JSON.stringify(message)); });
+        ws.on("message", raw => resolve(JSON.parse(raw.toString())));
+        ws.on("close", code => resolve(code));
+        AbortSignal.timeout(3000).onabort = () => reject(new Error("WSS timed out"));
+      });
+    } finally { ws.terminate(); }
+  }
+  assert.equal(await socket("/ws/voice"), 1008);
+  assert.equal(await socket("/ws"), 1008);
+  assert.deepEqual(await socket("/ws/voice" + url.search, { type: "subscribe", preferences: { all: false, overrides: {} } }), { type: "ready" });
+  assert.deepEqual(await socket("/ws" + url.search, { type: "subscribe.task", taskId: "sample" }), { type: "subscribed", taskId: "sample" });
+  await https("off");
+  await https("off");
+  await assert.rejects(request("/"), /ECONNREFUSED/);
+  assert.equal((await fetch("http://127.0.0.1:" + httpPort + "/api/runtime/config", { headers: { authorization: headers.authorization } })).status, 200);
+  assert.ok((await https("cert")).includes(rootCert.fingerprint256));
+  await rename(secret, secret + ".bak");
+  assert.match(await fails(...start), /key is missing/);
+  await rename(secret + ".bak", secret);
+  await chmod(secret, 0o644);
+  assert.match(await fails(...start), /configuration file/);
+  await chmod(secret, 0o600);
+  await https(...start);
+  assert.notEqual((await request("/")).peer.fingerprint256, first.peer.fingerprint256);
+  assert.equal(await readFile(pub, "utf8"), ca);
+  await https("off");
+  const occupied = createServer((_req, res) => res.end());
+  await new Promise(done => occupied.listen(port, "127.0.0.1", done));
+  try {
+    assert.match(await fails(...start), /Could not verify/);
+    assert.equal((await fetch("http://127.0.0.1:" + port)).status, 200);
+  } finally { await new Promise(done => occupied.close(done)); }
+  assert.equal(await readFile(mobile, "utf8"), originalMobile);
+  console.log("LAN HTTPS passed: opt-in lifecycle, CA reuse, IP certificate trust, HTTP and WSS authentication, independent gateway and port conflicts.");
 }

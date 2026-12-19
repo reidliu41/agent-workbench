@@ -1,6 +1,6 @@
 {
   "name": "@agent-workbench/cli",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": false,
   "license": "MIT",
   "type": "module",
@@ -64,7 +64,10 @@
     "smoke": "node scripts/smoke.mjs && tsx scripts/queue-smoke.ts",
     "smoke:native": "node --import tsx scripts/codex-history-smoke.mjs && node scripts/native-smoke.mjs",
     "smoke:questions": "node --import tsx scripts/questions-smoke.mjs",
+    "smoke:learn": "node --import tsx scripts/learn-smoke.mjs",
+    "smoke:side-chat": "node --import tsx scripts/side-chat-smoke.mjs",
     "smoke:shortcuts": "node --import tsx scripts/terminal-shortcuts-smoke.mjs",
+    "smoke:selection": "node --import tsx scripts/terminal-selection-smoke.mjs",
     "smoke:prompts": "node --import tsx scripts/prompts-smoke.mjs",
     "smoke:skills": "node --import tsx scripts/skills-smoke.mjs",
     "smoke:capture": "node --import tsx scripts/capture-smoke.mjs",

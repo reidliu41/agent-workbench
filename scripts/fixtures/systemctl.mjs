@@ -4,12 +4,14 @@
 import { readFile, writeFile, stat } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
-const statePath = process.env.AGENT_WORKBENCH_TEST_SYSTEMCTL_STATE;
+let statePath = process.env.AGENT_WORKBENCH_TEST_SYSTEMCTL_STATE;
 if (!statePath || !process.env.HOME || !process.env.XDG_CONFIG_HOME) throw new Error("An isolated test profile is required.");
 const args = process.argv.slice(2);
 if (args.shift() !== "--user") throw new Error("Only the user service may be controlled.");
 const command = args.shift();
-const unit = join(process.env.XDG_CONFIG_HOME, "systemd/user/agent-workbench.service");
+const https = args[0] === "aw-https.service";
+if (https) statePath += ".https";
+const unit = join(process.env.XDG_CONFIG_HOME, "systemd/user", https ? "aw-https.service" : "agent-workbench.service");
 const environment = join(process.env.HOME, ".agent-workbench/gateway-service.env");
 let state;
 try { state = JSON.parse(await readFile(statePath, "utf8")); } catch { state = { running: false, starts: 0, calls: [] }; }
@@ -46,7 +48,7 @@ if (command === "show") {
     const content = await readFile(unit, "utf8");
     const line = content.split("\n").find((line) => line.startsWith("ExecStart="));
     const words = line.slice(10).match(/"(?:[^"\\]|\\.)*"|[^\s]+/g).map((part) => (part.startsWith('"') ? JSON.parse(part) : part).replaceAll("%%", "%").replaceAll("$$", "$"));
-    const variables = Object.fromEntries((await readFile(environment, "utf8")).trim().split("\n").map((line) => { const i = line.indexOf("="); return [line.slice(0, i), JSON.parse(line.slice(i + 1))]; }));
+    const variables = https ? {} : Object.fromEntries((await readFile(environment, "utf8")).trim().split("\n").map((line) => { const i = line.indexOf("="); return [line.slice(0, i), JSON.parse(line.slice(i + 1))]; }));
     const child = spawn(words[0], words.slice(1), { env: { ...process.env, ...variables }, stdio: "ignore", detached: true });
     state.pid = child.pid; state.running = true; state.starts++;
     child.unref();

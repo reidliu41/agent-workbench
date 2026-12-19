@@ -13,7 +13,7 @@ function validate(fields: unknown, complete = true, context?: SessionHandoff): a
   try { validateHandoffFields(fields, complete, context); } catch (error) { throw failure((error as Error).message); }
 }
 const paths = new Map<string, { path?: string | null; at: number }>();
-async function transcriptPath(id: string, backendId: HandoffBackendId = "codex"): Promise<string | undefined> {
+export async function transcriptPath(id: string, backendId: HandoffBackendId = "codex"): Promise<string | undefined> {
   if (backendId === "claude") return (await findClaudeSession(id))?.filePath;
   const key = `${process.env.CODEX_CLI_COMMAND ?? "codex"}\0${process.env.CODEX_HOME ?? ""}\0${id}`;
   let cached = paths.get(key);

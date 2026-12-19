@@ -69,6 +69,25 @@ program.command("url").description("Show the running service's private, tokenize
 });
 
 registerCapture(program);
+const https = program.command("https").description("Manage optional LAN HTTPS for the running Workbench (Linux/systemd).");
+https.command("on").description("Start a separate HTTPS listener and show the public CA fingerprint.")
+  .option("--address <ip>", "Local private IPv4 address (auto-detect by default)")
+  .option("--port <port>", "HTTPS port (default 3032)", servicePort)
+  .action(async options => (await import("./https.js")).httpsCommand("on", service, resolveEntry(), options));
+for (const [name, description] of [
+  ["off", "Stop only LAN HTTPS and keep the local CA."],
+  ["status", "Check LAN HTTPS without exposing the token."],
+  ["url", "Print the private, tokenized LAN HTTPS link."],
+] as const) {
+  https.command(name).description(description)
+    .action(async () => (await import("./https.js")).httpsCommand(name, service, resolveEntry()));
+}
+https.command("cert").description("Show the public CA file and SHA-256 fingerprint.")
+  .option("--out <file>", "Copy the public certificate to a new file")
+  .action(async options => (await import("./https.js")).httpsCommand("cert", service, resolveEntry(), options));
+https.command("listen <address> <port>", { hidden: true })
+  .action(async (address, port) => (await import("./https.js")).listen(service, address, servicePort(port)));
+
 const mobile = program.command("mobile").description("Manage optional private phone access (Linux/systemd).");
 mobile.command("on").description("Install if needed, sign in and start private HTTPS access.")
   .option("--duration <time>", "Automatically disconnect after a duration such as 30m or 2h")

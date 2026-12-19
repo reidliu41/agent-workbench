@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { VoiceMenuItem } from "./VoiceApproval";
 import { SESSION_ICONS } from "@agent-workbench/protocol";
 import type { NativeCliSession, SessionCustomization } from "@agent-workbench/protocol";
 import { useLaunchFields, type LoadLaunchOptions } from "./SessionLaunchFields";
@@ -138,7 +139,7 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
   return createPortal(mode === "menu" ? (
     <div aria-label="Session actions" className="session-actions-menu" onContextMenu={(event) => event.preventDefault()} ref={menuRef} role="menu" style={position}
       onKeyDown={(event) => {
-        const items = [...menuRef.current!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        const items = [...menuRef.current!.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]:not(:disabled)')];
         const index = items.indexOf(document.activeElement as HTMLElement);
         if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
           event.preventDefault();
@@ -153,6 +154,7 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
       </button>}
       <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem"
         title={session.customization?.pinned ? "Unpin this session" : "Pin to the top of Sessions and its Board column"} type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
+      <VoiceMenuItem session={session} close={close} />
       <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>
       <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
       {["codex", "claude", "opencode"].includes(session.backendId) && <button disabled={busy} onClick={() => setMode("launch")} role="menuitem" type="button">

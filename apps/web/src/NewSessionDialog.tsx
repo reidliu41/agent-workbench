@@ -8,14 +8,24 @@ import { mobile } from "./mobile";
 
 const MixMembers = React.lazy(() => import("./MixMembers").then(module => ({ default: module.MixMembers })));
 
-export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions, backendName, creating, onBrowse, onCreate, onClose }: {
+export interface NewSessionOptions {
+  cwd: string;
+  name?: string;
+  settings?: MixSettings;
+  launch?: LaunchPatch;
+  openInNewTab: boolean;
+  openToRight: boolean;
+}
+
+export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions, backendName, canSplit, creating, onBrowse, onCreate, onClose }: {
   backendId: string;
   loadLaunchOptions: LoadLaunchOptions;
   loadMixOptions?: () => Promise<MixMemberOptions>;
   backendName: string;
+  canSplit: boolean;
   creating: boolean;
   onBrowse: (path?: string, signal?: AbortSignal) => Promise<DirectoryBrowserResponse>;
-  onCreate: (cwd: string, name?: string, settings?: MixSettings, launch?: LaunchPatch) => Promise<void>;
+  onCreate: (options: NewSessionOptions) => Promise<void>;
   onClose: () => void;
 }): React.JSX.Element {
   const mix = !!loadMixOptions;
@@ -26,6 +36,8 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
   const [options, setOptions] = useState<MixMemberOptions>();
   const [path, setPath] = useState("");
   const [name, setName] = useState(mix ? "New Mix" : "New session");
+  const [openInNewTab, setOpenInNewTab] = useState(false);
+  const [openToRight, setOpenToRight] = useState(false);
   const [settings, setSettings] = useState<MixSettings>();
   const [choosingMembers, setChoosingMembers] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -148,8 +160,12 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
       return;
     }
     const customName = name.trim();
-    try { await onCreate(selected, customName && customName !== "New session" ? customName : undefined, settings, launch.patch); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    try {
+      await onCreate({
+        cwd: selected, name: customName && customName !== "New session" ? customName : undefined,
+        settings, launch: launch.patch, openInNewTab, openToRight: canSplit && openToRight,
+      });
+    } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
   }
 
   return createPortal(
@@ -201,7 +217,21 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
         </div>
         </>}
         {choosingMembers && error ? <p className="error" role="alert">{error}</p> : null}
-        <footer><small title={selected ?? directory?.path}>{selected ?? directory?.path ?? "Choose a folder"}</small><button className="secondary" disabled={creating} onClick={choosingMembers ? () => { setChoosingMembers(false); setError(undefined); } : onClose} type="button">{choosingMembers ? "Back" : "Cancel"}</button>
+        <footer>
+          <small title={selected ?? directory?.path}>{selected ?? directory?.path ?? "Choose a folder"}</small>
+          {(!mix || choosingMembers) && <div className="new-session-targets" role="group" aria-label="Where to open the session">
+            <label>
+              <input type="checkbox" checked={openInNewTab} disabled={creating}
+                onChange={event => setOpenInNewTab(event.target.checked)} />
+              Open in new tab
+            </label>
+            {canSplit && <label title="Keep the current session open and add a split pane on the right">
+              <input type="checkbox" checked={openToRight} disabled={creating}
+                onChange={event => setOpenToRight(event.target.checked)} />
+              Open to the right
+            </label>}
+          </div>}
+          <button className="secondary" disabled={creating} onClick={choosingMembers ? () => { setChoosingMembers(false); setError(undefined); } : onClose} type="button">{choosingMembers ? "Back" : "Cancel"}</button>
           <button disabled={creating || loading || !selected || launch.blocked} onClick={() => void create()} type="button">{creating ? "Starting…" : choosingMembers ? "Create Mix" : mix ? "Next" : "Create session"}</button></footer>
       </div>
     </div>, document.body,

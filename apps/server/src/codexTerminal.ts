@@ -24,7 +24,7 @@ async function hasSocket(path: string): Promise<boolean> {
 }
 
 export async function codexResumeArgs(cwd: string, sessionId: string, codexHome = process.env.CODEX_HOME || join(homedir(), ".codex"),
-  uiSocket?: (upstream: string) => Promise<string>, options?: { launch: SessionLaunch; env: NodeJS.ProcessEnv }): Promise<string[]> {
+  uiSocket?: (upstream: string, legacy: boolean) => Promise<string>, options?: { launch: SessionLaunch; env: NodeJS.ProcessEnv }): Promise<string[]> {
   const launch = options?.launch;
   const resume = ["resume"];
   const session = [...(launch?.model ? ["--model", launch.model] : []), "--cd", cwd, sessionId];
@@ -41,7 +41,7 @@ export async function codexResumeArgs(cwd: string, sessionId: string, codexHome 
     await daemonStart;
   }
   if (await hasSocket(socket)) {
-    const remote = uiSocket && await needsHistoryCompatibility() ? await uiSocket(socket) : socket;
+    const remote = uiSocket ? await uiSocket(socket, await needsHistoryCompatibility()).catch(() => socket) : socket;
     return ["--remote", `unix://${remote}`, ...resume, ...ui, ...session];
   }
   // Older CLIs without a managed daemon retain their own UI defaults. Never

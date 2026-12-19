@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { NativeCliSession, ServerMessage, SessionActivity } from "@agent-workbench/protocol";
+import { VoiceIndicator } from "./VoiceApproval";
 import { SessionIcon } from "./SessionActions";
 
 function activityStore() {
@@ -63,5 +64,5 @@ export function SessionActivityProvider({ backendId, token, children }: { backen
 export function SessionActivityIcon({ session }: { session: NativeCliSession }): React.JSX.Element {
   const store = useContext(ActivityContext);
   const working = useSyncExternalStore(store.subscribe, () => store.working(session));
-  return <SessionIcon icon={session.customization?.icon} working={working} />;
+  return <><SessionIcon icon={session.customization?.icon} working={working} /><VoiceIndicator session={session} /></>;
 }

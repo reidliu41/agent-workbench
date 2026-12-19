@@ -125,6 +125,24 @@ try {
   const progress = at(6) + "• Working (1s • esc to interrupt)";
   const styled = at(10) + "\x1b[48;5;236m› " + dim;
   const rules = at(9) + "─".repeat(80) + at(11) + "─".repeat(80);
+  await frame(history + styled + at(1, 4));
+  let ready = false;
+  const lesson = controller.prepareLesson().then(() => { ready = true; });
+  assert.deepEqual(sent.splice(0), ["\x1b[1;5F"]);
+  await frame(at(1) + "Redrawing transcript…");
+  assert.equal(ready, false, "the redraw must reveal an empty composer before Learn can send");
+  await frame(prompt);
+  await lesson;
+  assert.equal(ready, true);
+  for (const view of [progress + prompt, at(10) + "› draft" + at(10, 3), at(7) + "Would you like to run" + prompt]) {
+    await frame(view);
+    await assert.rejects(controller.prepareLesson());
+  }
+  await frame(history + styled + at(1, 4));
+  const cancelled = assert.rejects(controller.prepareLesson());
+  controller.cancel();
+  await cancelled;
+  assert.deepEqual(sent.splice(0), ["\x1b[1;5F"], "cancelled Learn must never send a prompt or Enter");
   await frame(updated + rules + prompt);
   const ruled = controller.run("/status");
   assert.deepEqual(sent, ["/status"]);

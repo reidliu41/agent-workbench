@@ -1,0 +1,65 @@
+.side-window {
+  position: absolute; z-index: 8; display: flex; flex-direction: column; min-width: 0;
+  color: var(--aw-text); background: #141e1e; border: 1px solid var(--aw-border);
+  border-radius: 12px; box-shadow: 0 16px 44px #0008; overflow: hidden;
+  font-size: 14px; line-height: 1.5;
+}
+.side-window > header, .side-compose, .side-quote {
+  display: flex; align-items: center; min-width: 0; gap: 5px;
+}
+.side-window > header {
+  background: var(--aw-card-fill); padding: 6px 9px 6px 13px; border-bottom: 1px solid var(--aw-divider);
+  cursor: move; touch-action: none; user-select: none;
+}
+.side-window .side-symbol { color: var(--aw-accent); margin-right: 2px; width: 18px; height: 18px; }
+.side-window > header strong { margin-right: auto; }
+.side-window > header button, .side-quote button {
+  border: 1px solid transparent; color: var(--aw-secondary); background: transparent; padding: 0;
+  display: grid; place-items: center; font-size: 19px; font-weight: 500; line-height: 1;
+  min-height: 27px; min-width: 27px;
+}
+.side-window > header .side-new { font-size: 12px; padding: 0 7px; border-color: var(--aw-divider); font-weight: 600; }
+.side-window > header button:hover, .side-quote button:hover { background: var(--aw-control-hover); color: var(--aw-text); }
+.side-log {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 14px; gap: 20px;
+  overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; user-select: text;
+}
+.side-intro { text-align: center; margin: auto; max-width: 310px; padding: 8px 0; }
+.side-intro .side-symbol { display: block; width: 32px; height: 32px; margin: 0 auto 10px; }
+.side-intro strong { font-size: 16px; }
+.side-intro p { margin: 5px 0 0; color: var(--aw-muted); font-size: 13px; }
+.side-log article { min-width: 0; flex: none; }
+.side-question {
+  width: fit-content; max-width: 92%; padding: 8px 12px; background: #263c30;
+  color: var(--aw-session-title); margin: 0 0 12px auto; border-radius: 11px 11px 3px 11px;
+  white-space: pre-wrap;
+}
+.side-window blockquote {
+  font-size: 12px; padding: 0 8px; margin: 2px 0 6px; border-left: 2px solid var(--aw-mint);
+  color: var(--aw-secondary); max-height: 64px; overflow: auto; overscroll-behavior: contain;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.side-window .side-answer, .side-stream { font-size: 14px; line-height: 1.6; user-select: text; }
+.side-stream { white-space: pre-wrap; }
+.side-window .rich-code { max-width: 100%; font-size: 13px; }
+.side-window > form { flex: none; padding: 9px 12px 12px; background: var(--aw-panel); border-top: 1px solid var(--aw-divider); }
+.side-quote { align-items: flex-start; justify-content: space-between; }
+.side-quote blockquote { max-height: 50px; }
+.side-window [role=alert] { display: block; color: #ffcf97; margin-bottom: 6px; }
+.side-compose { gap: 8px; }
+.side-compose textarea { min-height: 0; padding: 7px 9px; line-height: 1.4; resize: none; min-width: 0; flex: 1; font-size: 14px; }
+.side-compose button { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.side-grip { position: absolute; bottom: 0; right: 0; width: 16px; height: 16px; cursor: nwse-resize; touch-action: none; }
+.side-grip::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px; border: solid var(--aw-border); border-width: 0 2px 2px 0; border-bottom-right-radius: 4px; }
+.aw-mobile .side-compose textarea { font-size: 16px; }
+.aw-mobile .side-window > header button { min-height: 32px; min-width: 30px; }
+.aw-mobile .side-log { padding: 10px; }
+.aw-mobile .side-grip { display: none; }
+/* A phone keyboard can leave less space in the terminal than the form needs. */
+.aw-mobile.side-compact .side-window {
+  position: fixed;
+  inset: calc(var(--mobile-top, 0px) + 5px) 5px auto !important;
+  width: auto !important;
+  height: calc(var(--mobile-height, 100dvh) - 10px) !important;
+  z-index: 20;
+}

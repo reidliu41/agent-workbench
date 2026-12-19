@@ -173,6 +173,27 @@ For PWA installation and offline connection notices, use a trusted HTTPS address
 </details>
 
 <details>
+<summary>Trusted HTTPS on a local network (optional, Linux)</summary>
+
+Use this for browser features such as Voice Approval when opening AW from another computer on the same private LAN. It requires OpenSSL 1.1.1 or newer and the managed gateway from `aw start` reachable on loopback. The gateway can stay bound to loopback. No Tailscale setup or public domain is required.
+
+```bash
+aw https on
+aw https status
+aw https url
+aw https off
+```
+
+1. Run `aw https on`. It starts a separate user service on one private IPv4 address and port 3032. If there are several interfaces, specify the LAN address with `aw https on --address <ip> --port 3032`. No firewall rules are changed.
+2. On first use, transfer only the displayed **aw-root-ca.crt** to your client over a trusted connection such as SSH. Run `aw https cert` to see the path and SHA-256 fingerprint again, or `aw https cert --out ~/aw-root-ca.crt` to create a public copy. It refuses to overwrite a file.
+3. On the client, run `openssl x509 -in aw-root-ca.crt -noout -fingerprint -sha256` and compare with the fingerprint on the server before trusting the certificate. On macOS, import it in Keychain Access, open the certificate and [set its SSL trust](https://support.apple.com/guide/keychain-access/change-the-trust-settings-of-a-certificate-kyca11871/mac). Trust only a server you control. Keep the private key under `~/.local/state/aw-https/` on the server.
+4. Open the **private** link from `aw https url`. It includes your existing AW token. Confirm there is no certificate warning. Browser permissions and site settings apply separately to this address.
+
+Use `aw https off` to disconnect HTTPS clients only. This leaves the original HTTP listener, sessions, `aw mobile` and your local CA intact. The service is off by default and does not enable startup at login. If the LAN IP changes, turn HTTPS off and on again. The service issues a fresh IP certificate on each start and renews it automatically under the same CA. Remove the CA from client trust stores when retiring the server.
+
+</details>
+
+<details>
 <summary>Private phone access away from the LAN (optional, Linux)</summary>
 
 Use the same Tailscale account on the phone and the computer. Keep the computer online with its systemd user manager running. Start the managed Workbench with `aw start` if needed. The default loopback binding works.
@@ -266,6 +287,29 @@ When Codex or Claude is working, its icon pulses in the sidebar and in the open 
 </details>
 
 <details>
+<summary>Codex command approvals · Popup only and Voice Approval</summary>
+
+**Popup only** is on by default. It shows the session, working directory, command, reason when supplied, and a three-minute countdown. It needs no microphone or speech support. Change the default in **Settings → Codex approvals**, or use **•••** on a session in Sessions, Board, Graph or a split pane. Each session can use one mode or have alerts switched off. Individual choices take precedence in this browser. **Turn off all** clears the exceptions too.
+
+Keep a Workbench tab visible. Both modes use the actions offered by the live Codex request.
+
+1. **Yes** approves just this command.
+2. **Yes, remember** appears only when Codex offers a rule. Hover to review the command prefix, or check it in Codex on touch screens. Future commands beginning with that prefix may have different trailing arguments. **Yes, this session** limits the rule to the current session. Without a rule the popup shows just **Yes** and **No**.
+3. **No** rejects the command and interrupts the turn unless Codex only offers rejection with continued work.
+
+**Auto Yes** starts off. On an eligible request, choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. Selecting one clears the other. The choice applies to the current request and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. To stop, uncheck the option or use **••• → Turn off Auto Yes** on the session marked **Auto Yes**. Reloading the page also clears the choice.
+
+The gateway checks the whole command for deletion commands such as `rm`, Git commits and pushes, and curl POST or upload options, including implicit POSTs such as `curl -d`. A match requires manual approval. Quoted text can also trigger a match. **Other commands can run automatically and can change files or send data.** The filter cannot see inside scripts, aliases or local configuration. It applies only to Workbench's automatic choices and does not change the CLI's own permissions.
+
+**Voice Approval** is opt-in. Workbench announces the session and starts the countdown when **Listening** appears. Review the command, say **Yes** and pause. A final transcript containing only “Yes”, even if repeated, approves once. Only clicking the second button can save a rule. Anyone nearby or recorded audio could trigger one-time approval, so use voice only in a trusted space.
+
+Clicking elsewhere or switching sessions in Workbench keeps the current request open. Hiding the tab stops the microphone while the countdown continues. Return before the deadline to resume listening if the request is still pending and connected. Unrelated speech can be ignored. Clicking **Skip**, a spoken **No** or an ambiguous “Yes” leaves the command for manual review in Codex. A timeout does the same unless **After 3 min** is active for this request and the tab is visible and connected. Concurrent requests are presented one at a time, each with its own countdown.
+
+Voice requires HTTPS or localhost, a microphone, a local English speaking voice and on-device English speech recognition. First use may download a browser language pack. Workbench never sends audio to the gateway or falls back to cloud recognition. Both modes support Codex **Auto** sessions connected through the shared daemon. Private **Proxy** and **Direct** launches, file changes, extra permissions, and requests without a reliable command ID stay in the CLI.
+
+</details>
+
+<details>
 <summary>Create and rename sessions</summary>
 
 Choose the connection in **New session** or the session menu under **Connection** for Claude Code and **Connection & model** for Codex and OpenCode. **Auto** uses the AW environment and keeps the CLI’s normal server behavior. **Proxy** requires a configured proxy. **Direct** clears proxy environment variables for the CLI. Explicit connection choices use separate Codex and OpenCode processes so an existing shared server cannot override the choice. The project Shell keeps its own environment.
@@ -277,6 +321,8 @@ The New session folder picker filters folder names as you type, highlights match
 **Favorite folders**, below the path field, saves the validated folder with **Add current**. Click a saved path or its small checkbox to select it, then create a session as usual. Only the current validated folder is checked; unchecking it clears the selection and disables creation until you select a folder again. **×** removes only the shortcut. The list shows up to four rows and scrolls internally for more; long paths stay on one line with their full text on hover. Favorites are shared by the CLIs on this Workbench address and saved only in this browser, surviving dialog reopening and page reloads. They do not scan folders, start agents or modify directory contents. If a saved path is no longer accessible, the picker reports the error and requires a valid folder before creation.
 
 You can edit **Session name** before creating a session, or use **Rename** afterward. Leaving the default name or clearing the field keeps the original naming behavior. Custom names stay in Workbench's private local store; sessions created from the CLI are still discovered automatically with their native names, and their original records are never renamed.
+
+By default, **Create session** opens the new session in the current pane. Choose **Open in new tab** to leave the current tab unchanged. With a session open on desktop, **Open to the right** adds a pane beside the existing ones. Check both to view the same new session in the right pane and a separate browser tab. Both options start unchecked each time you open the dialog.
 
 </details>
 
@@ -322,6 +368,34 @@ Hover or focus a prompt to read its full text in a themed preview beside the lib
 **Del** sits beside Copy and Edit. Its themed confirmation names the prompt and focuses Cancel by default. Confirming removes only that saved prompt; sessions and files stay intact. Deletion is separate from editing and never inserts text or presses Enter in Agent CLI or Shell.
 
 The small triangle below the checkbox opens **Temporary content** for a changing PR URL or other context. It starts empty. When filled, Insert and Copy both use the temporary text, a blank line, and the saved prompt; empty or whitespace-only text uses the saved prompt alone. Insert still follows the checkbox; Copy never sends Enter or adds insertion padding. Each prompt keeps its own temporary text in the current session view, without changing the saved prompt or writing the extra text to storage. Clear it to return to the original prompt; refreshing or leaving the session discards it.
+
+</details>
+
+<details>
+<summary>Side Chat · ask while reading a Codex session</summary>
+
+Click **Side Chat** beside the zoom controls, or select terminal text and click **Ask in Side Chat**. Selection still copies the passage. Check the quote, type your question and press **Enter**. **Shift+Enter** inserts a line break. On a phone, open **Tools** and tap the two speech bubbles.
+
+Drag the title bar or resize from the bottom right. **Esc** minimizes the window while an answer continues. **Stop** cancels just that answer. Closing the window also stops a pending answer. Reopen it to continue, or choose **+ New** to clear the side conversation. The last 30 exchanges stay in memory while the pane is mounted. Reloading or removing the pane clears them.
+
+This requires a running **Codex CLI** session using **Auto**, a shared daemon supporting the experimental `thread/sample` method, and at least one main turn. Each send uses the current thread, the selected passage if any, and up to 12 recent side exchanges within a size limit. Replies can use your configured model quota. Workbench sends no keystrokes to the CLI and creates no additional session. Private **Proxy** and **Direct** launches are unsupported.
+
+</details>
+
+<details>
+<summary>Learn · visual walkthroughs in a session</summary>
+
+Open **Learn** beside **Shell** in a Codex, Claude Code or OpenCode session. On mobile open **Tools → Learn**. **Try offline** plays a KV Cache example without sending anything.
+
+1. Leave the topic blank to illustrate the last discussion or type a topic. In a running Codex **Auto** session, **Teach me**, **Ask session** and **Check drawing** use the same isolated thread request as Side Chat. Your main prompt, transcript and reading position stay intact. This shares the CLI’s model quota. Wait for an outstanding Side Chat answer before sending another question.
+2. Press **Play**. The board sketches objects, draws arrows and changes values as the explanation reaches each cue. **Next** starts the next line. **Auto** continues until a prediction question or the end. Tap a line to replay it. **Full text** shows the whole step and drawing. Older lessons use label and action matches to estimate cues.
+3. **Voice** uses a local voice and remembers your selection for that language. The default speed is 0.85×, adjustable from 0.5× to 2×. Narration follows speech boundaries where supported. Other voices use estimated timing until the utterance ends. Text works without speech.
+4. Select a character or arrow to pause and ask about it. Use **Resume** to return from a follow-up lesson. **Edit drawing** lets you change values, nodes and arrows. **Check drawing** asks for a review. The original stays available.
+5. The library saves lessons, notes and progress locally in this browser for this session. **Notes & lesson options** exports the current illustrated lesson and notes as an offline HTML file or deletes the browser copy. Check for private content before sharing. Deleting the copy leaves the CLI conversation intact.
+
+Codex can time out mid-drawing. Learn asks for three short steps and one step per follow-up. If a reply stops early, you can open its finished steps as a **Partial** lesson or retry with the original question. Partial lessons are saved only when you choose to open them.
+
+Closing Learn cancels an isolated request. An unavailable Codex connection never falls back to typing in the terminal. **Preview** also supports manual import. For Claude Code and OpenCode, **Preview → Send to main CLI** explicitly posts a normal turn in the terminal. Only manual or main CLI imports check the transcript for a matching reply while the panel is open. Verify model explanations against the source before relying on them.
 
 </details>
 
@@ -440,6 +514,8 @@ npm run smoke:directories
 npm run smoke:clipboard
 npm run smoke:skills
 npm run smoke:activity
+node --import tsx scripts/voice-approval-smoke.mjs
+npm run smoke:side-chat
 npm run smoke:native
 npm run smoke:questions
 npm run smoke:shortcuts
@@ -453,6 +529,8 @@ npm run smoke:handoffs:claude
 The Handoff checks use fictional temporary profiles and cover exact reviewed delivery, duplicate requests, native reply correlation, recovery without replay, provider isolation, and native hold/refuse rules. Run the shared browser suite with `AGENT_WORKBENCH_BROWSER_CHECK=scripts/handoff-browser-check.mjs` for either Handoff smoke command. For an opt-in real Claude CLI check using an already installed local Ollama model, run `AGENT_WORKBENCH_TEST_CLAUDE_MODEL=<local-model> npm run smoke:handoffs:claude:local`. Its sessions, provider settings and data remain in temporary directories and are removed afterward.
 
 The native smoke check uses a temporary mock Codex executable and temporary directories. It checks pagination, persistent board positions, Workbench names/icons/pins without native renames or agent startup, lazy attachment, native IDs and directories, PTY reuse, ANSI screen restoration, terminal query replies, durable new sessions, an independent project shell with resize and reattachment, summaries, and preservation of original directories and history.
+
+On Linux, `npm run smoke:cli` uses OpenSSL and isolated user services to test LAN HTTPS, public certificate export, CA reuse, token enforcement, WebSockets and port conflicts on loopback.
 
 Run `npm run smoke:mobile` after building to exercise mobile CLI setup, authentication prompts, timers, private URL handling and removal with isolated user services. With Go installed, run `go test -tags=ts_omit_logtail,ts_omit_webclient ./...` from `apps/cli/mobile` to check proxy behavior. Set `TEST_AW` to a local AW address such as `127.0.0.1:3030` to include live unauthenticated checks.
 

@@ -1,0 +1,148 @@
+// Fast checks with simulated RPC peers. No browser, running CLI or network needed.
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { performance } from "node:perf_hooks";
+import { mock } from "node:test";
+import { VOICE_WINDOW_MS, parseVoicePreferences, voiceWindowMs } from "@agent-workbench/protocol";
+import { VoiceApprovals } from "../apps/server/src/voiceApprovals.ts";
+
+assert.equal(VOICE_WINDOW_MS, 180_000);
+assert.equal(voiceWindowMs(), 6000, "Previously deployed gateways use a six-second window");
+assert.equal(voiceWindowMs(30_000), 30_000, "Respect the running gateway until it restarts");
+assert.equal(voiceWindowMs(300_000), 180_000, "Never extend listening past the client limit");
+const previous = { all: false, overrides: { sample: true } };
+assert.deepEqual(parseVoicePreferences(previous, "popup"), { all: "popup", overrides: { sample: "voice" } });
+assert.deepEqual(parseVoicePreferences(previous), { all: "off", overrides: { sample: "voice" } });
+assert.equal(parseVoicePreferences({ all: "popup", overrides: { sample: true } }), undefined);
+
+// Bypass the buttons to verify the gateway independently of the DOM.
+{
+  class Peer extends EventEmitter {
+    readyState = 1;
+    OPEN = 1;
+    received = [];
+    send(raw) { this.received.push(JSON.parse(raw)); }
+    write(message) { this.emit("message", JSON.stringify(message)); }
+  }
+  const approvals = new VoiceApprovals();
+  const cli = new Peer(), owner = new Peer(), stranger = new Peer();
+  approvals.connect(owner);
+  approvals.connect(stranger);
+  const subscribe = all => owner.write({ type: "subscribe", modes: { all, overrides: {} } });
+  subscribe("popup");
+  const rule = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ["test", "one"] } };
+  function issue(request, params) {
+    approvals.request(cli, "a", request, { command: "test one two", threadId: "a", turnId: "1", itemId: "i", ...params });
+    return owner.received.at(-1).prompt.id;
+  }
+  for (const params of [
+    { availableDecisions: ["accept"], proposedExecpolicyAmendment: ["test"] },
+    { availableDecisions: ["accept", rule], proposedExecpolicyAmendment: ["test"] },
+    { availableDecisions: ["accept", rule, rule] },
+  ]) {
+    const id = issue(1, params);
+    owner.write({ type: "listening", id });
+    owner.write({ type: "displayed", id });
+    owner.write({ type: "yes", id });
+    owner.write({ type: "choose", id, choice: "remember", prefix: ["test"] });
+    owner.write({ type: "choose", id, choice: "no" });
+    stranger.write({ type: "choose", id, choice: "once" });
+    assert.equal(approvals.pending, true);
+    approvals.answered(cli, 1);
+    owner.write({ type: "choose", id, choice: "once" });
+  }
+  const stale = issue(2, {});
+  subscribe("voice");
+  owner.write({ type: "choose", id: stale, choice: "once" });
+  assert.deepEqual(cli.received, []);
+  const id = issue(3, { availableDecisions: ["accept", rule, "cancel"] });
+  owner.write({ type: "choose", id, choice: "remember", prefix: ["test"] });
+  owner.write({ type: "choose", id, choice: "once" });
+  assert.deepEqual(cli.received, [{ id: 3, result: { decision: rule } }]);
+  assert.equal(approvals.pending, false);
+  for (const command of [
+    "rm -rf sample", "/bin/rm sample", "git push", "git -C demo push origin main", "git branch -D main",
+    "git commit", "git commit -am update", "git commit --amend --no-edit", "git -C demo commit -m sample",
+    "/usr/bin/git commit -m update", "/bin/bash -lc 'git commit'", "git status; git commit", "git \"co\"mmit",
+    "git -c user.name=sample push", "git ${IFS}push", "git $action", "git pu" + "\\\n" + "sh",
+    "sudo /usr/bin/rm -rf sample", "ls | xargs rm", "echo $(r'm' demo)", "git --no-pager -C . commit -m test",
+    "git status && git push", "/bin/bash -lc 'ls; rm file'", "ls $(git push)",
+    "curl -X POST https://example.invalid", "curl -q -d value https://example.invalid", "curl --disable -F a=b https://example.invalid",
+    "curl -q --request=POST https://example.invalid", "curl -q -KT https://example.invalid", "curl -sSXdummy URL",
+    "curl -sXpost URL", "curl -X $method URL", "curl --json '{}' URL", "curl -sSdvalue URL",
+    "curl --data-urlencode a=b URL", "cd tmp && /usr/bin/curl --form-string a=b URL", "curl -K config",
+    "find . -delete", "cat file\nrm file",
+  ]) {
+    const id = issue(5, { command });
+    assert.equal(owner.received.at(-1).prompt.supportsAutoYes, false, command);
+    owner.write({ type: "displayed", id });
+    owner.write({ type: "armTimeout", id, thread: "a", enabled: true });
+    for (const when of ["immediate", "timeout"]) owner.write({ type: "autoYes", id, thread: "a", when });
+    assert.equal(cli.received.length, 1, command);
+    owner.write({ type: "skip", id });
+  }
+  for (const command of ["pwd", "/bin/ls -la", "/bin/bash -lc 'git status --short'", "head -n 10 sample",
+    "curl -q -sSI https://example.invalid/path", "curl --disable --head https://example.invalid",
+    "curl -sS https://example.invalid", "curl -X GET https://example.invalid", "curl -XGET https://example.invalid",
+    "git log --oneline", "cd src && cargo test", "npm run build", "echo test", "python script.py"]) {
+    const id = issue(6, { command });
+    assert.equal(owner.received.at(-1).prompt.supportsAutoYes, true, command);
+    owner.write({ type: "skip", id });
+  }
+  const ticket = issue(4, { command: "ls", availableDecisions: ["accept", rule, "cancel"] });
+  owner.write({ type: "displayed", id: ticket });
+  owner.write({ type: "armTimeout", id: ticket, thread: "a", enabled: true });
+  for (const [sender, thread, when] of [[owner, "a", "timeout"], [owner, "b", "immediate"],
+    [stranger, "a", "immediate"], [owner, "a", "remember"]]) {
+    sender.write({ type: "autoYes", id: ticket, thread, when });
+  }
+  assert.equal(cli.received.length, 1, "reject early, wrong-session, wrong-owner and invalid automatic choices");
+  owner.write({ type: "skip", id: ticket });
+  owner.write({ type: "autoYes", id: ticket, thread: "a", when: "immediate" });
+  assert.equal(cli.received.length, 1, "a skipped ticket cannot be approved");
+  assert.equal(approvals.pending, false);
+
+  // Exercise both sides of the deadline without keeping real tickets alive.
+  subscribe("popup");
+  let now = 1000;
+  mock.method(performance, "now", () => now);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  function advance(ms) {
+    now += ms;
+    mock.timers.tick(ms);
+  }
+  try {
+    for (const scenario of ["off", "blocked", "disarmed", "resolved", "late", "reject", "allow"]) {
+      const id = issue(7, { command: scenario === "blocked" ? "git push" : "git status" });
+      const arm = enabled => owner.write({ type: "armTimeout", id, thread: "a", enabled });
+      const confirm = () => owner.write({ type: "autoYes", id, thread: "a", when: "timeout" });
+      if (scenario !== "off") arm(true);
+      owner.write({ type: "displayed", id });
+      advance(VOICE_WINDOW_MS - 1);
+      confirm();
+      assert.equal(cli.received.length, 1, "no early response");
+      if (scenario === "disarmed") arm(false);
+      if (scenario === "resolved") approvals.answered(cli, 7);
+      advance(1);
+      if (["late", "reject", "allow"].includes(scenario)) {
+        assert.deepEqual(owner.received.at(-1), { type: "elapsed", id, thread: "a" });
+        assert.equal(cli.received.length, 1, "timeout alone cannot send a decision");
+        if (scenario === "late") advance(4000);
+        if (scenario === "reject") owner.write({ type: "choose", id, choice: "no" });
+      } else {
+        assert.equal(approvals.pending, false, scenario);
+      }
+      confirm();
+      confirm();
+      if (scenario === "allow" || scenario === "reject") {
+        assert.deepEqual(cli.received.pop(), { id: 7, result: { decision: scenario === "allow" ? "accept" : "cancel" } });
+      }
+      assert.equal(cli.received.length, 1, scenario);
+      assert.equal(approvals.pending, false);
+    }
+  } finally {
+    mock.timers.reset();
+    mock.restoreAll();
+  }
+}
+console.log("Approval gateway checks passed: command restrictions, owner, session, deadline, cancellation and single response.");

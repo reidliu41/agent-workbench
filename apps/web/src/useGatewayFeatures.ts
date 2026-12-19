@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type GatewayFeatures = { nativeSkills?: number; nativeSkillDeletion?: number; capture?: number };
+export type GatewayFeatures = { learn?: number; sideChat?: number; nativeSkills?: number; nativeSkillDeletion?: number; capture?: number; voiceApproval?: number; approvalChoices?: number; voiceWindowMs?: number };
 
 // Static assets can be updated while a gateway with live PTYs keeps running.
 // Share the existing Skills capability check with the other terminal controls.

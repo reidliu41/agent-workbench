@@ -14,7 +14,7 @@ const dialogWarning = /esc(?:ape)? (?:to )?cancel|Would you like to run|Do you w
 const rule = /^─{3,}\s*$/;
 
 // A native history view can hide the cursor or overlay its follow hint on
-// transcript text. Only leave that view on an explicit Status click.
+// transcript text. Only leave that view on an explicit Status or Learn click.
 export function codexHistoryVisible(terminal: Terminal): boolean {
   const b = terminal.buffer.active;
   if (!terminal.modes.bracketedPasteMode || b.viewportY !== b.baseY) return false;

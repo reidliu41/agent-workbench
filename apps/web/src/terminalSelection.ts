@@ -1,4 +1,4 @@
-import type { IBufferLine, Terminal } from "@xterm/xterm";
+import type { IBufferLine, IDisposable, Terminal } from "@xterm/xterm";
 
 export interface TerminalTextSelection { text: string; x: number; y: number }
 export interface TerminalSelectionBox { left: number; top: number; width: number; height: number }
@@ -29,10 +29,13 @@ function regionText(rows: RowSnapshot[], region: Region, cols: number): string {
 
 /** Explicit area selection is separate from the CLI's native text/copy gesture. */
 export function attachTerminalSelection(terminal: Terminal, onChange: (selection?: TerminalTextSelection) => void,
-  onBox: (box?: TerminalSelectionBox) => void, onError: (error?: string) => void, onCopy: (text: string) => void) {
+  onBox: (box?: TerminalSelectionBox) => void, onError: (error?: string) => void, onCopy: (text: string) => void,
+  onQuote?: (selection?: TerminalTextSelection) => void) {
   const element = terminal.element!, screen = element.querySelector<HTMLElement>(".xterm-screen")!;
   let gesture: { x: number; y: number; endX: number; endY: number; bounds: DOMRect; cols: number; rows: number; viewport: number; type: string; source: RowSnapshot[] } | undefined;
   let frame: number | undefined, selectingText = false;
+  let down: { x: number; y: number } | undefined;
+  let nativeRelease: { x: number; y: number; at: number } | undefined;
 
   function region(): Region | undefined {
     if (!gesture) return;
@@ -60,23 +63,68 @@ export function attachTerminalSelection(terminal: Terminal, onChange: (selection
     onChange(undefined); onBox(undefined); onError(undefined);
   }
 
+  // xterm keeps highlighting the selected cells even after the CLI erases them.
+  // Only watch completed selections, never a drag passing through empty space.
+  let selectionRender: IDisposable | undefined;
+  function stopWatchingSelection(): void {
+    selectionRender?.dispose();
+    selectionRender = undefined;
+  }
+  const selectionChange = terminal.onSelectionChange(() => {
+    if (!terminal.hasSelection()) stopWatchingSelection();
+  });
+
   // Do not intercept native mouse protocols. Browser-owned selections copy on
   // release, within the trusted mouseup gesture used by HTTP clipboard fallback.
   const textDown = (event: MouseEvent) => {
     if (event.button !== 0) return;
+    if (onQuote) {
+      nativeRelease = undefined;
+      down = { x: event.clientX, y: event.clientY };
+      onQuote();
+    }
     const mac = /Mac/.test(navigator.platform);
     selectingText = terminal.modes.mouseTrackingMode === "none" || !mac && event.shiftKey || Boolean(mac && event.altKey && terminal.options.macOptionClickForcesSelection);
+    if (selectingText) stopWatchingSelection();
   };
   const textUp = (event: MouseEvent) => {
-    if (!selectingText || event.button !== 0) return;
+    if (event.button !== 0) return;
+    const x = event.clientX, y = event.clientY;
+    if (down && !selectingText && Math.hypot(x - down.x, y - down.y) > 4) {
+      nativeRelease = { x, y, at: performance.now() };
+    }
+    down = undefined;
+    if (!selectingText) return;
     selectingText = false;
+    if (!terminal.hasSelection()) return;
     const text = terminal.getSelection();
-    if (text.trim()) onCopy(text);
+    if (!text.trim()) {
+      terminal.clearSelection();
+      return;
+    }
+    onCopy(text);
+    onQuote?.({ text, x, y });
+    selectionRender = terminal.onRender(({ start, end }) => {
+      const range = terminal.getSelectionPosition();
+      if (!range) return stopWatchingSelection();
+      const top = terminal.buffer.active.viewportY;
+      if (range.end.y < top + start || range.start.y > top + end) return;
+      // Avoid re-reading long scrollback selections on every frame of live output.
+      if (range.start.y < top || range.end.y >= top + terminal.rows) return;
+      if (!terminal.getSelection().trim()) terminal.clearSelection();
+    });
   };
   element.addEventListener("mousedown", textDown, true);
   document.addEventListener("mouseup", textUp);
 
   return {
+    // Some CLIs own mouse selection and emit the selected text via OSC 52.
+    // Associate it only with a recent drag in this terminal, never a clipboard read.
+    nativeCopy(text: string) {
+      const end = nativeRelease;
+      nativeRelease = undefined;
+      if (end && performance.now() - end.at < 1500 && text.trim()) onQuote?.({ text, x: end.x, y: end.y });
+    },
     start(x: number, y: number): void {
       cancel(); terminal.clearSelection();
       const bounds = screen.getBoundingClientRect(), buffer = terminal.buffer.active;
@@ -110,6 +158,8 @@ export function attachTerminalSelection(terminal: Terminal, onChange: (selection
     dispose(): void {
       if (frame !== undefined) cancelAnimationFrame(frame);
       gesture = undefined;
+      stopWatchingSelection();
+      selectionChange.dispose();
       element.removeEventListener("mousedown", textDown, true);
       document.removeEventListener("mouseup", textUp);
     },

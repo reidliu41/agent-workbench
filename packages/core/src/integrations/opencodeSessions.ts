@@ -92,6 +92,19 @@ export function listOpenCodeSessionQuestions(id: string): SessionQuestion[] {
   });
 }
 
+/** Only recent assistant text. Do not join reasoning, user input or tool results. */
+export function openCodeAssistantText(id: string): string[] {
+  validateId(id);
+  return read<string[]>([], (db, table) => {
+    if (table !== "session_v2") return [];
+    const rows = db.prepare(`SELECT CASE WHEN json_valid(p.data) THEN substr(json_extract(p.data,'$.text'),1,65537) END AS text
+      FROM (SELECT id,seq FROM session_message WHERE session_id=? AND type='assistant' ORDER BY seq DESC LIMIT 6) m
+      JOIN session_part p ON p.message_id=m.id AND p.session_id=? AND p.type='text'
+      ORDER BY m.seq DESC,p.ordinal DESC LIMIT 8`).all(id, id) as { text: unknown }[];
+    return rows.flatMap(row => typeof row.text === "string" ? [row.text] : []);
+  });
+}
+
 export function openCodeSessionWorking(id: string): boolean {
   if (!OPENCODE_SESSION_ID.test(id)) return false;
   try {

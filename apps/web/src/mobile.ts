@@ -47,6 +47,7 @@ export function prepareMobile(): void {
     const compact = height <= 520 || window.innerHeight - height > 96;
     root.classList.toggle("terminal-compact", !!typing && compact);
     root.classList.toggle("terminal-short", !!typing && height < 310);
+    root.classList.toggle("side-compact", compact);
     // Apply this with the viewport frame. A synchronous :focus rule moves
     // the tapped folder between the input losing focus and the click.
     root.classList.toggle("folder-typing", compact && !!document.activeElement?.matches(".new-session-path input"));

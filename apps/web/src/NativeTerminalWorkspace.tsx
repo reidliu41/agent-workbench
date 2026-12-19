@@ -13,6 +13,7 @@ import { TerminalInputTrace } from "./TerminalInputTrace";
 import { useTerminalSession } from "./useTerminalSession";
 import { useTerminalLinkPreview } from "./TerminalLinkPopover";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
+import { SideChatButton } from "./SideChatButton";
 import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalCommandSelector } from "./TerminalCommandSelector";
 import { ShellCommandLibrary } from "./ShellCommandLibrary";
@@ -21,6 +22,7 @@ import { MobileTerminalKeys } from "./MobileControls";
 import { agentCommands } from "./terminalShortcuts";
 import { supportsModelPreview, type AgentMenu, type MenuAction, type ModelMenu } from "./terminalMenus";
 
+const LearnPanel = React.lazy(() => import("./learn/LearnPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
 
@@ -206,7 +208,9 @@ function AgentShortcuts({ backend, disabled, run, menu, container }: {
   </div>;
 }
 
-export default function NativeTerminalWorkspace({ task, token, features, onSaveSummary, onTaskUpdated }: {
+export default function NativeTerminalWorkspace({ task, token, features, network, onSaveSummary, onTaskUpdated, visible = true }: {
+  network?: string;
+  visible?: boolean;
   task: Task;
   token: string;
   features: GatewayFeatures;
@@ -214,10 +218,15 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
   onTaskUpdated: (task: Task) => void;
 }): React.JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null);
+  const outputRef = useRef<HTMLDivElement>(null);
   const supportsSkills = ["codex", "claude", "opencode"].includes(task.backendId);
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
-  const [shellOpen, setShellOpen] = useState(false);
+  const [panel, setPanel] = useState<"shell" | "learn">();
+  const [learnWidth, setLearnWidth] = useState<number>();
+  const learning = panel === "learn";
+  const sideOpen = !!panel;
+  const toggleSide = () => setPanel(panel ? undefined : "shell");
   const [toolsOpen, setToolsOpen] = useState(false);
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
@@ -230,9 +239,10 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
-  const { containerRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const { containerRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
-  const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
+  const sideWidth = Math.min(learning ? learnWidth ?? Math.max(420, Math.round(workspaceWidth * .42)) : shellWidth, maxShellWidth);
+  const setSideWidth = learning ? setLearnWidth : setShellWidth;
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -277,8 +287,11 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
     const bounds = workspaceRef.current?.getBoundingClientRect();
     if (!bounds) return;
     const width = bounds.right - clientX;
-    setShellOpen(width >= 64);
-    if (width >= 64) setShellWidth(Math.max(160, Math.min(width, maxShellWidth)));
+    if (width < 64) setPanel(undefined);
+    else {
+      if (!panel) setPanel("shell");
+      setSideWidth(Math.max(learning ? 300 : 160, Math.min(width, maxShellWidth)));
+    }
   }
 
   function finishResize(event: React.PointerEvent<HTMLDivElement>): void {
@@ -290,9 +303,9 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
 
   return (
     <div className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
-      ref={workspaceRef} data-shell-open={shellOpen}
-      style={{ gridTemplateColumns: mobile ? "minmax(0, 1fr)" : `minmax(0, 1fr) var(--shell-divider-width) ${shellOpen ? visibleShellWidth : 0}px` }}>
-      <section className="native-session-output" hidden={mobile && shellOpen} data-tools-open={mobile ? toolsOpen : undefined}>
+      ref={workspaceRef} data-shell-open={sideOpen}
+      style={{ gridTemplateColumns: mobile ? "minmax(0, 1fr)" : `minmax(0, 1fr) var(--shell-divider-width) ${sideOpen ? sideWidth : 0}px` }}>
+      <section className="native-session-output" hidden={mobile && sideOpen} data-tools-open={mobile ? toolsOpen : undefined}>
         <header className="native-session-heading">
           <div>
             <h2>{task.title}</h2>
@@ -316,7 +329,7 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
                 if (status !== "running" || !connectionRef.current) throw new Error("Reconnect the agent before inserting a request.");
                 connectionRef.current.insertPrompt(content, false, true);
               }} />}
-            <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={() => setShellOpen(true)} onSelect={() => {
+            <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={() => setPanel("shell")} onSelect={() => {
                 connectionRef.current?.cancelCommandSelection(); setSelectingCommands((value) => !value);
               }} />
             {supportsSkills ? <SkillLibrary task={task} token={token} features={features} /> : null}
@@ -327,7 +340,9 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
             {!mobile && <span className={`terminal-status ${status}`}>{status}</span>}
             <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Resume" : "Reconnect"}</button>
             <button className="danger compact-button" disabled={status !== "running"} onClick={() => connectionRef.current?.stop()} type="button">Stop</button>
-            <button aria-label="Toggle shell" aria-expanded={shellOpen} className="secondary compact-button" onClick={() => setShellOpen((open) => !open)} type="button">Shell</button>
+            {supportsSkills && <button aria-label="Toggle Learn" aria-expanded={learning} className={`secondary compact-button${learning ? " selected" : ""}`}
+              onClick={() => { setToolsOpen(false); setPanel(learning ? undefined : "learn"); }} type="button">Learn</button>}
+            <button aria-label="Toggle shell" aria-expanded={panel === "shell"} className="secondary compact-button" onClick={() => setPanel(panel === "shell" ? undefined : "shell")} type="button">Shell</button>
             {mobile && <button className="secondary mobile-tools" aria-expanded={toolsOpen} type="button" onClick={() => {
               setQuestionsOpen(false);
               setSelectingCommands(false);
@@ -337,7 +352,7 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
           </div>
         </nav>
         {error ? <div className="error" role="alert">{error}</div> : null}
-        <div aria-label="Session terminal output" className="native-terminal-output">
+        <div aria-label="Session terminal output" className="native-terminal-output" ref={outputRef}>
           <div className="native-terminal-cli">
           <div className="native-terminal-surface" ref={containerRef} />
           <TerminalCommandSelector enabled={selectingCommands} box={selectionBox} error={selectionError}
@@ -346,27 +361,35 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
             onCancel={() => { connectionRef.current?.cancelCommandSelection(); setSelectingCommands(false); connectionRef.current?.focus(); }} />
           {linkPreview}
           <TerminalShellAction sessionId={task.id} sessionTitle={task.title} token={token} selection={selection}
-            onOpenShell={() => setShellOpen(true)} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
+            onOpenShell={() => setPanel("shell")} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
           <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
           <TerminalQuestionNavigator enabled={["codex", "claude", "opencode"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
-            actions={<TerminalZoomControls zoom={zoom} setZoom={setZoom} />} />
+            actions={<>
+              {task.backendId === "codex" && <SideChatButton key={task.id} taskId={task.id} token={token} host={outputRef}
+                selection={textSelection} dismiss={setTextSelection} visible={visible && !selectingCommands && !(mobile && sideOpen)}
+                unavailable={features.sideChat !== 1 ? "Restart the Workbench gateway when it is safe to interrupt running tasks."
+                  : network && network !== "auto" ? "Side Chat requires a Codex session with Connection set to Auto."
+                  : status !== "running" ? "Reconnect Codex to ask a side question." : undefined} />}
+              <TerminalZoomControls zoom={zoom} setZoom={setZoom} />
+            </>} />
           </div>
         </div>
         {mobile && <MobileTerminalKeys disabled={status !== "running"} send={key => connectionRef.current?.sendKey(key)} />}
       </section>
-      <div aria-label="Resize shell" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
-        aria-valuenow={shellOpen ? Math.round(visibleShellWidth) : 0} className="native-terminal-divider" role="separator" tabIndex={0}
-        onDoubleClick={(event) => { if (event.target === event.currentTarget) setShellOpen((open) => !open); }}
+      <div aria-label={learning ? "Resize Learn" : "Resize shell"} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
+        aria-valuenow={sideOpen ? Math.round(sideWidth) : 0} className="native-terminal-divider" role="separator" tabIndex={0}
+        onDoubleClick={(event) => { if (event.target === event.currentTarget) toggleSide(); }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            const next = (shellOpen ? visibleShellWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
-            setShellOpen(next >= 160 || !shellOpen && event.key === "ArrowLeft");
-            setShellWidth(Math.min(maxShellWidth, Math.max(160, next)));
-          } else if (event.key === "Home") { event.preventDefault(); setShellOpen(false); }
-          else if (event.key === "Enter") { event.preventDefault(); setShellOpen((open) => !open); }
+            const next = (sideOpen ? sideWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
+            if (next < (learning ? 300 : 160) && sideOpen) setPanel(undefined);
+            else if (!sideOpen && event.key === "ArrowLeft") setPanel("shell");
+            setSideWidth(Math.min(maxShellWidth, Math.max(learning ? 300 : 160, next)));
+          } else if (event.key === "Home") { event.preventDefault(); setPanel(undefined); }
+          else if (event.key === "Enter") { event.preventDefault(); toggleSide(); }
         }}
         onPointerDown={(event) => {
           if (event.button !== 0 || event.target !== event.currentTarget) return;
@@ -378,11 +401,22 @@ export default function NativeTerminalWorkspace({ task, token, features, onSaveS
         onPointerMove={(event) => { if (draggingRef.current) resizeShell(event.clientX); }}
         onPointerUp={finishResize} onPointerCancel={finishResize}
         onLostPointerCapture={() => { draggingRef.current = false; setDragging(false); }}>
-        <button aria-label={shellOpen ? "Collapse shell" : "Expand shell"} aria-expanded={shellOpen}
-          onClick={() => setShellOpen((open) => !open)} title={shellOpen ? "Collapse shell" : "Expand shell"} type="button">{shellOpen ? "›" : "‹"}</button>
+        <button aria-label={learning ? "Close Learn" : sideOpen ? "Collapse shell" : "Expand shell"} aria-expanded={sideOpen}
+          onClick={() => toggleSide()} title={learning ? "Close Learn" : sideOpen ? "Collapse shell" : "Expand shell"} type="button">{sideOpen ? "›" : "‹"}</button>
       </div>
-      {shellOpen ? <aside aria-label="Shell" className="native-project-terminal">
-        {mobile && <button type="button" className="secondary mobile-close-shell" onClick={() => setShellOpen(false)}>‹ Agent CLI</button>}
+      {learning && visible && <aside aria-label="Learn" className="native-project-terminal learn-panel">
+        <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close Learn</button>}>
+          <LearnPanel key={task.id} taskId={task.id} token={token} enabled={features.learn === 1}
+            codex={task.backendId === "codex" ? { shared: !network || network === "auto", running: status === "running", sample: features.sideChat === 1 } : undefined}
+            selection={selection?.text} close={toggleSide} sendToMain={task.backendId === "codex" ? undefined : (text, signal) => {
+              if (!connectionRef.current || status !== "running") throw new Error("Reconnect the agent before asking Learn.");
+              if (selectingCommands || agentMenu) throw new Error("Close the CLI menu or finish selecting commands first.");
+              return connectionRef.current.sendLesson(text, signal);
+            }} />
+        </React.Suspense>
+      </aside>}
+      {panel === "shell" ? <aside aria-label="Shell" className="native-project-terminal">
+        {mobile && <button type="button" className="secondary mobile-close-shell" onClick={() => setPanel(undefined)}>‹ Agent CLI</button>}
         <ProjectShellPanel task={task} token={token} />
       </aside> : null}
     </div>
