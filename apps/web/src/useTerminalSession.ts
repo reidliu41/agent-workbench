@@ -5,10 +5,11 @@ import { mobile } from "./mobile";
 import type { MobileTerminalKey } from "./MobileControls";
 import { PROMPT_CONTROL_PATTERN, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
 import type { ServerMessage, SessionQuestion, Task, UploadSessionImageResponse } from "@agent-workbench/protocol";
-import { locateTerminalQuestions, type TerminalQuestionEntry } from "./terminalQuestions";
+import { locateTerminalQuestions, readSessionQuestions, type TerminalQuestionEntry } from "./terminalQuestions";
 import { invalidateNativeQuestionNavigation, isPassiveTerminalInput, jumpToNativeQuestion, nativeFindEditing, nativeTranscriptReading } from "./nativeTranscriptNavigation";
 import { attachTerminalClipboard, type TerminalClipboardState } from "./terminalClipboard";
 import { attachTerminalWheel } from "./terminalWheel";
+import { attachTerminalScrollbar } from "./terminalScrollbar";
 import { matchesComposer } from "./terminalShortcuts";
 import { createMenuController, type AgentMenu, type MenuAction } from "./terminalMenus";
 import { useActivityLookup } from "./SessionActivity";
@@ -274,6 +275,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     }
 
     function interactiveInput(data: string, fromWheel = false): void {
+      if (!fromWheel) scrollbar?.cancel();
       if (menus && (data === "\r" || data.startsWith("\x1b"))) {
         const key = data === "\r" ? menus.enterKey() : menus.navigationKey(data);
         if (!key) return;
@@ -328,8 +330,14 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       enabled: channel === "terminal",
       mirroring: mobile ? () => mirror : undefined,
       onInput: data => interactiveInput(data, true),
-      onIntent: () => { if (navigation) cancelNavigation(nativeCodex); },
+      onIntent: () => { scrollbar?.cancel(); if (navigation) cancelNavigation(nativeCodex); },
+      onSteps: rows => scrollbar?.native?.moved(rows),
     });
+    const scrollbar = channel === "terminal" && !mobile ? attachTerminalScrollbar(terminal, {
+      load: nativeCodex ? signal => readSessionQuestions(task.id, token, signal) : undefined,
+      scrollRows: wheel.scrollRows,
+      blocked: () => !!navigation || ime.hasPendingInput() || document.hidden || socket?.readyState !== WebSocket.OPEN,
+    }) : undefined;
     const input = terminal.onData((data) => {
       if (refreshingLinkHit) return;
       if (wheel.consumeInput(data)) return;
@@ -376,6 +384,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     function connect(): void {
       if (disposed) return;
       wheel.reset();
+      scrollbar?.cancel();
       cancelNavigation(true);
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       setStatus(hasConnected ? "reconnecting" : "connecting");
@@ -589,7 +598,12 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       updateQuestions: (updated) => {
         const signature = JSON.stringify(updated);
         if (signature === questionSignature && latestQuestionLocated && [...questionMarkers.values()].every((marker) => !marker.isDisposed)) return;
-        if (signature !== questionSignature) { questionSignature = signature; questionRetries = 4; invalidateNativeQuestionNavigation(terminal); }
+        if (signature !== questionSignature) {
+          scrollbar?.native?.index(updated);
+          questionSignature = signature;
+          questionRetries = 4;
+          invalidateNativeQuestionNavigation(terminal);
+        }
         questions = updated;
         if (!questions.length) {
           buildingIndex = true;
@@ -678,6 +692,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       inputTrace?.dispose();
       links?.dispose();
       terminal.element?.removeEventListener("mousedown", refreshLinkHit, true);
+      scrollbar?.dispose();
       wheel.dispose();
       terminal.dispose();
       connectionRef.current = undefined;

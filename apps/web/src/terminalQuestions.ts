@@ -1,12 +1,18 @@
 import type { IBuffer } from "@xterm/xterm";
-import type { SessionQuestion } from "@agent-workbench/protocol";
+import type { SessionQuestion, SessionQuestionListResponse } from "@agent-workbench/protocol";
 import { cleanQuestionText } from "@agent-workbench/protocol";
 
 interface PromptBlock { line: number; text: string; shaded: boolean; }
 
 export interface TerminalQuestionEntry extends SessionQuestion { available: boolean; }
 
-function normalizeQuestion(text: string): string {
+export async function readSessionQuestions(taskId: string, token: string, signal: AbortSignal) {
+  const response = await fetch(`/api/sessions/${taskId}/questions?token=${encodeURIComponent(token)}`, { signal });
+  if (!response.ok) throw new Error("Could not load questions. Please try again.");
+  return (await response.json() as SessionQuestionListResponse).questions;
+}
+
+export function normalizeQuestion(text: string): string {
   return cleanQuestionText(text).normalize("NFKC").replace(/\s+/gu, "");
 }
 

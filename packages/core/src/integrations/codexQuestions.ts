@@ -10,6 +10,7 @@ interface QuestionIndex {
   offset: number;
   questions: SessionQuestion[];
   legacy: SessionQuestion[];
+  pendingReply?: SessionQuestion;
   checkedAt: number;
   turnStarts: number[];
 }
@@ -42,6 +43,7 @@ async function readQuestions(threadId: string): Promise<SessionQuestion[]> {
     index.offset = 0;
     index.questions = [];
     index.legacy = [];
+    index.pendingReply = undefined;
     index.turnStarts = [];
   }
   if (info.size > index.offset) {
@@ -68,14 +70,31 @@ async function readQuestions(threadId: string): Promise<SessionQuestion[]> {
 }
 
 function appendQuestion(index: QuestionIndex, threadId: string, line: string, offset: number): void {
-  if (!/"(?:user_message|thread_rolled_back|task_started|turn_started)"|"role"\s*:\s*"user"/.test(line)) return;
+  if (!/"(?:user_message|thread_rolled_back|task_started|turn_started|task_complete)"|"role"\s*:\s*"user"/.test(line)) return;
   let record: { type?: string; role?: string; content?: unknown; timestamp?: string; payload?: Record<string, unknown> };
   try { record = JSON.parse(line); } catch { return; }
   const payload = record.payload;
   if (record.type === "event_msg" && payload) {
     if (payload.type === "task_started" || payload.type === "turn_started") {
+      index.pendingReply = undefined;
       index.turnStarts.push(index.questions.length);
+    } else if (payload.type === "task_complete") {
+      // Fullscreen Codex exposes no scroll range. Keep only two counters in
+      // the incremental index, never the reply, tool output or rendered rows.
+      const question = index.pendingReply;
+      index.pendingReply = undefined;
+      if (question && typeof payload.last_agent_message === "string") {
+        let lines = 1, cells = 0;
+        const text = payload.last_agent_message;
+        for (let i = 0; i < text.length; i++) {
+          const code = text.charCodeAt(i);
+          if (code === 10) lines++;
+          else cells += code >= 0x2e80 && code <= 0x9fff ? 2 : 1;
+        }
+        question.replySize = { lines, cells };
+      }
     } else if (payload.type === "thread_rolled_back" && typeof payload.num_turns === "number") {
+      index.pendingReply = undefined;
       const count = Math.max(0, Math.floor(payload.num_turns));
       const boundary = index.turnStarts[Math.max(0, index.turnStarts.length - count)];
       if (count && boundary !== undefined) {
@@ -87,6 +106,7 @@ function appendQuestion(index: QuestionIndex, threadId: string, line: string, of
       const text = cleanQuestionText(raw);
       if (raw.trim() || Array.isArray(payload.images) && payload.images.length || Array.isArray(payload.local_images) && payload.local_images.length) {
         index.questions.push({ id: `${threadId}:${offset}`, text: text || "[Image]", createdAt: record.timestamp });
+        index.pendingReply = index.questions.at(-1);
       }
     }
     return;
@@ -99,4 +119,5 @@ function appendQuestion(index: QuestionIndex, threadId: string, line: string, of
     .map((item) => item.text).join("\n") : "";
   if (!text.trim() || /^(?:# AGENTS\.md instructions|<environment_context>|<permissions instructions>|<turn_aborted>)/.test(text.trim())) return;
   index.legacy.push({ id: `${threadId}:${offset}`, text: cleanQuestionText(text) || "[Image]", createdAt: record.timestamp });
+  if (!index.questions.length) index.pendingReply = index.legacy.at(-1);
 }

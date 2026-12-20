@@ -21,6 +21,7 @@ import { ShellPromptReadiness } from "./shellPrompt.js";
 import { SHELL_SELECTION_LIMIT, VOICE_WINDOW_MS, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { readLessonReply } from "./learnReplies.js";
+import { registerStudyNotes } from "./studyNotes.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
 import { registerCaptures } from "./captures.js";
@@ -158,7 +159,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { mix: 1, learn: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
+    features: { mix: 1, learn: 1, studyNotes: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
     storagePath: store.path,
   }));
 
@@ -430,20 +431,21 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     locationId: { type: "string", pattern: "^[a-f0-9]{24}$" }, name: { type: "string", maxLength: 64, pattern: SKILL_NAME_PATTERN },
     content: { type: "string", minLength: 1, maxLength: SKILL_CONTENT_LIMIT }, revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
   } };
-  const skillTask = async (id: string) => {
+  const sessionTask = async (id: string) => {
     const task = await store.getTask(id);
     if (!task) throw new Error("Session not found.");
     return task;
   };
-  terminals.captures = await registerCaptures(app, store.path, skills, skillTask, item => terminals.captureReady(item.backend, item.session));
+  registerStudyNotes(app, store.path, sessionTask);
+  terminals.captures = await registerCaptures(app, store.path, skills, sessionTask, item => terminals.captureReady(item.backend, item.session));
   app.get("/api/sessions/:id/skills", async (request, reply) => {
     reply.header("cache-control", "no-store");
-    return skills.list(await skillTask((request.params as { id: string }).id));
+    return skills.list(await sessionTask((request.params as { id: string }).id));
   });
   app.get("/api/sessions/:id/skills/:locationId/:name", async (request, reply) => {
     const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
     reply.header("cache-control", "no-store");
-    return skills.get(await skillTask(id), locationId, name);
+    return skills.get(await sessionTask(id), locationId, name);
   });
   const skillParamsSchema = { type: "object", required: ["id", "locationId", "name"], properties: {
     id: { type: "string", minLength: 1 }, locationId: { type: "string", pattern: "^[a-f0-9]{24}$" },
@@ -452,7 +454,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/sessions/:id/skills/:locationId/:name/deletion", { schema: { params: skillParamsSchema } }, async (request, reply) => {
     const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
     reply.header("cache-control", "no-store");
-    return skills.previewDeletion(await skillTask(id), locationId, name);
+    return skills.previewDeletion(await sessionTask(id), locationId, name);
   });
   app.delete("/api/sessions/:id/skills/:locationId/:name", { bodyLimit: 16384, schema: {
     params: skillParamsSchema,
@@ -461,11 +463,11 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     } },
   } }, async (request) => {
     const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
-    return skills.delete(await skillTask(id), locationId, name, request.body as DeleteSkillRequest);
+    return skills.delete(await sessionTask(id), locationId, name, request.body as DeleteSkillRequest);
   });
   for (const method of ["POST", "PUT"] as const) app.route({ method, url: "/api/sessions/:id/skills", bodyLimit: SKILL_CONTENT_LIMIT * 4 + 4096,
     schema: { body: { ...skillBodySchema, required: [...skillBodySchema.required, ...(method === "PUT" ? ["revision"] : [])] } },
-    handler: async (request) => skills.save(await skillTask((request.params as { id: string }).id), request.body as SaveSkillRequest, method === "PUT"),
+    handler: async (request) => skills.save(await sessionTask((request.params as { id: string }).id), request.body as SaveSkillRequest, method === "PUT"),
   });
   app.post("/api/prompts", { schema: { body: promptBodySchema } }, async (request) => {
     const input = request.body as SavePromptRequest;
@@ -1256,6 +1258,7 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
+  if (code === "STUDY_NOTE_ERROR" && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
   if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
   if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
   if (rawMessage.startsWith("Missing required field:")) {

@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
+import type { Task } from "@agent-workbench/protocol";
 import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
+import { StudyMenu, type StudyView } from "./StudyMenu";
 import { CaptureButton } from "./CaptureButton";
 import type { GatewayFeatures } from "./useGatewayFeatures";
 import { SessionSummary } from "./SessionSummary";
 import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
+import { readSessionQuestions } from "./terminalQuestions";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
 import { TerminalInputTrace } from "./TerminalInputTrace";
 import { useTerminalSession } from "./useTerminalSession";
@@ -23,6 +25,7 @@ import { agentCommands } from "./terminalShortcuts";
 import { supportsModelPreview, type AgentMenu, type MenuAction, type ModelMenu } from "./terminalMenus";
 
 const LearnPanel = React.lazy(() => import("./learn/LearnPanel"));
+const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
 
@@ -222,9 +225,11 @@ export default function NativeTerminalWorkspace({ task, token, features, network
   const supportsSkills = ["codex", "claude", "opencode"].includes(task.backendId);
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
-  const [panel, setPanel] = useState<"shell" | "learn">();
-  const [learnWidth, setLearnWidth] = useState<number>();
-  const learning = panel === "learn";
+  const [panel, setPanel] = useState<"shell" | StudyView>();
+  const [studyWidth, setStudyWidth] = useState<number>();
+  const study = panel === "shell" ? undefined : panel;
+  const dividerLabel = study ? `Close ${study}` : panel ? "Collapse shell" : "Expand shell";
+  const minSideWidth = study ? 300 : 160;
   const sideOpen = !!panel;
   const toggleSide = () => setPanel(panel ? undefined : "shell");
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -241,8 +246,8 @@ export default function NativeTerminalWorkspace({ task, token, features, network
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
   const { containerRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
-  const sideWidth = Math.min(learning ? learnWidth ?? Math.max(420, Math.round(workspaceWidth * .42)) : shellWidth, maxShellWidth);
-  const setSideWidth = learning ? setLearnWidth : setShellWidth;
+  const sideWidth = Math.min(study ? studyWidth ?? Math.max(420, Math.round(workspaceWidth * .42)) : shellWidth, maxShellWidth);
+  const setSideWidth = study ? setStudyWidth : setShellWidth;
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -263,11 +268,9 @@ export default function NativeTerminalWorkspace({ task, token, features, network
     async function refresh(): Promise<void> {
       setQuestionsLoading(true);
       try {
-        const response = await fetch(`/api/sessions/${task.id}/questions?token=${encodeURIComponent(token)}`, { signal: controller.signal });
-        if (!response.ok) throw new Error("Could not load questions. Please try again.");
-        const result = await response.json() as SessionQuestionListResponse;
+        const questions = await readSessionQuestions(task.id, token, controller.signal);
         if (!controller.signal.aborted) {
-          connectionRef.current?.updateQuestions(result.questions);
+          connectionRef.current?.updateQuestions(questions);
           setQuestionsError(undefined);
         }
       } catch (failure) {
@@ -290,7 +293,7 @@ export default function NativeTerminalWorkspace({ task, token, features, network
     if (width < 64) setPanel(undefined);
     else {
       if (!panel) setPanel("shell");
-      setSideWidth(Math.max(learning ? 300 : 160, Math.min(width, maxShellWidth)));
+      setSideWidth(Math.max(minSideWidth, Math.min(width, maxShellWidth)));
     }
   }
 
@@ -340,8 +343,10 @@ export default function NativeTerminalWorkspace({ task, token, features, network
             {!mobile && <span className={`terminal-status ${status}`}>{status}</span>}
             <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Resume" : "Reconnect"}</button>
             <button className="danger compact-button" disabled={status !== "running"} onClick={() => connectionRef.current?.stop()} type="button">Stop</button>
-            {supportsSkills && <button aria-label="Toggle Learn" aria-expanded={learning} className={`secondary compact-button${learning ? " selected" : ""}`}
-              onClick={() => { setToolsOpen(false); setPanel(learning ? undefined : "learn"); }} type="button">Learn</button>}
+            {supportsSkills && visible && <StudyMenu active={study} select={view => {
+              setToolsOpen(false);
+              setPanel(view === study ? undefined : view);
+            }} />}
             <button aria-label="Toggle shell" aria-expanded={panel === "shell"} className="secondary compact-button" onClick={() => setPanel(panel === "shell" ? undefined : "shell")} type="button">Shell</button>
             {mobile && <button className="secondary mobile-tools" aria-expanded={toolsOpen} type="button" onClick={() => {
               setQuestionsOpen(false);
@@ -377,7 +382,7 @@ export default function NativeTerminalWorkspace({ task, token, features, network
         </div>
         {mobile && <MobileTerminalKeys disabled={status !== "running"} send={key => connectionRef.current?.sendKey(key)} />}
       </section>
-      <div aria-label={learning ? "Resize Learn" : "Resize shell"} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
+      <div aria-label={`Resize ${study ?? "shell"}`} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
         aria-valuenow={sideOpen ? Math.round(sideWidth) : 0} className="native-terminal-divider" role="separator" tabIndex={0}
         onDoubleClick={(event) => { if (event.target === event.currentTarget) toggleSide(); }}
         onKeyDown={(event) => {
@@ -385,9 +390,9 @@ export default function NativeTerminalWorkspace({ task, token, features, network
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
             const next = (sideOpen ? sideWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
-            if (next < (learning ? 300 : 160) && sideOpen) setPanel(undefined);
+            if (next < minSideWidth && sideOpen) setPanel(undefined);
             else if (!sideOpen && event.key === "ArrowLeft") setPanel("shell");
-            setSideWidth(Math.min(maxShellWidth, Math.max(learning ? 300 : 160, next)));
+            setSideWidth(Math.min(maxShellWidth, Math.max(minSideWidth, next)));
           } else if (event.key === "Home") { event.preventDefault(); setPanel(undefined); }
           else if (event.key === "Enter") { event.preventDefault(); toggleSide(); }
         }}
@@ -401,18 +406,19 @@ export default function NativeTerminalWorkspace({ task, token, features, network
         onPointerMove={(event) => { if (draggingRef.current) resizeShell(event.clientX); }}
         onPointerUp={finishResize} onPointerCancel={finishResize}
         onLostPointerCapture={() => { draggingRef.current = false; setDragging(false); }}>
-        <button aria-label={learning ? "Close Learn" : sideOpen ? "Collapse shell" : "Expand shell"} aria-expanded={sideOpen}
-          onClick={() => toggleSide()} title={learning ? "Close Learn" : sideOpen ? "Collapse shell" : "Expand shell"} type="button">{sideOpen ? "›" : "‹"}</button>
+        <button aria-label={dividerLabel} aria-expanded={sideOpen}
+          onClick={toggleSide} title={dividerLabel} type="button">{sideOpen ? "›" : "‹"}</button>
       </div>
-      {learning && visible && <aside aria-label="Learn" className="native-project-terminal learn-panel">
-        <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close Learn</button>}>
+      {study && visible && <aside aria-label={study} className={`native-project-terminal ${study === "Learn" ? "learn-panel" : "notes-panel"}`}>
+        <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close {study}</button>}>
+          {study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} /> :
           <LearnPanel key={task.id} taskId={task.id} token={token} enabled={features.learn === 1}
             codex={task.backendId === "codex" ? { shared: !network || network === "auto", running: status === "running", sample: features.sideChat === 1 } : undefined}
             selection={selection?.text} close={toggleSide} sendToMain={task.backendId === "codex" ? undefined : (text, signal) => {
               if (!connectionRef.current || status !== "running") throw new Error("Reconnect the agent before asking Learn.");
               if (selectingCommands || agentMenu) throw new Error("Close the CLI menu or finish selecting commands first.");
               return connectionRef.current.sendLesson(text, signal);
-            }} />
+            }} />}
         </React.Suspense>
       </aside>}
       {panel === "shell" ? <aside aria-label="Shell" className="native-project-terminal">

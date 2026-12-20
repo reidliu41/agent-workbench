@@ -159,6 +159,19 @@ try {
   await pane(4).getByRole("button", { name: "Retry" }).click();
   await expectPanes([1, 2, 3, 4], 4);
   assert.equal(await starts(5), 0);
+  phase = "independent terminal scrollbars";
+  const history = n => pane(n).getByRole("scrollbar", { name: "Session history" });
+  for (const n of [2, 3]) {
+    await pane(n).locator(".pane-title").click();
+    await page.keyboard.insertText("AW_HISTORY");
+    await page.keyboard.press("Enter");
+    await history(n).waitFor();
+  }
+  const track = await history(2).boundingBox();
+  await page.mouse.click(track.x + track.width / 2, track.y + 4);
+  await page.waitForFunction(id => Number(document.querySelector(`[data-session-id="${id}"].session-pane [role=scrollbar]`)?.getAttribute("aria-valuenow")) < 100, id(2));
+  assert.equal(await history(3).getAttribute("aria-valuenow"), "100");
+  assert.notEqual(await history(2).getAttribute("aria-controls"), await history(3).getAttribute("aria-controls"));
   assert.deepEqual(stops, []);
   assert.deepEqual(errors, []);
 } catch (error) {

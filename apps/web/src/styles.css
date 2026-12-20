@@ -1066,6 +1066,62 @@ label.stack-session-choice { align-items: start; border-radius: 5px; cursor: poi
   overflow: hidden;
 }
 
+/* FitAddon already reserves 14px to the right of the terminal cells. */
+.native-terminal-cli .xterm:has(+ .terminal-history-track:not([hidden])) .scrollbar.vertical {
+  visibility: hidden;
+}
+
+.terminal-history-track {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 14px;
+  z-index: 4;
+  touch-action: none;
+  user-select: none;
+}
+
+.terminal-history-track::before, .terminal-history-track > div {
+  position: absolute;
+  inset-inline: 4px;
+  border-radius: 6px;
+}
+
+.terminal-history-track::before {
+  content: "";
+  inset-block: 0;
+  background: #26332f;
+}
+
+.terminal-history-track > div {
+  background: #849a89;
+  top: var(--history-position);
+  min-height: min(24px, 100%);
+  cursor: grab;
+}
+
+.terminal-history-track:is(:hover, :focus-visible, :active) > div {
+  background: var(--aw-mint, #c6e79a);
+  inset-inline: 3px;
+}
+
+.terminal-history-track:active > div { cursor: grabbing; }
+.terminal-history-track:is(:hover, :focus-visible, :active)::after {
+  content: attr(aria-valuetext);
+  position: absolute;
+  top: clamp(14px, var(--history-position), 100% - 14px);
+  transform: translateY(-50%);
+  right: 18px;
+  pointer-events: none;
+  border-radius: 6px;
+  background: #1a2522;
+  border: 1px solid var(--aw-border, #718179);
+  color: var(--aw-text, #f4f2e9);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+
 .native-terminal-scroll-bottom {
   align-items: center;
   background: #20292e;
@@ -6989,3 +7045,36 @@ small {
 }
 
 .capture-badge { background: var(--aw-accent); border-radius: 99px; padding: 2px 5px; font-size: 11px; color: var(--aw-accent-ink); }
+
+.native-session-controls .study-trigger:is([aria-expanded=true],[data-active=true]) {
+  background: var(--aw-hover);
+  border-color: var(--aw-border-hover);
+  color: var(--aw-accent);
+}
+.study-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
+.study-menu {
+  position: fixed;
+  z-index: 100;
+  width: 152px;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 5px;
+  background: var(--aw-card-fill);
+  border: 1px solid var(--aw-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 36px #0008;
+}
+.study-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  font-size: 14px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--aw-text);
+}
+.study-menu svg { color: var(--aw-mint); }
+.study-menu button:is(:hover,:focus-visible,[aria-pressed=true]) { background: var(--aw-control-hover); }
+.study-menu button[aria-pressed=true]::after { content: "✓"; margin-left: auto; color: var(--aw-accent); }

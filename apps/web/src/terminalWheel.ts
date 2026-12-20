@@ -120,6 +120,7 @@ export function attachTerminalWheel(terminal: Terminal, options: {
   mirroring?: () => boolean;
   onInput: (data: string) => void;
   onIntent: () => void;
+  onSteps?: (rows: number) => void;
 }) {
   let disposed = false;
   let frame: number | undefined;
@@ -217,10 +218,21 @@ export function attachTerminalWheel(terminal: Terminal, options: {
   return {
     flush,
     reset,
+    // A fullscreen app owns its viewport. Use only its current mouse protocol,
+    // never arrow keys, Find, Escape or pasted text to move the scrollbar.
+    scrollRows(rows: number): void {
+      if (disposed || !enabled() || !rows) return;
+      const bounds = terminal.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+      if (!bounds?.width || !bounds.height) return;
+      reset();
+      sendSteps(Math.max(-maxStepsPerFrame, Math.min(maxStepsPerFrame, rows)),
+        bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    },
     consumeInput(data: string): boolean {
       if (!replay || !repeat || !/^\x1b(?:\[<\d+;\d+;\d+M|\[M[\s\S]{3}|\[\d+;\d+;\d+M)$/.test(data)) return false;
       const count = repeat;
       repeat = 0;
+      options.onSteps?.(count * Math.sign(replay.deltaY));
       options.onInput(data.repeat(count));
       return true;
     },

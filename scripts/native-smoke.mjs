@@ -224,6 +224,11 @@ try {
   assert.equal(updatedQuestions.length, 2, "new native questions must appear incrementally");
   assert.equal(updatedQuestions[0].id, questionId, "question IDs must survive incremental reads");
   assert.equal(updatedQuestions[1].text, "第二条中文问题\n还有第二行。");
+  await appendFile(threads[0].path, JSON.stringify({ type: "event_msg", payload: { type: "task_complete", last_agent_message: "Private test reply\n中文" } }) + "\n");
+  const indexed = await request(`/api/sessions/${task.id}/questions`);
+  assert.equal(indexed.questions[0].replySize, undefined);
+  assert.deepEqual(indexed.questions[1].replySize, { lines: 2, cells: 22 });
+  assert.ok(!JSON.stringify(indexed).includes("Private test reply"), "scroll estimates must never return reply text");
   await writeFile(threads[0].path, `${JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "重写" } })}\n`);
   assert.equal((await request(`/api/sessions/${task.id}/questions`)).questions[0].text, "重写", "truncated session history must reset the index");
   a.socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data: "AW_HISTORY\r" }));

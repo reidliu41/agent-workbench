@@ -588,6 +588,12 @@ export interface UpdateSessionRequest {
   title?: string;
 }
 
+export interface StudyNote {
+  path: string;
+  text: string;
+  revision: string | null;
+}
+
 export interface SessionFileContentResponse {
   content: string;
   encoding: "binary" | "utf8";
@@ -922,6 +928,8 @@ export interface SessionQuestion {
   id: string;
   text: string;
   createdAt?: string;
+  /** Optional dimensions of the final reply, for fullscreen scroll estimates. */
+  replySize?: { lines: number; cells: number };
 }
 
 export interface SessionQuestionListResponse {

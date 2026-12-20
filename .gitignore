@@ -77,6 +77,10 @@ id_ed25519*
 
 # Local agent state, histories, user settings, and runtime data.
 .agent-workbench/
+# Per-session Markdown when the AW store is placed in a checkout.
+notes/codex/
+notes/claude/
+notes/opencode/
 .codex/
 .claude/
 .opencode/

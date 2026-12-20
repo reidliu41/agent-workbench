@@ -172,7 +172,9 @@ if (args.includes("--version")) {
         if ((button & 0x40) !== 0) scrollOffset = Math.max(0, Math.min(9000, scrollOffset + (button & 1 ? 1 : -1)));
         else if (button === 0 && Number(match[2]) === 2) scrollExpanded = !scrollExpanded;
       }
-      if (data.includes("\x1b[1;5F") || data === "\x1b") scrollOffset = 9000;
+      // The PTY can deliver a flushed wheel batch and the following Escape
+      // in one read. Only an Escape after the wheel events returns to latest.
+      if (data.endsWith("\x1b[1;5F") || data.endsWith("\x1b")) scrollOffset = 9000;
       scrollDraft += data.replace(/\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[\d;]*[A-Za-z]|\x1bO[A-Z]|\x1b/g, "");
       drawScrollBenchmark();
       return;

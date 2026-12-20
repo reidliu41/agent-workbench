@@ -35,9 +35,9 @@ Prompts and saved commands each support **Pin to top**. In Prompts, the small pi
 
 ![Agent CLI and Shell with fictional test content](docs/assets/home-preview.png)
 
-### Learn
+### Study
 
-Open **Learn** in a session, choose **Quick**, and ask “What is an AI agent?” Click **Teach me** to follow a three-step whiteboard lesson and try the quiz.
+Open **Study → Learn** in a session, choose **Quick**, and ask “What is an AI agent?” Click **Teach me** to follow a three-step whiteboard lesson and try the quiz.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/learn-agent.webp">
@@ -289,6 +289,8 @@ Claude sessions support the Board, Stacks, dependencies, tags, Workbench names/i
 
 Hover over Questions to open the session's question index. It stays open while the pointer is over the list or a full-question preview, and collapses after leaving. Keyboard and touch controls remain available.
 
+On desktop, drag the thin scrollbar at the right of each session or click the track to page through history. Hover to see your position. Standard terminal scrollback shows the remaining row count. Fullscreen Codex uses the pinned question and reply lengths to estimate progress (`≈`). If the question is ambiguous or the index is unavailable, the percentage stays hidden.
+
 **Compare sessions on desktop.** Open a session, then drag another sidebar card onto the workspace or choose **Open to the right** from its menu. Repeat to add equal-width panes. Click a pane to select it. A normal sidebar click replaces the selected pane or focuses the session if it is already open. Use **×** beside a pane’s menu to close just that view. The CLI keeps running. Reloading the same tab restores the layout, and sharing the link opens only the selected session.
 
 Sidebar and Board cards start collapsed to their titles. The compact button beside Refresh in the sidebar and the one before Tags on the Board independently expand or collapse all cards. Use **Expand card / Collapse card** in a card's three-dot or right-click menu for individual exceptions. Preferences stay in the current browser, separately for each view and CLI. Expanded Board cards and Graph nodes show the native session's last update time in the same local format as the sidebar; hover the time for its full date and timezone.
@@ -396,16 +398,24 @@ This requires a running **Codex CLI** session using **Auto**, a shared daemon su
 </details>
 
 <details>
-<summary>Learn · visual walkthroughs in a session</summary>
+<summary>Study · visual lessons and Markdown notes</summary>
 
-Open **Learn** beside **Shell** in a Codex, Claude Code or OpenCode session. On mobile open **Tools → Learn**. **Try offline** plays a KV Cache example without sending anything.
+Open **Study** beside **Shell** in a Codex, Claude Code or OpenCode session. Hover or click on desktop. On mobile, tap **Tools → Study**.
+
+**Notes** opens the session's Markdown file in **Preview**. Choose **Edit** to write or **Raw** to read and copy the source. Changes save automatically on the Workbench host. Wait for **Saved on disk** before closing the browser. Hover over that status to see the file path.
+
+- The default location is `~/.agent-workbench/notes/<backend>/<session-id>.md`. A custom store uses the `notes` folder beside the store file. Back up this folder separately. Each file can hold up to 8 MiB.
+- Open the same session on another device connected to this Workbench to read the saved file. If the file changed while you were editing, copy your draft before reloading from disk.
+- To migrate earlier browser notes, open **Study → Notes** for each session in the original browser at the original Workbench address. A missing file is created automatically. If a different file exists, choose **Append browser note** to keep both. The browser copy remains until the save succeeds.
+
+**Learn** opens the visual lesson panel. **Try offline** plays a KV Cache example without sending anything.
 
 1. Leave the topic blank to illustrate the last discussion or type a topic. In a running Codex **Auto** session, **Teach me**, **Ask session** and **Check drawing** use the same isolated thread request as Side Chat. Your main prompt, transcript and reading position stay intact. This shares the CLI’s model quota. Wait for an outstanding Side Chat answer before sending another question.
 2. Press **Play**. Use **Expand Learn** in the header for a larger board beside the transcript. The board sketches objects, draws arrows and changes values as the explanation reaches each cue. **Next** starts the next line. **Auto** continues until a prediction question or the end. Tap a line to replay it. **Full text** shows the whole step and drawing. Older lessons use label and action matches to estimate cues.
 3. **Voice** uses a local voice and remembers your selection for that language. The default speed is 0.85×, adjustable from 0.5× to 2×. Narration follows speech boundaries where supported. Other voices use estimated timing until the utterance ends. Text works without speech.
 4. Drag the paper to pan, use **Fit** to see visited steps and questions, or **Follow** to track the narration. Select a character or arrow to pause and ask about it. Follow-ups appear below their original step. **Resume** returns to the line and word where you stopped.
 5. Drag a character, choose a color or use **Pen** to mark the drawing. **Edit drawing** lets you change values, nodes and arrows. **Check drawing** asks for a review. Questions include the selected object, layout and a sample of recent pen strokes. Add text to explain what the marks mean. A multiple-choice question pauses automatic playback until you continue.
-6. The library saves lessons, notes and progress locally in this browser for this session. **Notes & lesson options** exports the current illustrated lesson and notes as an offline HTML file or deletes the browser copy. Check for private content before sharing. Deleting the copy leaves the CLI conversation intact.
+6. The library saves lessons, step annotations and progress locally in this browser for this session. **Notes & lesson options** exports the current illustrated lesson and annotations as an offline HTML file or deletes the browser copy. Check for private content before sharing. Deleting the copy leaves the CLI conversation and Study Markdown file intact.
 
 **Depth** is saved per session. **Quick** requests a short overview. **Guided** covers foundations and a worked example in two chapters. **Deep dive** is the default. It adds a chapter on how the mechanism works and a final chapter on limitations and practice. Each chapter requests two illustrated steps. Use **Next chapter** to continue on the same board. Each new chapter uses one CLI request with the original topic and a bounded recap. A follow-up uses the selected depth for a single answer without changing the parent course.
 
