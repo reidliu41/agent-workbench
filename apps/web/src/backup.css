@@ -1,0 +1,45 @@
+.settings-main .backup-settings header,
+.backup-settings .backup-help {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.backup-settings h3,
+.backup-settings header button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.backup-settings p { margin: 8px 0 4px; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.backup-settings small { color: var(--aw-muted); line-height: 1.5; }
+.backup-settings strong { color: var(--aw-text); }
+.backup-settings code { color: var(--aw-mint); }
+.backup-help { margin-top: 10px; }
+.backup-help small { flex: 1 1 220px; }
+.backup-settings [role="status"] { color: var(--aw-mint); }
+.backup-settings [role="alert"] { color: #ffaea6; }
+
+.backup-progress > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.backup-progress {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--aw-field);
+  border: 1px solid var(--aw-divider);
+  border-radius: 8px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.backup-progress strong + strong { color: var(--aw-accent); }
+.backup-progress progress { width: 100%; height: 10px; accent-color: var(--aw-accent); }
+.backup-progress > div:empty { display: none; }

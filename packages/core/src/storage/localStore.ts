@@ -11,6 +11,7 @@ import type {
   Project,
   SessionSnapshot,
   SessionBoardState,
+  BoardSession,
   MoveSessionBoardRequest,
   SessionCustomization,
   SessionLaunch,
@@ -76,7 +77,7 @@ export interface WorkbenchStore {
   upsertTask(task: Task): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
   getSessionBoard(backendId: string): Promise<SessionBoardState>;
-  moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState>;
+  moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly BoardSession[]): Promise<SessionBoardState>;
   getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>>;
   getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined>;
   updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization>;
@@ -261,9 +262,9 @@ export class LocalStore implements WorkbenchStore {
     return (await this.read()).sessionBoards[backendId] ?? { todo: [], doing: [], done: [] };
   }
 
-  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState> {
+  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly BoardSession[]): Promise<SessionBoardState> {
     return this.mutate((data) => {
-      const board = moveSessionOnBoard(data.sessionBoards[move.backendId] ?? { todo: [], doing: [], done: [] }, sessionIds, move);
+      const board = moveSessionOnBoard(data.sessionBoards[move.backendId] ?? { todo: [], doing: [], done: [] }, sessions, move);
       data.sessionBoards[move.backendId] = board;
       return board;
     });

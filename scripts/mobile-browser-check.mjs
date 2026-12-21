@@ -264,6 +264,11 @@ try {
   await fits(".new-native-session-dialog");
   const launchToggle = ".new-session-connection", folder = '[aria-label="Folder path"]';
   await visible(phone, launchToggle + '[aria-expanded="false"]');
+  await visible(phone, '.new-session-board[aria-expanded="false"]');
+  await phone.tap(".new-session-board");
+  await phone.tap('[aria-label="Board column"] button:nth-child(2)');
+  await phone.tap(".new-session-board");
+  assert.equal(await phone.$eval(".new-session-board span", el => el.textContent), "Doing");
   await visible(phone, '.new-session-folder-list[aria-busy="false"]');
   assert.deepEqual(await phone.$$eval(".new-session-targets label", labels => labels.map(el => el.textContent.trim())), ["Open in new tab"]);
   assert.equal(await phone.$eval(folder, input => document.activeElement === input), false);

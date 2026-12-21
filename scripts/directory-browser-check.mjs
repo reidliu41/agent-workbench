@@ -81,7 +81,7 @@ try {
   assert.equal(await page.$eval(`${folders} mark`, (element) => element.textContent), "alpha");
   await button("Create session");
   await page.waitForFunction(() => document.querySelector('.new-native-session-dialog [role="alert"]'));
-  assert.deepEqual(creations, [{ backendId: "codex", cwd: join(project, "alpha") }]);
+  assert.deepEqual(creations, [{ backendId: "codex", cwd: join(project, "alpha"), launch: { network: "auto" }, saveDefault: false }]);
 
   phase = "trailing separator, Up and relative paths";
   await fill(join(project, "alpha") + "/"); await names(["child"]);

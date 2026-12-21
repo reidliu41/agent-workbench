@@ -1265,13 +1265,13 @@ export class WorkbenchOrchestrator {
 
   async getSessionBoard(backendId: string): Promise<SessionBoardState> {
     const { sessions } = await this.listNativeSessions(backendId);
-    return populateSessionBoard(await this.options.store.getSessionBoard(backendId), sessions.map((session) => session.id));
+    return populateSessionBoard(await this.options.store.getSessionBoard(backendId), sessions);
   }
 
   async moveSessionOnBoard(move: MoveSessionBoardRequest): Promise<SessionBoardState> {
     const { sessions } = await this.listNativeSessions(move.backendId);
     if (!sessions.some((session) => session.id === move.sessionId)) throw new Error("Session not found in this agent's catalog.");
-    return this.options.store.moveSessionOnBoard(move, sessions.map((session) => session.id));
+    return this.options.store.moveSessionOnBoard(move, sessions);
   }
 
   async updateSessionNotes(taskId: string, notes: string): Promise<Task> {

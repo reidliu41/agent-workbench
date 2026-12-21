@@ -1,6 +1,14 @@
 export * from "./mix.js";
 export * from "./sideChat.js";
 export * from "./capture.js";
+export type BackupProgress = {
+  stage: "scan" | "database" | "compress" | "finalize";
+  source: string;
+  files: number;
+  totalFiles: number;
+  bytes: number;
+  totalBytes: number;
+};
 export { TERMINAL_SCROLLBACK, TERMINAL_THEME } from "./terminal.js";
 export { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, stackUsesStepOrder, matchesSessionTags, SessionGraphError } from "./sessionGraph.js";
 export type { SessionStack, SessionDependency, SessionGraphPosition, SessionGraphState, SessionGraphOperation, UpdateSessionGraphRequest, SessionTag } from "./sessionGraph.js";
@@ -11,7 +19,7 @@ export type { SkillBackendId, SkillScope, SkillLocation, NativeSkill, SkillLibra
 export { cleanQuestionText } from "./questions.js";
 export { SEARCH_QUERY_LIMIT, searchTerms, matchesSearch } from "./search.js";
 export { SESSION_BOARD_COLUMNS, populateSessionBoard, moveSessionOnBoard } from "./sessionBoard.js";
-export type { SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";
+export type { BoardSession, SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";
 export { SESSION_ICONS, mergeSessionCustomization } from "./sessionCustomization.js";
 export type { SessionCustomization, UpdateSessionCustomizationRequest, SessionLaunch, LaunchOptions } from "./sessionCustomization.js";
 export { SHELL_SELECTION_LIMIT } from "./shellSelection.js";

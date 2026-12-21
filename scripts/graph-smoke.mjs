@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { emptySessionGraph, updateSessionGraph, matchesSessionTags } from "../packages/protocol/src/sessionGraph.ts";
+import { populateSessionBoard, moveSessionOnBoard } from "../packages/protocol/src/sessionBoard.ts";
 import { LocalStore } from "../packages/core/src/storage/localStore.ts";
 import { SqliteStore } from "../packages/core/src/storage/sqliteStore.ts";
 import { createWorkbenchServer } from "../apps/server/src/index.ts";
@@ -16,6 +17,20 @@ const apply = (graph, operation) => updateSessionGraph(graph, operation, ids, gr
 let server;
 const environment = Object.fromEntries(["CODEX_HOME", "CODEX_CLI_COMMAND", "AGENT_WORKBENCH_TEST_CODEX_STATE"].map((key) => [key, process.env[key]]));
 try {
+  // Older saves captured the entire To do list whenever any card moved.
+  const legacy = { todo: ["old", "active"], doing: ["b", "a"], done: ["d", "c"] };
+  const recent = ["new", "active", "a", "b", "c", "d", "old"].map((id, index) =>
+    ({ id, lastUpdated: new Date(Date.parse(now) - index * 1000).toISOString() }));
+  const sorted = populateSessionBoard(legacy, recent);
+  assert.deepEqual(sorted, { ...legacy, todo: ["new", "active", "old"] });
+  const ordered = moveSessionOnBoard(legacy, recent, { sessionId: "old", column: "todo", beforeSessionId: "new" });
+  assert.deepEqual(populateSessionBoard(ordered, recent).todo, ["old", "new", "active"]);
+  const updated = { id: "active", lastUpdated: new Date(Date.parse(ordered.todoOrderedAt) + 1000).toISOString() };
+  const refreshed = populateSessionBoard(ordered, [updated, ...recent.filter(item => item.id !== updated.id)]);
+  assert.deepEqual(refreshed, { ...ordered, todo: ["active", "old", "new"] });
+  assert.deepEqual(populateSessionBoard(refreshed, [{ ...updated, id: "next" }]).todo, ["next", "active", "old", "new"]);
+  assert.deepEqual(legacy.todo, ["old", "active"], "display sorting never mutates stored data");
+
   let graph = apply(emptySessionGraph(), { type: "stack.create", name: " Backend ", sessionIds: ids.slice(0, 3) });
   const backend = graph.stacks[0].id;
   assert.equal(graph.stacks[0].name, "Backend");

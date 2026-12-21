@@ -22,6 +22,7 @@ import { SHELL_SELECTION_LIMIT, VOICE_WINDOW_MS, type ShellSelectionTarget, type
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { readLessonReply } from "./learnReplies.js";
 import { registerStudyNotes } from "./studyNotes.js";
+import { registerBackups } from "./backups.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
 import { registerCaptures } from "./captures.js";
@@ -153,13 +154,17 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (!request.url.startsWith("/api/")) {
       return;
     }
+    if (isBackupDownload(request)) return;
     await requireToken(request, reply, token);
   });
+
+  // Authenticate before accepting the larger browser library body.
+  const isBackupDownload = registerBackups(app, store.path, (request, reply) => requireToken(request, reply, token));
 
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { mix: 1, learn: 1, studyNotes: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
+    features: { backup: 1, backupProgress: 1, mix: 1, learn: 1, studyNotes: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
     storagePath: store.path,
   }));
 

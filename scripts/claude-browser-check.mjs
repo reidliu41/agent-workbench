@@ -121,6 +121,9 @@ try {
   const launch = { network: 'direct' };
   assert.deepEqual((await api('/api/native-sessions/launch-options?backendId=claude&sessionId=' + newId)).launch, launch);
   await page.click('[aria-label="New session"]');
+  await page.waitForSelector('.new-session-connection[aria-expanded=false]');
+  assert.match(await page.$eval('.new-session-connection', e => e.textContent), /direct/i);
+  await page.click('.new-session-connection');
   await page.waitForSelector('.new-native-session-dialog .network-buttons');
   assert.equal(await page.$eval('.network-buttons [aria-pressed=true]', e => e.textContent), 'Direct');
   assert.equal(await page.$('.new-native-session-dialog .session-model'), null);

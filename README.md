@@ -327,6 +327,10 @@ Voice requires HTTPS or localhost, a microphone, a local English speaking voice 
 <details>
 <summary>Create and rename sessions</summary>
 
+**Connection** and **Board** start collapsed. The connection starts on **Auto** unless you saved a different default for that CLI. Each new session starts in **To do** unless you choose **Doing** or **Done** under **Board**.
+
+**To do** lists recently updated sessions first, with pinned cards at the top. Drag cards to arrange them manually. New activity moves a card up while the remaining cards keep their order. **Doing** and **Done** keep their saved order.
+
 Choose the connection in **New session** or the session menu under **Connection** for Claude Code and **Connection & model** for Codex and OpenCode. **Auto** uses the AW environment and keeps the CLI’s normal server behavior. **Proxy** requires a configured proxy. **Direct** clears proxy environment variables for the CLI. Explicit connection choices use separate Codex and OpenCode processes so an existing shared server cannot override the choice. The project Shell keeps its own environment.
 
 Claude Code always uses its native configuration. Codex accepts an optional model ID and OpenCode accepts an optional `provider/model` value. Leave those fields blank for CLI defaults. A saved OpenCode conversation can retain its own model. **Save as default** applies these settings to future sessions of that CLI. A native conversation linked to Mix inherits its member settings until you save a separate choice. Editing a running session takes effect on its next launch. Use **Stop** and **Resume** when it is safe to interrupt the current process.
@@ -404,7 +408,7 @@ Open **Study** beside **Shell** in a Codex, Claude Code or OpenCode session. Hov
 
 **Notes** opens the session's Markdown file in **Preview**. Choose **Edit** to write or **Raw** to read and copy the source. Changes save automatically on the Workbench host. Wait for **Saved on disk** before closing the browser. Hover over that status to see the file path.
 
-- The default location is `~/.agent-workbench/notes/<backend>/<session-id>.md`. A custom store uses the `notes` folder beside the store file. Back up this folder separately. Each file can hold up to 8 MiB.
+- The default location is `~/.agent-workbench/notes/<backend>/<session-id>.md`. A custom store uses the `notes` folder beside the store file. Settings → Backup includes these files. Each file can hold up to 8 MiB.
 - Open the same session on another device connected to this Workbench to read the saved file. If the file changed while you were editing, copy your draft before reloading from disk.
 - To migrate earlier browser notes, open **Study → Notes** for each session in the original browser at the original Workbench address. A missing file is created automatically. If a different file exists, choose **Append browser note** to keep both. The browser copy remains until the save succeeds.
 
@@ -614,6 +618,20 @@ Additional legacy backend checks are available through `npm run smoke`.
 - `packages/adapters`: coding-agent backend integrations.
 
 Workbench metadata, including personal prompts, Stacks, dependencies, node layouts and tags, is stored in `~/.agent-workbench/store.json`. The local store, its backups, and private prompt, graph and tag exports are excluded by `.gitignore` when saved inside the repository. Codex remains responsible for its own session history. Terminal screen state is held in memory while the gateway is running; after a gateway restart, selecting a session resumes it through Codex again.
+
+<details>
+<summary>Download and restore a private backup</summary>
+
+Save pending edits and let active tasks finish for the most consistent snapshot. Click **Settings → Backup → Download backup**. On supported browsers over HTTPS or localhost, choose a file name and folder on the device running the browser. Cancelling the picker leaves the backup unstarted. The suggested name starts with the selected agent and uses the browser’s local time down to the second, for example `codex-2026-12-20-07-14-08.tar.gz`. Each download covers **all supported agents** on this Workbench machine.
+
+- The archive includes Workbench metadata, prompts, shell commands, boards, graphs, Mix, Markdown notes, captures, saved Codex and Claude Code transcripts, OpenCode session data and personal `SKILL.md` files. Learn lessons and selected preferences come from this browser at this address. That browser data goes to your Workbench gateway for packaging.
+- Dedicated login and configuration files, project folders, running terminals and unsaved drafts are excluded. The archive is **unencrypted**. Messages, images and commands may contain sensitive information. Use a trusted connection and store the file privately.
+- If the browser cannot open a system save dialog, as on a plain HTTP LAN address, the same click downloads the finished archive using the browser’s download settings.
+- The progress bar shows bytes processed during compression. You can cancel or return to Settings in the same tab. For browser-managed downloads, follow the transfer in your browser’s downloads list.
+- Workbench creates the archive in a private temporary directory on demand. Allow space for the compressed file and a database snapshot. The download is single-use. Workbench removes temporary files after the transfer or if the download is left unclaimed for two minutes.
+- Extract in a new, private directory. Read **`RESTORE.md`** and check **`manifest.json`** before replacing any files. Restore server files with AW and the affected CLIs stopped. The optional SQL scripts are for matching, freshly initialized CLI databases. **Restore browser data** accepts the extracted `browser.json` file and only adds missing browser entries.
+
+</details>
 
 Local state, credentials, environment files, logs, browser profiles, test reports, screenshots, dependencies, and build output are excluded from Git. Keep custom runtime data under `.agent-workbench/` or `data/` when storing it inside the checkout, and use sanitized `.env.example` templates for shared configuration. Private screenshots and exports are excluded from the npm package. Existing Git history is unaffected by ignore rules.
 

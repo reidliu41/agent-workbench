@@ -400,6 +400,18 @@ button.session-actions-button > svg { height: 18px; width: 18px; }
 .new-native-session-dialog > header { align-items: center; display: flex; gap: 12px; justify-content: space-between; }
 .new-native-session-dialog h2 { font-size: 22px; }
 .new-native-session-dialog header p { font-size: 13px; }
+.new-session-options { display: grid; flex: none; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.new-session-toggle {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  font-size: 13px; white-space: nowrap; min-width: 0;
+}
+.new-session-toggle span {
+  margin-left: auto; color: var(--aw-mint); font-weight: 500; overflow: hidden; text-overflow: ellipsis;
+}
+.new-session-toggle span::first-letter { text-transform: uppercase; }
+.new-session-toggle svg { flex: none; width: 16px; height: 16px; }
+.new-session-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.new-session-options > .network-buttons button { flex: 1; min-height: 30px; }
 .network-buttons { display: flex; gap: 3px; background: var(--aw-background); padding: 3px; border: 1px solid var(--aw-divider); border-radius: 8px; }
 .network-buttons button.secondary { min-height: 24px; padding: 3px 10px; background: transparent; border-color: transparent; color: var(--aw-muted); font-size: 12px; }
 .network-buttons button.secondary:hover { color: var(--aw-text); background: var(--aw-hover); }

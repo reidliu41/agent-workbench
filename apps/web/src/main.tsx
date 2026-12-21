@@ -44,6 +44,7 @@ import "./sessionPanes.css";
 const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
 const SessionGraph = React.lazy(() => import("./SessionGraph"));
 const CapturePanel = React.lazy(() => import("./CapturePanel"));
+const BackupSettings = React.lazy(() => import("./BackupSettings"));
 
 const token = getToken();
 if (mobile) prepareMobile();
@@ -285,7 +286,7 @@ function App(): React.JSX.Element {
     if (split && view === "session") revealOpenPane(session.id);
   }
 
-  async function createSession({ cwd, name, settings, launch, openInNewTab, openToRight }: NewSessionOptions): Promise<void> {
+  async function createSession({ cwd, name, settings, launch, column, openInNewTab, openToRight }: NewSessionOptions): Promise<void> {
     if (creatingRef.current) return;
     creatingRef.current = true;
     const sourceEntry = navigation.getEntryId();
@@ -298,15 +299,25 @@ function App(): React.JSX.Element {
         method: "POST", body: JSON.stringify({ backendId, cwd, ...(mix ? { title: name, mix: settings } : launch) }),
       });
       let customization: SessionCustomization | undefined = launch && { launch: launch.launch };
-      let nameError: string | undefined;
+      const warnings: string[] = [];
+      const id = task.agentSessionId ?? task.id;
       if (name && !mix) {
         try {
           customization = await api<SessionCustomization>("/api/native-sessions/customization", {
-            method: "PATCH", body: JSON.stringify({ backendId: task.backendId, sessionId: task.agentSessionId ?? task.id, name }),
+            method: "PATCH", body: JSON.stringify({ backendId: task.backendId, sessionId: id, name }),
           });
           listVersion.current++;
         } catch (failure) {
-          nameError = `Session created, but its name could not be saved. Use Rename to try again. ${failure instanceof Error ? failure.message : String(failure)}`;
+          warnings.push(`Session created, but its name could not be saved. Use Rename to try again. ${failure instanceof Error ? failure.message : String(failure)}`);
+        }
+      }
+      // To do is implicit. Only explicit placements need a board write.
+      if (column !== "todo") {
+        try {
+          await moveSessionBoard({ backendId: task.backendId, sessionId: id, column });
+        } catch {
+          // The session already exists. Retrying creation would duplicate it.
+          warnings.push("Session created, but its column could not be confirmed. Check Board to move it.");
         }
       }
       if (navigation.getEntryId() !== sourceEntry) return;
@@ -314,7 +325,7 @@ function App(): React.JSX.Element {
       const session: NativeCliSession = {
         backendId: backendId as NativeCliBackendId,
         backendName: backends.find((backend) => backend.id === backendId)?.name ?? "Codex CLI",
-        id: task.agentSessionId ?? task.id,
+        id,
         taskId: task.id,
         cwd: task.worktreePath ?? cwd,
         displayName: customization?.name || task.title,
@@ -327,16 +338,17 @@ function App(): React.JSX.Element {
       };
       setSessions((current) => [session, ...current.filter(item => item.id !== session.id && item.taskId !== task.id)]);
       if (!openInNewTab || openToRight) {
-        setCreationWarning(nameError ? { backendId: task.backendId, sessionId: session.id, message: nameError } : undefined);
+        setCreationWarning(warnings.length ? { backendId: task.backendId, sessionId: session.id, message: warnings.join(" ") } : undefined);
         layout.select(session.id, openToRight, { session, task });
       }
       if (tab) {
         const opened = tab.open(session);
         tab = undefined;
         if (!openToRight && !opened) setError("Session created. The new tab was closed or changed. Open the session from Sessions.");
-        else if (!openToRight && nameError) setError(nameError);
+        else if (!openToRight && warnings.length) setError(warnings.join(" "));
       }
-      void refreshSessions(true, true);
+      // An explicit move already loaded the catalog to verify the new session.
+      void refreshSessions(column === "todo" || warnings.length > 0, true);
     } finally {
       tab?.close();
       creatingRef.current = false;
@@ -476,7 +488,7 @@ function App(): React.JSX.Element {
         {error ? <div className="error" role="alert">{error}</div> : null}
         {view === "session" && creationWarning?.backendId === backendId && creationWarning.sessionId === sessionId ? <div className="error" role="alert">{creationWarning.message}</div> : null}
         {view === "settings" ? (
-          <SettingsWorkspace backends={backends} config={runtimeConfig} doctor={doctor} doctorRunning={doctorRunning} onRefresh={() => void refreshSettings()} />
+          <SettingsWorkspace agent={backendId} backends={backends} config={runtimeConfig} doctor={doctor} doctorRunning={doctorRunning} onRefresh={() => void refreshSettings()} />
         ) : null}
         {view === "board" ? <SessionBoard backendId={backendId} backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId}
           key={backendId} loading={loading || !catalogLoaded} onLoad={loadSessionBoard} onMove={moveSessionBoard} onOpen={(session) => void openSession(session)} onSessionMenu={showSessionMenu} sessions={boardSessions} cardDetails={boardCards}
@@ -544,12 +556,14 @@ function App(): React.JSX.Element {
 
 
 function SettingsWorkspace({
+  agent,
   backends,
   config,
   doctor,
   doctorRunning,
   onRefresh,
 }: {
+  agent: string;
   backends: BackendStatus[];
   config?: RuntimeConfigResponse;
   doctor?: SystemDoctorResponse;
@@ -592,6 +606,7 @@ function SettingsWorkspace({
           <p className="empty">Refresh to load runtime configuration.</p>
         )}
 
+        <React.Suspense fallback={null}><BackupSettings enabled={features.backup === 1} live={features.backupProgress === 1} agent={agent} token={token} /></React.Suspense>
         <VoiceSettings features={features} />
         {features.capture === 1 && <React.Suspense fallback={null}><CapturePanel token={token} /></React.Suspense>}
         {config ? (

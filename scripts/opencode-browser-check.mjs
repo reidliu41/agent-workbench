@@ -78,11 +78,15 @@ try {
   await page.screenshot({path:'/tmp/aw-opencode-graph.png'});
   phase='new named session uses the selected folder';
   await page.click('[aria-label="New session"]');await page.waitForSelector('[aria-label="Session name"]');
+  await page.waitForSelector('.new-session-connection[aria-expanded="false"]');
+  await page.click('.new-session-board[aria-expanded="false"]');
+  await page.click('[aria-label="Board column"] button:last-child');
   await fill('[aria-label="Session name"]','Fictional OpenCode task');await fill('[aria-label="Folder path"]',second+'/');
   await page.waitForFunction(path=>document.querySelector('.new-native-session-dialog footer small')?.textContent===path&&!document.querySelector('.new-native-session-dialog footer button:last-child')?.disabled,{},second);
   await page.click('.new-native-session-dialog footer button:last-child');await page.waitForSelector('.new-native-session-dialog',{hidden:true});
   await page.waitForFunction(()=>document.querySelector('.native-session-heading h2')?.textContent==='Fictional OpenCode task'&&document.querySelector('.native-agent-controls .terminal-status')?.textContent==='running');
   const createdId=await page.$eval('.native-session-heading code',el=>el.textContent);assert.match(createdId,/^ses_[a-zA-Z0-9]+$/);
+  assert.ok((await api('/api/session-board?backendId=opencode')).done.includes(createdId));
   for(let n=0;n<100&&!(await events()).some(event=>event.kind==='start'&&event.id===createdId);n++)await delay(25);
   const created=(await events()).find(event=>event.kind==='start'&&event.id===createdId);assert.ok(created);assert.equal(created.cwd,second);assert.deepEqual(created.args,['-s',createdId]);
   const beforeReload=await starts();await page.reload({waitUntil:'networkidle0'});await page.waitForSelector(row(createdId));

@@ -1,18 +1,30 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { defaultMixSettings, type MixMemberOptions, type MixSettings, type DirectoryBrowserResponse } from "@agent-workbench/protocol";
+import { defaultMixSettings, SESSION_BOARD_COLUMNS, type SessionBoardColumn, type MixMemberOptions, type MixSettings, type DirectoryBrowserResponse } from "@agent-workbench/protocol";
 import { directorySearch, matchingDirectories, sameDirectoryPath } from "./directorySearch";
 import { useLaunchFields, type LaunchPatch, type LoadLaunchOptions } from "./SessionLaunchFields";
 import { FavoriteFolders } from "./FavoriteFolders";
 import { mobile } from "./mobile";
 
 const MixMembers = React.lazy(() => import("./MixMembers").then(module => ({ default: module.MixMembers })));
+const boardLabels = { todo: "To do", doing: "Doing", done: "Done" };
+
+function OptionToggle({ name, label, value, expanded, disabled, toggle }: {
+  name: string; label: string; value: string; expanded: boolean; disabled: boolean; toggle: () => void;
+}) {
+  return <button type="button" className={`secondary new-session-toggle new-session-${name}`}
+    aria-expanded={expanded} disabled={disabled} onClick={toggle}>
+    {label}<span>{value}</span>
+    <svg aria-hidden="true" fill="none" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" /></svg>
+  </button>;
+}
 
 export interface NewSessionOptions {
   cwd: string;
   name?: string;
   settings?: MixSettings;
   launch?: LaunchPatch;
+  column: SessionBoardColumn;
   openInNewTab: boolean;
   openToRight: boolean;
 }
@@ -31,7 +43,9 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
   const mix = !!loadMixOptions;
   const launch = useLaunchFields(loadLaunchOptions, mix ? undefined : backendId, creating);
   const [showLaunch, setShowLaunch] = useState(false);
-  const connection = mobile ? launch.patch?.launch : undefined;
+  const connection = launch.patch?.launch;
+  const [showBoard, setShowBoard] = useState(false);
+  const [column, setColumn] = useState<SessionBoardColumn>("todo");
   const [directory, setDirectory] = useState<DirectoryBrowserResponse>();
   const [options, setOptions] = useState<MixMemberOptions>();
   const [path, setPath] = useState("");
@@ -163,7 +177,7 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
     try {
       await onCreate({
         cwd: selected, name: customName && customName !== "New session" ? customName : undefined,
-        settings, launch: launch.patch, openInNewTab, openToRight: canSplit && openToRight,
+        settings, launch: launch.patch, column, openInNewTab, openToRight: canSplit && openToRight,
       });
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
   }
@@ -182,15 +196,20 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
         }}>
         <header><div><h2 id="new-native-session-title">{mix ? "New Mix" : "New session"}</h2><p>{choosingMembers ? "Choose who joins the discussion." : mobile ? backendName : `Choose a folder for ${backendName}.`}</p></div><button aria-label="Close" className="secondary compact-button" disabled={creating} onClick={onClose} type="button">×</button></header>
         <label className="new-session-name"><span>Session name</span><input aria-label="Session name" autoComplete="off" disabled={creating} maxLength={200} onChange={(event) => setName(event.target.value)} placeholder="New session" value={name} /></label>
-        {connection ? <>
-          <button type="button" className="secondary new-session-connection" aria-expanded={showLaunch}
-            disabled={creating} onClick={() => setShowLaunch(!showLaunch)}>
-            {backendId === "claude" ? "Connection" : "Connection & model"}
-            <span>{launch.blocked ? "Proxy unavailable" : connection.network + (connection.model ? ` · ${connection.model}` : "")}</span>
-            <svg aria-hidden="true" fill="none" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" /></svg>
-          </button>
-          {showLaunch && launch.fields}
-        </> : launch.fields}
+        {!choosingMembers && <div className="new-session-options">
+          {connection ? <>
+            <OptionToggle name="connection" label={backendId === "claude" ? "Connection" : "Connection & model"}
+              value={launch.blocked ? "Proxy unavailable" : connection.network + (connection.model ? ` · ${connection.model}` : "")}
+              expanded={showLaunch} disabled={creating} toggle={() => setShowLaunch(!showLaunch)} />
+            {showLaunch && launch.fields}
+          </> : launch.fields}
+          <OptionToggle name="board" label="Board" value={boardLabels[column]} expanded={showBoard}
+            disabled={creating} toggle={() => setShowBoard(!showBoard)} />
+          {showBoard && <div className="network-buttons" role="group" aria-label="Board column">
+            {SESSION_BOARD_COLUMNS.map(id => <button key={id} className="secondary compact-button" type="button"
+              disabled={creating} aria-pressed={column === id} onClick={() => setColumn(id)}>{boardLabels[id]}</button>)}
+          </div>}
+        </div>}
         {choosingMembers && settings && options ? <React.Suspense fallback={<p>Loading members…</p>}><MixMembers value={settings} options={options} change={setSettings} /></React.Suspense> : <>
         <form className="new-session-path" onSubmit={(event) => { event.preventDefault(); go(); }}>
           <label><span>Folder</span><input aria-label="Folder path" autoComplete="off" autoFocus={!mobile} autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={creating || !initialized.current} ref={inputRef}

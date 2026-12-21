@@ -30,7 +30,7 @@ const dialog = ".new-native-session-dialog", nameInput = '[aria-label="Session n
 const tabOption = ".new-session-targets label:first-child", splitOption = ".new-session-targets label:nth-child(2)";
 const submit = `${dialog} footer button:last-child`;
 const panes = () => page.$$eval(".session-pane", items => items.map(el => [el.dataset.sessionId, el.dataset.active]));
-const errors = [], creations = [], renames = [], directoryReads = [];
+const errors = [], creations = [], renames = [], directoryReads = [], placements = [];
 let phase = "discovery", failCreation = false, failName = false;
 page.on("pageerror", (error) => errors.push(error.message));
 await page.setRequestInterception(true);
@@ -51,6 +51,9 @@ page.on("request", (request) => {
         void request.respond({ status: 503, contentType: "application/json", body: '{"error":"Fictional creation failure."}' }); return;
       }
     }
+  }
+  if (request.method() === "PATCH" && url.pathname === "/api/session-board") {
+    placements.push(JSON.parse(request.postData()));
   }
   if (request.method() === "PATCH" && url.pathname === "/api/native-sessions/customization") {
     renames.push(JSON.parse(request.postData()));
@@ -78,6 +81,9 @@ async function open() {
   assert.equal(await value(nameInput), "New session");
   assert.equal(await page.$eval(nameInput, (element) => element.maxLength), 200);
   await page.waitForSelector(`${submit}:not(:disabled)`);
+  assert.match(await page.$eval('.new-session-connection[aria-expanded="false"] span', el => el.textContent), /^auto$/i);
+  assert.equal(await page.$eval('.new-session-board[aria-expanded="false"] span', el => el.textContent), "To do");
+  assert.equal(await page.$('.new-session-options .network-buttons'), null);
   assert.equal(await page.$eval(tabOption, el => el.textContent.trim()), "Open in new tab");
   assert.equal(await page.$(".new-session-targets input:checked"), null);
 }
@@ -131,6 +137,16 @@ try {
   assert.equal(creations.length, 0); assert.equal(renames.length, 0);
   await open(); const reads = directoryReads.length;
   assert.equal(await page.$(splitOption), null, "no split without an open session");
+  await page.click(".new-session-connection");
+  assert.equal(await page.$eval('.session-network [aria-pressed=true]', el => el.textContent), "Auto");
+  await page.click(".new-session-board");
+  const columns = '[aria-label="Board column"] button';
+  assert.deepEqual(await page.$$eval(columns, buttons => buttons.map(b => b.textContent)), ["To do", "Doing", "Done"]);
+  await click(columns, "Doing");
+  await page.click(".new-session-board");
+  assert.equal(await page.$eval(".new-session-board span", el => el.textContent), "Doing");
+  assert.ok(await page.$(".session-launch"), "collapsing Board keeps Connection open");
+  await page.click(".new-session-connection");
   await fill(nameInput, "  Sample task  ");
   assert.equal(directoryReads.length, reads, "editing a name must not browse directories");
   phase = "creation failure preserves editable name";
@@ -146,13 +162,19 @@ try {
   await page.reload({ waitUntil: "networkidle0" }); await title(namedId, "Sample task");
   await page.click('[aria-label="Board"]');
   await page.waitForFunction((id) => document.querySelector(`.session-board-card[data-session-id="${id}"] strong`)?.textContent === "Sample task", {}, namedId);
+  await page.waitForSelector(`[data-column="doing"] .session-board-card[data-session-id="${namedId}"]`);
   await page.click(`.session-board-card[data-session-id="${namedId}"] .session-board-card-open`); await title(namedId, "Sample task");
   await rename(namedId, "Updated sample task"); await page.reload({ waitUntil: "networkidle0" }); await title(namedId, "Updated sample task");
 
   phase = "default and blank keep native naming";
   let patches = renames.length;
-  await open(); await create(); assert.equal(renames.length, patches);
-  await open(); await fill(nameInput, "   "); await create(); assert.equal(renames.length, patches);
+  await open(); await page.click(".new-session-board"); await click(columns, "Done");
+  const done = await create(); assert.equal(renames.length, patches);
+  await open(); await fill(nameInput, "   "); const todo = await create(); assert.equal(renames.length, patches);
+  const board = await api("/api/session-board?backendId=" + backend);
+  assert.ok(board.done.includes(done.agentSessionId ?? done.id));
+  assert.equal(board.todo[0], todo.agentSessionId ?? todo.id);
+  assert.deepEqual(placements.map(move => move.column), ["doing", "done"], "default To do needs no extra request");
   phase = "failed name save keeps one created session and allows Rename";
   await open(); await fill(nameInput, "Unsaved sample task"); failName = true;
   const failed = await create(); const failedId = failed.agentSessionId ?? failed.id;

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { openLibrary } from "./libraryDb";
 import type { Depth } from "./depth";
 import type { Lesson, Request } from "./lesson";
 
@@ -16,12 +17,8 @@ export function useLibrary(task: string) {
     let closed = false, connection: IDBDatabase | undefined;
     const failed = () => { if (!closed) { report(unavailable); loaded(true); } };
     try {
-      const opening = indexedDB.open("aw-learn-v1", 1);
+      const opening = openLibrary();
       opening.onerror = failed;
-      opening.onupgradeneeded = () => {
-        opening.result.createObjectStore("lessons");
-        opening.result.createObjectStore("rooms");
-      };
       opening.onsuccess = () => {
         connection = opening.result;
         if (closed) return connection.close();

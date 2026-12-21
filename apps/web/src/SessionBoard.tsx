@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SESSION_BOARD_COLUMNS, moveSessionOnBoard, populateSessionBoard } from "@agent-workbench/protocol";
 import type { MoveSessionBoardRequest, NativeCliSession, SessionBoardColumn, SessionBoardState, SessionTag, SessionStack } from "@agent-workbench/protocol";
 import { PinIcon, SessionActionButton, type SessionMenuHandler } from "./SessionActions";
@@ -39,8 +39,7 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
   const dragRef = useRef<string | undefined>(undefined);
   const savingRef = useRef(false);
   const revision = useRef(0);
-  const sessionIds = sessions.map((session) => session.id);
-  const signature = JSON.stringify(sessionIds);
+  const signature = useMemo(() => JSON.stringify(sessions.map((session) => session.id)), [sessions]);
   const restored = useRef<string | undefined>(undefined);
 
   useEffect(() => {
@@ -74,9 +73,14 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
     return () => { disposed = true; window.removeEventListener("focus", refresh); };
   }, [backendId, signature, onLoad]);
 
-  const board = populateSessionBoard(saved, sessionIds);
-  const byId = new Map(sessions.map((session) => [session.id, session]));
-  for (const column of SESSION_BOARD_COLUMNS) board[column].sort((left, right) => Number(Boolean(byId.get(right)?.customization?.pinned)) - Number(Boolean(byId.get(left)?.customization?.pinned)));
+  // Drag previews change frequently. Only rebuild the lists on catalog or board changes.
+  const byId = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [sessions]);
+  const board = useMemo(() => {
+    const result = populateSessionBoard(saved, sessions);
+    const pinned = (id: string) => Number(Boolean(byId.get(id)?.customization?.pinned));
+    for (const column of SESSION_BOARD_COLUMNS) result[column].sort((left, right) => pinned(right) - pinned(left));
+    return result;
+  }, [saved, sessions, byId]);
 
   function saveViewport(): void {
     const root = boardRef.current;
@@ -105,7 +109,7 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
     savingRef.current = true;
     setSaving(true);
     setError(undefined);
-    setSaved(moveSessionOnBoard(board, sessionIds, input));
+    setSaved(moveSessionOnBoard(board, sessions, input));
     try {
       const result = await onMove(input);
       if (version === revision.current) setSaved(result);

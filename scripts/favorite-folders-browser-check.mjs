@@ -110,7 +110,7 @@ try {
   assert.deepEqual(creations, []); assert.deepEqual(writes, []);
   await page.click(`${dialog} footer button:last-child`);
   await page.waitForSelector(`${dialog} [role="alert"]`);
-  assert.deepEqual(creations, [{ backendId: backend, cwd: paths[2] }]);
+  assert.deepEqual(creations, [{ backendId: backend, cwd: paths[2], launch: { network: "auto" }, saveDefault: false }]);
   assert.equal(await page.$eval('[aria-label="Session name"]', (element) => element.value), 'Fictional favorite task');
   assert.deepEqual(writes, ['/api/native-sessions/open']);
 

@@ -40,6 +40,8 @@ export async function checkMix({ base, token, project, calls }) {
     assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").some(item => item.name.includes("/Mix"))), false);
     await selectAgent(page, "brainstorm-mix");
     await button(".native-session-empty", "New Mix");
+    await page.click(".new-session-board");
+    await button('[aria-label="Board column"]', "Doing");
     await fill('[aria-label="Session name"]', "Input validation review");
     await fill('[aria-label="Folder path"]', project);
     await button(".new-native-session-dialog", "Next");
@@ -57,6 +59,7 @@ export async function checkMix({ base, token, project, calls }) {
     await button(".mix-model-list", "example-mini");
     assert.equal(await page.$(".mix-edit-row:nth-child(2) .mix-model"), null);
     await button(".new-native-session-dialog", "Back");
+    assert.equal(await page.$eval(".new-session-board span", el => el.textContent), "Doing");
     await button(".new-native-session-dialog", "Next");
     assert.equal(await page.$eval('[aria-label="Member 2 role"]', el => el.value), "Code review");
     assert.equal(await selected(1), "Proxy");
@@ -104,6 +107,8 @@ export async function checkMix({ base, token, project, calls }) {
     await button(".brand-actions", "Board");
     await page.waitForSelector(".session-board-card");
     await page.waitForFunction(() => document.querySelectorAll(".session-board-card").length === 2);
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-column="doing"] .session-board-card strong')]
+      .some(el => el.textContent === "Input validation review"));
     await button(".brand-actions", "Board");
     await page.waitForFunction(() => document.querySelector(".mix-bar span")?.textContent === "Discussion only");
     assert.equal((await calls()).length, initial + 2);
