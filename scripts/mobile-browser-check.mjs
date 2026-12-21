@@ -294,6 +294,11 @@ try {
   await folderSpace(4);
   await shot("folder-keyboard");
   await phone.$eval(folder, input => input.select());
+  await phone.keyboard.sendCharacter(join(project, "new mobile folder"));
+  await phone.waitForFunction(() => document.querySelector('.new-session-folder-list [role="status"]')?.textContent.includes("will be created"));
+  assert.equal(await phone.$eval(".new-native-session-dialog footer button:last-child", button => button.disabled), false);
+  await folderSpace(4);
+  await phone.$eval(folder, input => input.select());
   await phone.keyboard.sendCharacter(project.slice(0, -2));
   await phone.waitForFunction(path => document.querySelector(".new-session-folder")?.title === path, {}, project);
   await phone.tap(".new-session-folder");

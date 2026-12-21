@@ -1,6 +1,6 @@
 // Run through native-smoke.mjs or claude-smoke.mjs; all sessions use temporary mock CLIs.
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
 const { base, token, project, statePath, home, logPath } = JSON.parse(process.argv[2]);
@@ -169,7 +169,13 @@ try {
   phase = "default and blank keep native naming";
   let patches = renames.length;
   await open(); await page.click(".new-session-board"); await click(columns, "Done");
+  const fresh = join(project, "new workspace", "示例");
+  await fill('[aria-label="Folder path"]', "new workspace/示例");
+  await page.waitForSelector('.new-session-folder-list [role="status"]');
+  await assert.rejects(stat(join(project, "new workspace")), { code: "ENOENT" });
   const done = await create(); assert.equal(renames.length, patches);
+  assert.equal(done.worktreePath, fresh);
+  assert.ok((await stat(fresh)).isDirectory());
   await open(); await fill(nameInput, "   "); const todo = await create(); assert.equal(renames.length, patches);
   const board = await api("/api/session-board?backendId=" + backend);
   assert.ok(board.done.includes(done.agentSessionId ?? done.id));

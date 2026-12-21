@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { selectAgent } from "./browser-agent.mjs";
 
@@ -43,9 +44,11 @@ export async function checkMix({ base, token, project, calls }) {
     await page.click(".new-session-board");
     await button('[aria-label="Board column"]', "Doing");
     await fill('[aria-label="Session name"]', "Input validation review");
-    await fill('[aria-label="Folder path"]', project);
+    const newFolder = join(project, "new mix", "workspace");
+    await fill('[aria-label="Folder path"]', newFolder);
     await button(".new-native-session-dialog", "Next");
     await page.waitForSelector(".mix-edit");
+    await assert.rejects(stat(join(project, "new mix")), { code: "ENOENT" });
     assert.equal(await page.$(".mix-edit .mix-banner"), null);
     await fill('[aria-label="Member 1 role"]', "Implementation");
     await fill('[aria-label="Member 2 role"]', "Code review");
@@ -69,6 +72,7 @@ export async function checkMix({ base, token, project, calls }) {
     await shot("new");
     await button(".new-native-session-dialog", "Create Mix");
     await page.waitForSelector(input);
+    assert.ok((await stat(newFolder)).isDirectory());
     await shot("empty");
     assert.equal((await calls()).length, initial);
     await page.focus(input);

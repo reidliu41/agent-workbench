@@ -365,6 +365,10 @@ export class WorkbenchOrchestrator {
   }
 
   async openNativeSession(input: OpenNativeCliSessionRequest): Promise<Task> {
+    if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") throw new Error("Invalid session folder creation flag.");
+    if (input.createCwd && (input.sessionId !== undefined || input.taskId !== undefined || !input.cwd || !isAbsolute(input.cwd))) {
+      throw new Error("Invalid session folder creation request.");
+    }
     if (input.saveDefault !== undefined && (typeof input.saveDefault !== "boolean" || !input.launch)) throw new Error("Invalid session default.");
     if (input.launch !== undefined && (input.sessionId || input.taskId || input.backendId === MIX_BACKEND_ID)) throw new Error("Invalid launch options for an existing session or Mix.");
     if (input.taskId) {
@@ -394,6 +398,19 @@ export class WorkbenchOrchestrator {
     if (backendId === "claude" && input.sessionId && !claude && saved?.agentSessionResumeMode !== "new") throw new Error("Claude session not found. Refresh the session list.");
     if (backendId === "opencode" && input.sessionId && !opencode && saved?.agentSessionResumeMode !== "new") throw new Error("OpenCode session not found. Refresh the session list.");
     const cwd = resolve(native?.cwd ?? claude?.cwd ?? opencode?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
+    if (input.createCwd) {
+      try {
+        await mkdir(cwd, { recursive: true });
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        const denied = code === "EACCES" || code === "EPERM" || code === "EROFS";
+        const reason = denied ? "Choose a writable location." : code === "EEXIST" || code === "ENOTDIR"
+          ? "A file is in the way. Choose a different folder." : "Check the folder path.";
+        throw Object.assign(new Error(`Cannot create folder ${cwd}. ${reason}`), {
+          code: "SESSION_FOLDER_ERROR", statusCode: denied ? 403 : 400,
+        });
+      }
+    }
     if (!(await stat(cwd)).isDirectory()) throw new Error(`Session directory is not a directory: ${cwd}`);
     const projects = await this.options.store.listProjects();
     const now = new Date().toISOString();

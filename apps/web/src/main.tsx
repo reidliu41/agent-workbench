@@ -169,7 +169,10 @@ function errorMessageFromResponse(text: string, fallback: string): string {
 
 const loadSessionBoard = (backendId: string) => api<SessionBoardState>(`/api/session-board?backendId=${encodeURIComponent(backendId)}`);
 const moveSessionBoard = (move: MoveSessionBoardRequest) => api<SessionBoardState>("/api/session-board", { method: "PATCH", body: JSON.stringify(move) });
-const browseSessionDirectories = (path?: string, signal?: AbortSignal) => api<DirectoryBrowserResponse>(`/api/filesystem/directories${path ? `?path=${encodeURIComponent(path)}` : ""}`, { signal });
+function browseSessionDirectories(path?: string, signal?: AbortSignal, allowMissing = false) {
+  const query = path ? `?path=${encodeURIComponent(path)}${allowMissing ? "&allowMissing=1" : ""}` : "";
+  return api<DirectoryBrowserResponse>(`/api/filesystem/directories${query}`, { signal });
+}
 
 function loadSessionTask(session: NativeCliSession, signal: AbortSignal): Promise<Task> {
   return api<Task>("/api/native-sessions/open", {
@@ -286,7 +289,7 @@ function App(): React.JSX.Element {
     if (split && view === "session") revealOpenPane(session.id);
   }
 
-  async function createSession({ cwd, name, settings, launch, column, openInNewTab, openToRight }: NewSessionOptions): Promise<void> {
+  async function createSession({ cwd, createCwd, name, settings, launch, column, openInNewTab, openToRight }: NewSessionOptions): Promise<void> {
     if (creatingRef.current) return;
     creatingRef.current = true;
     const sourceEntry = navigation.getEntryId();
@@ -296,7 +299,7 @@ function App(): React.JSX.Element {
     try {
       if (openInNewTab) tab = reserveSessionTab();
       const task = await api<Task>("/api/native-sessions/open", {
-        method: "POST", body: JSON.stringify({ backendId, cwd, ...(mix ? { title: name, mix: settings } : launch) }),
+        method: "POST", body: JSON.stringify({ backendId, cwd, createCwd, ...(mix ? { title: name, mix: settings } : launch) }),
       });
       let customization: SessionCustomization | undefined = launch && { launch: launch.launch };
       const warnings: string[] = [];

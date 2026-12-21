@@ -324,6 +324,7 @@ export interface OpenNativeCliSessionRequest {
   sessionId?: string;
   taskId?: string;
   cwd?: string;
+  createCwd?: boolean;
 }
 
 export interface DeleteNativeCliSessionResponse {
@@ -627,6 +628,7 @@ export interface DirectoryBrowserEntry {
 export interface DirectoryBrowserResponse {
   entries: DirectoryBrowserEntry[];
   gitRepository: boolean;
+  missing?: boolean;
   parentPath?: string;
   path: string;
 }

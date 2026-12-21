@@ -329,8 +329,8 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
 
   app.get("/api/filesystem/directories", async (request): Promise<DirectoryBrowserResponse> => {
-    const query = request.query as { path?: string };
-    return browseDirectories(query.path);
+    const query = request.query as { path?: string; allowMissing?: string };
+    return browseDirectories(query.path, query.allowMissing === "1");
   });
 
   app.get("/api/projects", async () => orchestrator.listProjects());
@@ -1263,7 +1263,7 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
-  if (code === "STUDY_NOTE_ERROR" && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
+  if ((code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
   if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
   if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
   if (rawMessage.startsWith("Missing required field:")) {
@@ -2320,12 +2320,15 @@ async function findWebAsset(relativePath: string): Promise<string | undefined> {
   return undefined;
 }
 
-async function browseDirectories(inputPath?: string): Promise<DirectoryBrowserResponse> {
+async function browseDirectories(inputPath?: string, allowMissing = false): Promise<DirectoryBrowserResponse> {
   const directoryPath = resolve(inputPath?.trim() || homedir());
   let dirents;
   try {
     dirents = await readdir(directoryPath, { withFileTypes: true });
   } catch (error) {
+    if (allowMissing && inputPath?.trim() && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { path: directoryPath, parentPath: dirname(directoryPath), entries: [], gitRepository: false, missing: true };
+    }
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot open directory ${directoryPath}: ${message}`);
   }

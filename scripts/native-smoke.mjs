@@ -92,6 +92,19 @@ try {
   const homeFolders = await request("/api/filesystem/directories");
   assert.equal(homeFolders.path, homedir(), "new-session browsing must start in Home when no path is supplied");
   assert.ok(Array.isArray(homeFolders.entries));
+  const missing = join(root, "missing", "new project");
+  const open = "/api/native-sessions/open";
+  const candidate = { backendId: "codex", cwd: missing, createCwd: true };
+  assert.equal((await request(`/api/filesystem/directories?allowMissing=1&path=${encodeURIComponent(missing)}`)).missing, true);
+  await assert.rejects(request(open, { backendId: "codex", cwd: missing }), /ENOENT/);
+  for (const invalid of [{ sessionId: threads[0].id }, { taskId: "old" }, { createCwd: "true" }, { cwd: "relative" }]) {
+    await assert.rejects(request(open, { ...candidate, ...invalid }), /Invalid session folder/);
+  }
+  await assert.rejects(stat(dirname(missing)), { code: "ENOENT" });
+  const file = join(root, "plain-file");
+  await writeFile(file, "keep");
+  await assert.rejects(request(open, { ...candidate, cwd: file }), /Cannot create folder/);
+  assert.equal(await readFile(file, "utf8"), "keep");
   assert.equal(listed.sessions.length, 5, "all session pages must load");
   assert.equal((await events()).filter((event) => event.kind === "tty.start").length, 0, "listing must not start any CLI");
   assert.equal((await request("/api/tasks")).length, 0, "listing must not import all sessions");
@@ -181,11 +194,14 @@ try {
   const options = await request("/api/native-sessions/launch-options?backendId=codex");
   assert.equal(options.proxyAvailable, true);
   assert.equal(JSON.stringify(options).includes("proxy.invalid"), false);
-  const created = await request("/api/native-sessions/open", { backendId: "codex", cwd: project, launch: { network: "proxy", model: "example-mini" } });
+  const created = await request(open, { ...candidate, launch: { network: "proxy", model: "example-mini" } });
+  assert.equal(created.worktreePath, missing);
+  assert.ok((await stat(missing)).isDirectory());
   assert.ok(created.agentSessionId);
   const unrelated = await attach(created);
   const launches = await events();
   const isolated = launches.find(e => e.kind === "tty.start" && e.id === created.agentSessionId);
+  assert.equal(isolated.cwd, missing);
   assert.equal(isolated.args[0], "--no-daemon");
   assert.equal(isolated.args[isolated.args.indexOf("--model") + 1], "example-mini");
   assert.equal(isolated.proxy, true);

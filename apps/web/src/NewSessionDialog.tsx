@@ -21,6 +21,7 @@ function OptionToggle({ name, label, value, expanded, disabled, toggle }: {
 
 export interface NewSessionOptions {
   cwd: string;
+  createCwd?: boolean;
   name?: string;
   settings?: MixSettings;
   launch?: LaunchPatch;
@@ -36,7 +37,7 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
   backendName: string;
   canSplit: boolean;
   creating: boolean;
-  onBrowse: (path?: string, signal?: AbortSignal) => Promise<DirectoryBrowserResponse>;
+  onBrowse: (path?: string, signal?: AbortSignal, allowMissing?: boolean) => Promise<DirectoryBrowserResponse>;
   onCreate: (options: NewSessionOptions) => Promise<void>;
   onClose: () => void;
 }): React.JSX.Element {
@@ -85,17 +86,17 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
     if (cache.current.size > 20) cache.current.delete(cache.current.keys().next().value!);
   }
 
-  async function browse(nextPath?: string): Promise<void> {
+  async function browse(nextPath?: string, allowMissing = false): Promise<void> {
     const request = cancelPending();
     const abort = new AbortController(); controller.current = abort;
     setLoading(true);
     setError(undefined);
     try {
-      const result = await onBrowse(nextPath, abort.signal);
+      const result = await onBrowse(nextPath, abort.signal, allowMissing);
       if (request !== version.current) return;
       remember(result);
       if (nextPath === undefined) home.current = result.path;
-      base.current = result.path;
+      if (!result.missing) base.current = result.path;
       setDirectory(result);
       setPath(result.path);
       setQuery({ parent: result.path, prefix: "", target: result.path });
@@ -120,7 +121,7 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
     timer.current = window.setTimeout(() => {
       timer.current = undefined;
       const abort = new AbortController(); controller.current = abort;
-      void onBrowse(search.parent, abort.signal).then((result) => {
+      void onBrowse(search.parent, abort.signal, true).then((result) => {
         if (request !== version.current) return;
         remember(result); setDirectory(result);
       }).catch((failure: unknown) => {
@@ -141,8 +142,14 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
 
   const matches = directory ? matchingDirectories(directory.entries, query?.prefix ?? "", hidden) : [];
   const resolved = directory && query && sameDirectoryPath(directory.path, query.parent);
-  const selected = !path.trim() ? undefined : resolved && sameDirectoryPath(query.target, directory.path) ? directory.path
+  const selected = !path.trim() || directory?.missing ? undefined : resolved && sameDirectoryPath(query.target, directory.path) ? directory.path
     : resolved ? matches.find((entry) => sameDirectoryPath(entry.path, query.target))?.path : undefined;
+  // A partial match is still a search. A trailing slash requests the exact path.
+  const hiddenMatch = resolved && !hidden && query.prefix.startsWith(".") &&
+    directory.entries.some(entry => entry.hidden && sameDirectoryPath(entry.path, query.target));
+  const pendingFolder = resolved && path.trim() && !selected && !matches.length && !hiddenMatch && query.prefix !== "."
+    ? query.target : undefined;
+  const cwd = selected ?? pendingFolder;
   const up = selected && directory && !sameDirectoryPath(selected, directory.path) ? directory.path : directory?.parentPath;
   useEffect(() => { if (listRef.current) listRef.current.scrollTop = 0; }, [directory?.path, query?.prefix, hidden]);
 
@@ -150,11 +157,11 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
     if (creating || composing.current) return;
     if (!loading && query?.prefix && !selected && matches.length > 1) { setError("Choose a matching folder, or keep typing."); return; }
     const target = query?.prefix && matches.length === 1 ? matches[0]!.path : query?.target ?? path;
-    if (target.trim()) void browse(target);
+    if (target.trim()) void browse(target, true);
   }
 
   async function create(): Promise<void> {
-    if (!selected || loading || creating || composing.current || launch.blocked) return;
+    if (!cwd || loading || creating || composing.current || launch.blocked) return;
     if (loadMixOptions && !choosingMembers) {
       if (!settings) {
         const request = cancelPending();
@@ -176,7 +183,7 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
     const customName = name.trim();
     try {
       await onCreate({
-        cwd: selected, name: customName && customName !== "New session" ? customName : undefined,
+        cwd, createCwd: pendingFolder ? true : undefined, name: customName && customName !== "New session" ? customName : undefined,
         settings, launch: launch.patch, column, openInNewTab, openToRight: canSplit && openToRight,
       });
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
@@ -232,12 +239,14 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
               <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3ZM3 6V4h7l2 2" /></svg>
               <strong>{query?.prefix ? <><mark>{entry.name.slice(0, query.prefix.length)}</mark>{entry.name.slice(query.prefix.length)}</> : entry.name}</strong>{entry.gitRepository ? <small>Git</small> : null}<span aria-hidden="true">›</span>
             </button>)}
-          {!loading && directory && !matches.length ? <p className="empty" role="status">{query?.prefix ? "No matching folders." : "No subfolders. You can use this folder."}</p> : null}
+          {!loading && directory && !matches.length ? <p className="empty" role="status">{pendingFolder
+            ? `Missing folders will be created when you click ${mix ? "Create Mix" : "Create session"}.`
+            : query?.prefix ? "No matching folders." : "No subfolders. You can use this folder."}</p> : null}
         </div>
         </>}
         {choosingMembers && error ? <p className="error" role="alert">{error}</p> : null}
         <footer>
-          <small title={selected ?? directory?.path}>{selected ?? directory?.path ?? "Choose a folder"}</small>
+          <small title={cwd ?? directory?.path}>{cwd ?? directory?.path ?? "Choose a folder"}</small>
           {(!mix || choosingMembers) && <div className="new-session-targets" role="group" aria-label="Where to open the session">
             <label>
               <input type="checkbox" checked={openInNewTab} disabled={creating}
@@ -251,7 +260,7 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
             </label>}
           </div>}
           <button className="secondary" disabled={creating} onClick={choosingMembers ? () => { setChoosingMembers(false); setError(undefined); } : onClose} type="button">{choosingMembers ? "Back" : "Cancel"}</button>
-          <button disabled={creating || loading || !selected || launch.blocked} onClick={() => void create()} type="button">{creating ? "Starting…" : choosingMembers ? "Create Mix" : mix ? "Next" : "Create session"}</button></footer>
+          <button disabled={creating || loading || !cwd || launch.blocked} onClick={() => void create()} type="button">{creating ? "Starting…" : choosingMembers ? "Create Mix" : mix ? "Next" : "Create session"}</button></footer>
       </div>
     </div>, document.body,
   );
