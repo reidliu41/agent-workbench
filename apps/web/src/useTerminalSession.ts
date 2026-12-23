@@ -237,7 +237,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       input: data => send("input", { data }),
       blocked: allowWorking => disposed || socket?.readyState !== WebSocket.OPEN || writes > 0 ||
         !container.clientHeight || document.hidden || !!navigation || ime.hasPendingInput() ||
-        (!allowWorking && working({ id: task.agentSessionId ?? task.id, taskId: task.id })),
+        (!allowWorking && working({ backendId: task.backendId, id: task.agentSessionId ?? task.id, taskId: task.id })),
     }) : undefined;
     const parsed = terminal.onWriteParsed(() => {
       if (!writes) menus?.parsed();
@@ -543,7 +543,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         function check() {
           if (signal.aborted || disposed || socket !== original || socket?.readyState !== WebSocket.OPEN || document.hidden)
             throw new Error("The session changed. Reopen Learn and try again.");
-          if (working({ id: task.agentSessionId ?? task.id, taskId: task.id }))
+          if (working({ backendId: task.backendId, id: task.agentSessionId ?? task.id, taskId: task.id }))
             throw new Error("The agent is still working. Wait for its reply, then try again.");
           if (navigation || writes || !terminal.modes.bracketedPasteMode)
             throw new Error("The CLI is still updating. Try again when the prompt appears.");

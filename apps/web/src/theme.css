@@ -327,3 +327,19 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
   .handoff-preview { position: static; }
   .handoff-route { flex-wrap: wrap; }
 }
+
+.session-browser-tabs { display: flex; gap: 18px; align-items: center; }
+.session-browser-tabs button {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -.03em;
+  background: none;
+  color: var(--aw-muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  min-height: 32px;
+  padding: 0 0 3px;
+}
+.session-browser-tabs button:hover { color: var(--aw-text); background: none; }
+.session-browser-tabs button[aria-pressed=true] { color: var(--aw-session-title); border-color: var(--aw-accent); }

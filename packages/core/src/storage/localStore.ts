@@ -28,6 +28,7 @@ import type {
 export interface StoreData {
   handoffs: SessionHandoff[];
   projects: Project[];
+  projectPins: string[];
   tasks: Task[];
   events: Record<string, AgentEvent[]>;
   approvals: ApprovalRequest[];
@@ -70,6 +71,8 @@ export interface WorkbenchStore {
   updateShellCommand(id: string, input: Partial<SaveShellCommandRequest> & { pinned?: boolean }): Promise<SavedShellCommand | undefined>;
   deleteShellCommand(id: string): Promise<boolean>;
   listProjects(): Promise<Project[]>;
+  listProjectPins(): Promise<string[]>;
+  setProjectPin(path: string, pinned: boolean): Promise<string[]>;
   upsertProject(project: Project): Promise<Project>;
   deleteProject(projectId: string): Promise<void>;
   listTasks(): Promise<Task[]>;
@@ -98,6 +101,7 @@ export function emptyStore(): StoreData {
   return {
     handoffs: [],
     projects: [],
+    projectPins: [],
     tasks: [],
     events: {},
     approvals: [],
@@ -227,6 +231,20 @@ export class LocalStore implements WorkbenchStore {
   async listProjects(): Promise<Project[]> {
     await this.writeQueue;
     return (await this.read()).projects;
+  }
+
+  async listProjectPins(): Promise<string[]> {
+    await this.writeQueue;
+    return (await this.read()).projectPins;
+  }
+
+  async setProjectPin(path: string, pinned: boolean): Promise<string[]> {
+    return this.mutate(data => {
+      const pins = new Set(data.projectPins);
+      if (pinned) pins.add(path); else pins.delete(path);
+      data.projectPins = [...pins];
+      return data.projectPins;
+    });
   }
 
   async upsertProject(project: Project): Promise<Project> {
@@ -514,6 +532,7 @@ export function normalizeStore(data: Partial<StoreData>): StoreData {
     diffs: Array.isArray(data.diffs) ? data.diffs : [],
     events: data.events && typeof data.events === "object" && !Array.isArray(data.events) ? data.events : {},
     projects: Array.isArray(data.projects) ? data.projects : [],
+    projectPins: Array.isArray(data.projectPins) ? data.projectPins.filter(path => typeof path === "string") : [],
     snapshots: Array.isArray(data.snapshots) ? data.snapshots : [],
     tasks: Array.isArray(data.tasks) ? data.tasks : [],
     sessionBoards: data.sessionBoards && typeof data.sessionBoards === "object" && !Array.isArray(data.sessionBoards) ? data.sessionBoards : {},

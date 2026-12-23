@@ -46,7 +46,8 @@ function ApprovalButtons({ options, choose }: { options: NonNullable<VoicePrompt
   </div>;
 }
 
-export default function VoiceListener({ token, prefs, sessions, warn, automatic, setAutomatic }: {
+export default function VoiceListener({ onThread, token, prefs, sessions, warn, automatic, setAutomatic }: {
+  onThread: (id?: string) => void;
   token: string; prefs: VoicePreferences; sessions: NativeCliSession[]; warn: (message: string) => void;
   automatic: ReadonlyMap<string, AutoYes>; setAutomatic: (id: string, mode?: AutoYes) => void;
 }) {
@@ -222,6 +223,11 @@ export default function VoiceListener({ token, prefs, sessions, warn, automatic,
       leave();
     };
   }, [token, warn, setAutomatic]);
+
+  useLayoutEffect(() => {
+    onThread(current?.prompt.thread);
+    return () => onThread(undefined);
+  }, [current?.prompt.thread, onThread]);
 
   if (!current) return null;
   const { prompt, name, until, silent } = current;

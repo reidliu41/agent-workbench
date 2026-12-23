@@ -29,11 +29,14 @@ interface Controls {
   stop: () => void;
 }
 
+const ApprovalThread = createContext<string | undefined>(undefined);
+export const useApprovalThread = () => useContext(ApprovalThread);
 const Voice = createContext<Controls | undefined>(undefined);
 
 export function VoiceProvider({ token, sessions, children }: {
   token: string; sessions: NativeCliSession[]; children: React.ReactNode;
 }) {
+  const [thread, setThread] = useState<string>();
   const [prefs, setPrefs] = useState(read);
   // Automatic approvals have no global default and never enter browser storage.
   const [automatic, update] = useState(new Map<string, AutoYes>());
@@ -112,9 +115,9 @@ export function VoiceProvider({ token, sessions, children }: {
   const controls = useMemo(() => ({ prefs, busy, toggle, automatic, setAutomatic, stop: () => save(off) }),
     [prefs, busy, toggle, save, automatic, setAutomatic]);
   return <Voice.Provider value={controls}>
-    {children}
+    <ApprovalThread.Provider value={thread}>{children}</ApprovalThread.Provider>
     {enabled(prefs) && <React.Suspense fallback={null}>
-      <Listener prefs={prefs} token={token} sessions={sessions} warn={setIssue} automatic={automatic} setAutomatic={setAutomatic} />
+      <Listener onThread={setThread} prefs={prefs} token={token} sessions={sessions} warn={setIssue} automatic={automatic} setAutomatic={setAutomatic} />
     </React.Suspense>}
     {(issue || busy) && <div role="status" className="voice-toast">
       {issue || "Checking local English speech and microphone access…"}

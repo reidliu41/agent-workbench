@@ -122,3 +122,4 @@
 }
 .session-drop-preview strong { display: flex; align-items: center; gap: 8px; color: var(--aw-accent); }
 .session-drop-preview span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-pane-heading .pane-agent { margin: 0 6px; color: var(--aw-mint); font-size: 12px; }

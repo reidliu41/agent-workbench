@@ -30,13 +30,14 @@ export interface NewSessionOptions {
   openToRight: boolean;
 }
 
-export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions, backendName, canSplit, creating, onBrowse, onCreate, onClose }: {
+export function NewSessionDialog({ initialPath, backendId, loadLaunchOptions, loadMixOptions, backendName, canSplit, creating, onBrowse, onCreate, onClose }: {
   backendId: string;
   loadLaunchOptions: LoadLaunchOptions;
   loadMixOptions?: () => Promise<MixMemberOptions>;
   backendName: string;
   canSplit: boolean;
   creating: boolean;
+  initialPath?: string;
   onBrowse: (path?: string, signal?: AbortSignal, allowMissing?: boolean) => Promise<DirectoryBrowserResponse>;
   onCreate: (options: NewSessionOptions) => Promise<void>;
   onClose: () => void;
@@ -94,8 +95,9 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
     try {
       const result = await onBrowse(nextPath, abort.signal, allowMissing);
       if (request !== version.current) return;
-      remember(result);
       if (nextPath === undefined) home.current = result.path;
+      else if (!home.current && result.homePath) home.current = result.homePath;
+      remember(result);
       if (!result.missing) base.current = result.path;
       setDirectory(result);
       setPath(result.path);
@@ -133,7 +135,7 @@ export function NewSessionDialog({ backendId, loadLaunchOptions, loadMixOptions,
   useEffect(() => {
     // Let touch users browse before bringing up the software keyboard.
     if (mobile) dialogRef.current?.focus({ preventScroll: true });
-    void browse();
+    void browse(initialPath, Boolean(initialPath));
     return () => { cancelPending(); };
   }, []);
   useEffect(() => {

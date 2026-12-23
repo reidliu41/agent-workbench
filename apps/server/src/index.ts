@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as pty from "node-pty";
 import headless from "@xterm/headless";
@@ -330,9 +330,21 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
 
   app.get("/api/filesystem/directories", async (request): Promise<DirectoryBrowserResponse> => {
     const query = request.query as { path?: string; allowMissing?: string };
-    return browseDirectories(query.path, query.allowMissing === "1");
+    const directory = await browseDirectories(query.path, query.allowMissing === "1");
+    return { ...directory, homePath: homedir() };
   });
 
+  // Catalog folders may never have been imported as Workbench projects.
+  // Pinning one must not create a project or bind its sessions.
+  app.get("/api/project-pins", async () => store.listProjectPins());
+  app.patch("/api/project-pins", async (request, reply) => {
+    const body = request.body as { path?: unknown; pinned?: unknown } | undefined;
+    if (typeof body?.path !== "string" || !isAbsolute(body.path) || body.path.length > 4096 ||
+      body.path.includes("\0") || typeof body.pinned !== "boolean") {
+      return reply.code(400).send({ error: "Invalid project pin." });
+    }
+    return store.setProjectPin(body.path, body.pinned);
+  });
   app.get("/api/projects", async () => orchestrator.listProjects());
 
   app.get("/api/projects/:id/branches", async (request): Promise<ProjectBranchListResponse> => {
@@ -1405,7 +1417,7 @@ class TerminalManager {
   }
 
   watchActivity(socket: TerminalSocket, backendId?: string): void {
-    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode") return;
+    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode" && backendId !== "all") return;
     this.activitySubscribers.set(socket, backendId);
     this.send(socket, this.activitySnapshot(backendId));
   }
@@ -1413,16 +1425,18 @@ class TerminalManager {
   private activitySnapshot(backendId: string): ServerMessage {
     const activity: SessionActivity[] = [];
     for (const handle of this.sessions.values()) {
-      if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || handle.task.backendId !== backendId) continue;
-      if (backendId === "codex" || backendId === "claude" || backendId === "opencode") activity.push({ backendId, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
+      const agent = handle.task.backendId;
+      if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || (backendId !== "all" && agent !== backendId)) continue;
+      if (agent === "codex" || agent === "claude" || agent === "opencode") activity.push({ backendId: agent, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
     }
     return { type: "session.activity", activity };
   }
 
   private publishActivity(backendId: string): void {
-    let payload: string | undefined;
-    for (const [socket, backend] of this.activitySubscribers) if (backend === backendId) {
-      payload ??= JSON.stringify(this.activitySnapshot(backendId));
+    const payloads = new Map<string, string>();
+    for (const [socket, backend] of this.activitySubscribers) if (backend === backendId || backend === "all") {
+      const payload = payloads.get(backend) ?? JSON.stringify(this.activitySnapshot(backend));
+      payloads.set(backend, payload);
       try { socket.send(payload); } catch { this.activitySubscribers.delete(socket); }
     }
   }

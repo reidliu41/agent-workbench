@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { NativeCliSession, Task } from "@agent-workbench/protocol";
 import { mobile } from "./mobile";
+import type { Catalogs } from "./useSessionCatalogs";
 import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 
 interface Pane {
@@ -10,104 +11,121 @@ interface Pane {
 }
 
 type OpenTask = (session: NativeCliSession, signal: AbortSignal) => Promise<Task>;
+export const sessionKey = (session: Pick<NativeCliSession, "backendId" | "id">) => session.backendId + ":" + session.id;
 
-export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNavigation>, sessions: NativeCliSession[], loaded: boolean, openTask: OpenTask) {
+export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNavigation>, catalogs: Catalogs, openTask: OpenTask) {
   const { route: { backendId, view, sessionId }, getRoute, getPaneIds, navigate } = navigation;
   const [panes, setPanes] = useState<Pane[]>([]);
   const requests = useRef(new Map<string, AbortController>());
 
-  // Retain mounted terminals behind Board and Graph. Loading those pages directly
-  // must not start any hidden CLI processes.
+  function selectKey(key: string | undefined, next: string[], replace: boolean) {
+    const route = getRoute();
+    const agent = key ? key.slice(0, key.indexOf(":")) : route.backendId;
+    navigate({ view: route.view, backendId: agent, sessionId: key?.slice(key.indexOf(":") + 1),
+      ...(agent !== route.backendId && { tags: [], stackId: undefined }) }, { replace, paneIds: next });
+  }
+
+  // Retain mounted terminals behind Board and Graph. Restore each pane from
+  // its own catalog, including when another agent has an identical session ID.
   useLayoutEffect(() => {
-    if (view !== "session" || !loaded) return;
+    if (view !== "session") return;
     if (!sessionId) {
       if (panes.length) setPanes([]);
       return;
     }
-    const ids = mobile ? [sessionId] : getPaneIds();
+    const current = backendId + ":" + sessionId;
+    const keys = mobile ? [current] : getPaneIds();
     const next: Pane[] = [];
     let selected: string | undefined;
-    for (const id of ids) {
-      const previous = panes.find(p => p.session.backendId === backendId && (p.session.id === id || p.task?.id === id));
-      const session = sessions.find(s => s.id === id || s.taskId === id) ?? previous?.session;
-      if (!session) continue;
-      if (id === sessionId) selected = session.id;
-      if (!next.some(p => p.session.id === session.id)) next.push(previous?.session === session ? previous : { ...previous, session });
+    let pending = false;
+    for (const key of keys) {
+      const split = key.indexOf(":"), agent = key.slice(0, split), id = key.slice(split + 1);
+      const previous = panes.find(p => p.session.backendId === agent && (p.session.id === id || p.task?.id === id));
+      const catalog = catalogs[agent];
+      const session = catalog?.sessions?.find(s => s.id === id || s.taskId === id) ?? previous?.session;
+      if (!session) {
+        if (!catalog?.sessions) pending = true;
+        continue;
+      }
+      const canonical = sessionKey(session);
+      if (key === current) selected = canonical;
+      if (!next.some(p => sessionKey(p.session) === canonical)) next.push(previous?.session === session ? previous : { ...previous, session });
     }
     if (next.length !== panes.length || next.some((p, i) => panes[i] !== p)) setPanes(next);
-    if (selected !== sessionId || next.length !== ids.length) {
-      navigate({ sessionId: selected ?? next[0]?.session.id }, { replace: true, paneIds: next.map(p => p.session.id) });
+    if (!pending && (selected !== current || next.length !== keys.length)) {
+      const resolved = next.map(p => sessionKey(p.session));
+      selectKey(selected ?? resolved[0], resolved, true);
     }
-  }, [backendId, view, sessionId, loaded, sessions, navigation.ui.paneIds, getPaneIds, navigate, panes]);
+  }, [backendId, view, sessionId, catalogs, navigation.ui.paneIds, getPaneIds, navigate, panes]);
 
-  useLayoutEffect(() => {
-    setPanes([]);
-    return () => {
-      for (const controller of requests.current.values()) controller.abort();
-      requests.current.clear();
-    };
-  }, [backendId]);
+  useLayoutEffect(() => () => {
+    for (const controller of requests.current.values()) controller.abort();
+    requests.current.clear();
+  }, []);
 
   useEffect(() => {
-    // Each pane owns its request. Closing a loading pane cannot resurrect it
-    // or invalidate an unrelated open that finishes in a different order.
-    for (const [id, controller] of requests.current) {
-      if (!panes.some(p => p.session.id === id)) {
+    for (const [key, controller] of requests.current) {
+      if (!panes.some(p => sessionKey(p.session) === key)) {
         controller.abort();
-        requests.current.delete(id);
+        requests.current.delete(key);
       }
     }
-    if (view !== "session" || !loaded) return;
+    if (view !== "session") return;
+    const keys = getPaneIds();
     for (const { session, task, error } of panes) {
-      if (task || error || requests.current.has(session.id) || !getPaneIds().includes(session.id)) continue;
+      const key = sessionKey(session);
+      if (task || error || requests.current.has(key) || !keys.includes(key)) continue;
       const controller = new AbortController();
-      requests.current.set(session.id, controller);
+      requests.current.set(key, controller);
       const settle = (result: Partial<Pane>) => {
         if (controller.signal.aborted) return;
-        requests.current.delete(session.id);
-        if (getRoute().view !== "session" || !getPaneIds().includes(session.id)) return;
-        setPanes(current => current.map(p => p.session.id === session.id ? { ...p, ...result } : p));
+        requests.current.delete(key);
+        if (getRoute().view !== "session" || !getPaneIds().includes(key)) return;
+        setPanes(current => current.map(p => sessionKey(p.session) === key ? { ...p, ...result } : p));
       };
       void openTask(session, controller.signal).then(task => settle({ task }), failure =>
         settle({ error: failure instanceof Error ? failure.message : String(failure) }));
     }
-  }, [panes, view, loaded, openTask, getRoute, getPaneIds]);
+  }, [panes, view, openTask, getRoute, getPaneIds]);
 
-  function select(id: string, append = false, created?: Pane) {
+  function select(session: NativeCliSession, append = false, task?: Task) {
     const current = getRoute();
     const ids = mobile ? [] : getPaneIds();
-    const existing = ids.includes(id);
-    const next = existing ? ids : append || !ids.length ? [...ids, id] : ids.map(item => item === current.sessionId ? id : item);
-    if (created) setPanes(items => [...items.filter(p => next.includes(p.session.id) && p.session.id !== id), created]);
-    if (existing && panes.some(p => p.session.id === id && p.error)) retry(id);
-    if (existing && current.sessionId === id && current.view === "session") return;
-    navigate({ view: "session", sessionId: id, returnView: undefined }, {
+    const key = sessionKey(session);
+    const active = current.backendId + ":" + current.sessionId;
+    const existing = ids.includes(key);
+    const next = existing ? ids : append || !ids.length ? [...ids, key] : ids.map(item => item === active ? key : item);
+    if (task) setPanes(items => [...items.filter(p => next.includes(sessionKey(p.session)) && sessionKey(p.session) !== key), { session, task }]);
+    if (existing && panes.some(p => sessionKey(p.session) === key && p.error)) retry(session);
+    if (existing && active === key && current.view === "session") return;
+    navigate({ view: "session", sessionId: session.id, backendId: session.backendId, returnView: undefined,
+      ...(current.backendId !== session.backendId && { tags: [], stackId: undefined }) }, {
       replace: (existing || append) && current.view === "session", paneIds: next,
     });
   }
 
-  function focus(id: string) {
-    const route = getRoute();
-    if (route.view === "session" && route.sessionId !== id && getPaneIds().includes(id)) {
-      navigate({ sessionId: id }, { replace: true });
+  function focus(session: NativeCliSession) {
+    const route = getRoute(), key = sessionKey(session), keys = getPaneIds();
+    if (route.view === "session" && route.backendId + ":" + route.sessionId !== key && keys.includes(key)) {
+      selectKey(key, keys, true);
     }
   }
 
-  function remove(ids: Set<string>) {
-    const current = getRoute();
-    if (current.backendId !== backendId) return;
-    const before = getPaneIds();
-    const next = before.filter(id => !ids.has(id));
+  function remove(agent: string, ids: Set<string>) {
+    const current = getRoute(), before = getPaneIds();
+    const removed = new Set([...ids].map(id => agent + ":" + id));
+    const next = before.filter(key => !removed.has(key));
     if (before.length !== next.length) {
-      const index = Math.max(0, before.indexOf(current.sessionId!));
-      const selected = next.includes(current.sessionId!) ? current.sessionId : next[Math.min(index, next.length - 1)];
-      navigate({ sessionId: selected }, { replace: true, paneIds: next });
+      const active = current.backendId + ":" + current.sessionId;
+      const index = Math.max(0, before.indexOf(active));
+      const selected = next.includes(active) ? active : next[Math.min(index, next.length - 1)];
+      selectKey(selected, next, true);
     }
-    setPanes(current => current.filter(p => !ids.has(p.session.id) && !ids.has(p.task?.id ?? "")));
+    setPanes(current => current.filter(p => !removed.has(sessionKey(p.session))));
   }
 
-  function retry(id: string) {
-    setPanes(current => current.map(p => p.session.id === id ? { session: p.session } : p));
+  function retry(session: NativeCliSession) {
+    setPanes(current => current.map(p => sessionKey(p.session) === sessionKey(session) ? { session: p.session } : p));
   }
 
   function update(task: Task) {

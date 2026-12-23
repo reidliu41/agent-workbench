@@ -31,7 +31,8 @@
   gap: 10px;
   min-width: 0;
 }
-.aw-mobile .native-session-browser h2 { font-size: 23px; }
+.aw-mobile .session-browser-tabs { gap: 10px; }
+.aw-mobile .session-browser-tabs button { font-size: clamp(14px, 4.4vw, 19px); min-height: 38px; padding-bottom: 0; }
 .aw-mobile .agent-selector { min-width: 142px; grid-column: 2; }
 .aw-mobile .agent-selector-options { right: 0; left: auto; min-width: 185px; }
 .aw-mobile .native-session-browser .agent-select { height: 38px; }

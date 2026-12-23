@@ -626,6 +626,7 @@ export interface DirectoryBrowserEntry {
 }
 
 export interface DirectoryBrowserResponse {
+  homePath?: string;
   entries: DirectoryBrowserEntry[];
   gitRepository: boolean;
   missing?: boolean;

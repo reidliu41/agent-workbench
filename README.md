@@ -279,6 +279,20 @@ The executable respects `OPENCODE_CLI_COMMAND`; the native database defaults to 
 </details>
 
 <details>
+<summary>Projects · browse sessions across agents</summary>
+
+Choose **Projects** beside **Sessions** to group Codex CLI, Claude Code, OpenCode and Mix sessions by their full working directory. Separate checkouts and subdirectories stay distinct, even when they have the same folder name. Workbench keeps each conversation with its original agent.
+
+- Use **All agents** or filter by one agent. Search matches folders, session titles, IDs and available previews. The current agent refreshes automatically. Use **Refresh projects** to update all agents in the filter or **Retry** if one catalog is unavailable.
+- Click a folder to expand it. The badge shows the matching session count. The green dot counts working CLI sessions, and **!** marks the current Codex approval popup. Pin a folder to keep it above the most recently updated projects. Project pins are stored privately on the Workbench machine.
+- Click **+** on a folder to create a session there. Choose an agent when viewing all agents. You can still change the prefilled folder, connection and Board column before creation.
+- On desktop, drag a session into the workspace or use **Open to the right** to compare sessions across agents. Each pane keeps its own terminal. Board and Graph follow the active agent.
+
+Opening Projects reads local session listings on demand. Browsing folders never resumes conversations or sends prompts. Large groups show 50 rows at a time, and search covers the full catalog.
+
+</details>
+
+<details>
 <summary>Codex CLI and Claude Code sessions</summary>
 
 `CODEX_CLI_COMMAND` can select a specific Codex executable. Workbench uses the same executable for session discovery and terminal resume.
@@ -567,6 +581,8 @@ On Linux, `npm run smoke:cli` uses OpenSSL and isolated user services to test LA
 Run `npm run smoke:mobile` after building to exercise mobile CLI setup, authentication prompts, timers, private URL handling and removal with isolated user services. With Go installed, run `go test -tags=ts_omit_logtail,ts_omit_webclient ./...` from `apps/cli/mobile` to check proxy behavior. Set `TEST_AW` to a local AW address such as `127.0.0.1:3030` to include live unauthenticated checks.
 
 Run `AGENT_WORKBENCH_BROWSER_CHECK=scripts/mobile-browser-check.mjs npm run smoke:native` with the browser configuration below to test mobile login, installation metadata, touch navigation, terminal and Shell sharing with a desktop browser, and connection recovery.
+
+After building, run `node --import tsx scripts/projects-browser-check.mjs` with Chromium configured as below. This uses a temporary gateway and fictional agent profiles to check lazy loading, same-name folders, identical session IDs across agents, pinning, creation, mixed splits, activity, retry, mobile layouts and search across 5,000 entries.
 
 For folder picker browser checks, set `AGENT_WORKBENCH_BROWSER_CHECK=scripts/directory-browser-check.mjs` when running `npm run smoke:native`, using the browser configuration below. These checks use fictional temporary directories and cover live matching, cached filtering, exact folder selection, relative paths, hidden folders, Home, IME composition, stale responses and error recovery. Creation requests are intercepted without starting extra agents.
 

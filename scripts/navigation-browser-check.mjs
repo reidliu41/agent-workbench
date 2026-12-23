@@ -42,7 +42,8 @@ async function back() { await page.goBack(); }
 async function forward() { await page.goForward(); }
 try {
   await page.goto(`${base}/?token=${token}&view=board&tags=${tag}`, { waitUntil: "networkidle0" });
-  await waitBoard(); await page.type('[aria-label="Search sessions"]', "original");
+  // Match both "original project" and the newly created "new project" so all three columns scroll.
+  await waitBoard(); await page.type('[aria-label="Search sessions"]', "project");
   // Scroll restoration is exercised with the user-selected expanded density.
   await page.click('[aria-label="Expand all Board cards"]');
   await page.evaluate(() => { window.__navigationProbe = "same-document"; });
@@ -60,7 +61,7 @@ try {
   assert.equal(await page.evaluate(() => history.length), historyBefore + 1);
   await back(); await waitBoard(); await expectScroll(positions);
   assert.equal(page.url(), sourceUrl); assert.equal(await page.evaluate(() => window.__navigationProbe), "same-document");
-  assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), "original");
+  assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), "project");
   assert.equal(new URL(page.url()).searchParams.get('tags'), tag);
   const opensAfterFirst = opens.length;
 
@@ -79,7 +80,7 @@ try {
   const countBeforeReload = opens.length;
   await page.reload({ waitUntil: 'networkidle0' }); await waitBoard(); await expectScroll(positions);
   assert.equal(view(), 'board'); assert.equal(opens.length, countBeforeReload);
-  assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), 'original');
+  assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), 'project');
   await back(); await waitSession(2); await forward(); await waitBoard(); await expectScroll(positions);
 
   phase = "Graph group and node navigation";

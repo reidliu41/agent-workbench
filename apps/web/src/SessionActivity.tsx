@@ -8,9 +8,11 @@ function activityStore() {
   const listeners = new Set<() => void>();
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    working(session: Pick<NativeCliSession, "id" | "taskId">) { return active.has(session.id) || Boolean(session.taskId && active.has(session.taskId)); },
+    working(session: { backendId: string; id: string; taskId?: string }) {
+      return active.has(session.backendId + ":" + session.id) || Boolean(session.taskId && active.has(session.backendId + ":" + session.taskId));
+    },
     replace(items: SessionActivity[]) {
-      const next = new Set(items.flatMap((item) => [item.sessionId, item.taskId]));
+      const next = new Set(items.flatMap((item) => [item.backendId + ":" + item.sessionId, item.backendId + ":" + item.taskId]));
       if (next.size === active.size && [...next].every((id) => active.has(id))) return;
       active = next;
       for (const listener of listeners) listener();
@@ -28,9 +30,9 @@ export function useActivityLookup() {
 /** A single metadata-only subscription. Only icons whose boolean changes render;
  * no terminal streams, catalog refreshes or animation timers reach React. */
 export function SessionActivityProvider({ backendId, token, children }: { backendId: string; token: string; children: React.ReactNode }): React.JSX.Element {
-  const store = useMemo(activityStore, [backendId]);
+  const store = useMemo(activityStore, []);
   useEffect(() => {
-    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode") return;
+    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode" && backendId !== "all") return;
     let disposed = false, socket: WebSocket | undefined, retry: number | undefined, failures = 0;
     const connect = () => {
       if (disposed) return;
@@ -46,7 +48,7 @@ export function SessionActivityProvider({ backendId, token, children }: { backen
           const message = JSON.parse(String(event.data)) as ServerMessage;
           if (message.type !== "session.activity" || !Array.isArray(message.activity)) return;
           failures = 0;
-          store.replace(message.activity.filter((item) => item.backendId === backendId && typeof item.sessionId === "string" && typeof item.taskId === "string"));
+          store.replace(message.activity.filter((item) => (backendId === "all" || item.backendId === backendId) && typeof item.sessionId === "string" && typeof item.taskId === "string"));
         } catch { /* Ignore unrelated/unsupported gateway messages. */ }
       });
       current.addEventListener("close", (event) => {
@@ -59,6 +61,11 @@ export function SessionActivityProvider({ backendId, token, children }: { backen
     return () => { disposed = true; if (retry !== undefined) window.clearTimeout(retry); socket?.close(); store.replace([]); };
   }, [backendId, token, store]);
   return <ActivityContext.Provider value={store}>{children}</ActivityContext.Provider>;
+}
+
+export function useWorkingCount(sessions: NativeCliSession[]) {
+  const store = useContext(ActivityContext);
+  return useSyncExternalStore(store.subscribe, () => sessions.reduce((n, session) => n + Number(store.working(session)), 0));
 }
 
 export function SessionActivityIcon({ session }: { session: NativeCliSession }): React.JSX.Element {

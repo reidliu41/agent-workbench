@@ -110,8 +110,10 @@ export function useWorkspaceNavigation() {
   const getPaneIds = useCallback(() => {
     const { route, entry } = current.current;
     if (!route.sessionId) return [];
-    const ids = entry.ui.paneIds;
-    return ids?.includes(route.sessionId) ? ids : [route.sessionId];
+    const key = route.backendId + ":" + route.sessionId;
+    // Entries written before mixed splits stored bare session IDs.
+    const ids = entry.ui.paneIds?.map(id => id.includes(":") ? id : route.backendId + ":" + id);
+    return ids?.includes(key) ? ids : [key];
   }, []);
   const getEntryId = useCallback(() => current.current.entry.id, []);
   return { route, navigate, getRoute, getPaneIds, getEntryId, ui: current.current.entry.ui, entryId: current.current.entry.id, setSearch, saveBoardViewport };

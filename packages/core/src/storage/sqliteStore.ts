@@ -185,6 +185,18 @@ export class SqliteStore implements WorkbenchStore {
     return rows.map((row) => parseJson<Project>(row.json));
   }
 
+  async listProjectPins(): Promise<string[]> {
+    const rows = this.open().prepare("SELECT value FROM meta WHERE key LIKE 'project-pin:%'").all() as { value: string }[];
+    return rows.map(row => row.value);
+  }
+
+  async setProjectPin(path: string, pinned: boolean): Promise<string[]> {
+    const key = "project-pin:" + path;
+    if (pinned) this.open().prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(key, path);
+    else this.open().prepare("DELETE FROM meta WHERE key = ?").run(key);
+    return this.listProjectPins();
+  }
+
   async upsertProject(project: Project): Promise<Project> {
     this.open().prepare("INSERT OR REPLACE INTO projects (id, path, updated_at, json) VALUES (?, ?, ?, ?)").run(
       project.id,
@@ -413,6 +425,9 @@ export class SqliteStore implements WorkbenchStore {
         }
         for (const [backendId, entries] of Object.entries(data.sessionCustomizations)) {
           db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_customizations:${backendId}`, JSON.stringify(entries));
+        }
+        for (const path of data.projectPins) {
+          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run("project-pin:" + path, path);
         }
         for (const [backendId, launch] of Object.entries(data.launchDefaults)) {
           db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`launch_default:${backendId}`, JSON.stringify(launch));

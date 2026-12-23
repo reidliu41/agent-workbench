@@ -38,7 +38,7 @@ try {
   await page.keyboard.press('Home');await page.keyboard.press('ArrowDown');assert.equal(await page.evaluate(()=>document.activeElement.dataset.backendId),'claude');
   await page.keyboard.press('Escape');assert.equal(await page.$('.agent-selector-options'),null);assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Agent');
   await page.click('[aria-label="Agent"]');await page.keyboard.press('Tab');assert.equal(await page.$('.agent-selector-options'),null);assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Search sessions');
-  await page.click('[aria-label="Agent"]');await page.click('.native-session-browser h2');assert.equal(await page.$('.agent-selector-options'),null);
+  await page.click('[aria-label="Agent"]');await page.click('.session-browser-tabs button[aria-pressed="true"]');assert.equal(await page.$('.agent-selector-options'),null);
   phase='Settings matches the visible agents';
   await page.$$eval('.brand-actions button',els=>els.find(el=>el.textContent==='Settings').click());await page.waitForSelector('.settings-workspace .settings-list strong');
   assert.deepEqual(await page.$$eval('.settings-list strong',els=>els.map(el=>el.textContent)),['Codex CLI terminal','Claude Code terminal','OpenCode terminal','Mix']);
