@@ -26,6 +26,7 @@ import { DeleteStackDialog, StackEditor } from "../StackEditor";
 import { WorkspaceCommandPalette } from "../shell/WorkspaceCommandPalette";
 import { TagEditor } from "../TagEditor";
 import type { SessionOrganization } from "../useSessionOrganization";
+import { useWorkspaceNavigation } from "../useWorkspaceNavigation";
 import { expectNoA11yViolations } from "./setup";
 
 beforeAll(() => {
@@ -141,6 +142,15 @@ function TagEditorHarness({
   return <TagEditor onClose={onClose} organization={organization} session={session} />;
 }
 
+function RouteProbe() {
+  const { route } = useWorkspaceNavigation();
+  return (
+    <output data-testid="route-probe">
+      {route.view}:{route.returnView ?? "none"}
+    </output>
+  );
+}
+
 function PaletteHarness({
   sessions,
   onNewSession,
@@ -152,7 +162,7 @@ function PaletteHarness({
   sessions: NativeCliSession[];
   onNewSession: () => void;
   onSelectSession: (session: NativeCliSession) => void;
-  onSelectView: (view: "session" | "board" | "graph" | "settings") => void;
+  onSelectView: (view: "session" | "board" | "graph" | "settings" | "projects") => void;
   onToggleSidebar: () => void;
   onToggleTheme: () => void;
 }) {
@@ -1121,5 +1131,22 @@ describe("SessionActions, SessionSummary, SessionTags & WorkspaceCommandPalette"
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
+  });
+
+  it("preserves returnView=projects when reading board or graph routes from URL", () => {
+    const originalHref = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/?backend=hermes&view=board&returnView=projects");
+      const first = render(<RouteProbe />);
+      expect(screen.getByTestId("route-probe")).toHaveTextContent("board:projects");
+      first.unmount();
+
+      window.history.replaceState(null, "", "/?backend=hermes&view=graph&returnView=projects");
+      const second = render(<RouteProbe />);
+      expect(screen.getByTestId("route-probe")).toHaveTextContent("graph:projects");
+      second.unmount();
+    } finally {
+      window.history.replaceState(null, "", originalHref);
+    }
   });
 });

@@ -1,6 +1,6 @@
 import type { BackendStatus, NativeCliSession, SessionGraphState } from "@agent-workbench/protocol";
 import { SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
-import { MadronisLogoMark } from "@madronis/icons";
+import { MadronisEmblem } from "@madronis/icons";
 import { Badge } from "@madronis/react";
 import { Columns3, Command, FolderKanban, Network, Plus, RefreshCw, Settings } from "lucide-react";
 import type React from "react";
@@ -67,7 +67,7 @@ export function Sidebar({
     <aside className="sidebar native-sidebar">
       <div className="brand">
         <span aria-hidden="true" className="brand-mark">
-          <MadronisLogoMark size={20} />
+          <MadronisEmblem size={32} />
         </span>
         <div className="brand-copy">
           <div className="flex items-center justify-between gap-2">

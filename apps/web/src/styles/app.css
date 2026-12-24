@@ -21,8 +21,8 @@
   --color-status-warning: var(--ux-status-warning-fg);
   --color-status-danger: var(--ux-status-danger-fg);
   --color-status-info: var(--ux-status-info-fg);
-  --color-terminal-bg: #0d0a12;
-  --color-terminal-fg: #f1f3f8;
+  --color-terminal-bg: var(--surface-obsidian, #0e091c);
+  --color-terminal-fg: var(--surface-subtle, #f7f6fc);
   --shadow-xl: var(--ux-shadow-overlay);
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -104,7 +104,7 @@
   [tabindex] {
     -webkit-tap-highlight-color: transparent;
   }
-  button {
+  button:not([aria-label^="Close"]) {
     min-height: 34px;
     padding: 6px 12px;
     border: 1px solid var(--aw-border);
@@ -123,9 +123,23 @@
       color 140ms ease,
       box-shadow 140ms ease;
   }
-  button:hover:not(:disabled) {
+  button:not([aria-label^="Close"]):hover:not(:disabled) {
     border-color: var(--aw-accent-hover);
     background: var(--aw-accent-hover);
+  }
+  button[aria-label^="Close"] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: var(--ux-radius-sm);
+    background: transparent;
+    color: var(--aw-muted);
+    cursor: pointer;
+  }
+  button[aria-label^="Close"]:hover:not(:disabled) {
+    background: var(--aw-hover);
+    color: var(--aw-text);
   }
   button:disabled {
     cursor: not-allowed;
@@ -390,9 +404,9 @@
     justify-content: center;
     width: 36px;
     height: 36px;
-    border: 1px solid var(--aw-accent);
-    border-radius: var(--radius-md);
-    background: var(--aw-accent);
+    border: 0;
+    border-radius: var(--radius-pill, 9999px);
+    background: transparent;
     color: var(--aw-accent-ink);
     font-size: 17px;
     font-weight: 800;
@@ -918,12 +932,12 @@
     min-height: 0;
     padding: var(--space-2);
     overflow: hidden;
-    background: var(--color-terminal-bg, #0d0a12);
+    background: var(--color-terminal-bg, #0e091c);
   }
   .native-terminal-surface,
   .terminal-container,
   .terminal-panel {
-    background: var(--color-terminal-bg, #0d0a12);
+    background: var(--color-terminal-bg, #0e091c);
   }
   .native-terminal-surface {
     width: 100%;
@@ -941,7 +955,7 @@
   .native-terminal-surface .xterm .xterm-screen,
   .terminal-container .xterm-viewport,
   .terminal-panel .xterm-viewport {
-    background: var(--color-terminal-bg, #0d0a12);
+    background: var(--color-terminal-bg, #0e091c);
   }
   .native-terminal-surface .xterm .xterm-viewport {
     overflow: hidden;
@@ -1009,7 +1023,7 @@
     gap: var(--space-2);
     height: 100%;
     min-height: 0;
-    color: var(--color-terminal-fg, #f4f2ff);
+    color: var(--color-terminal-fg, #f7f6fc);
   }
   .terminal-container {
     min-height: 0;

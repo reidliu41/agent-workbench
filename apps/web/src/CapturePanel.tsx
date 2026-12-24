@@ -202,6 +202,8 @@ export default function CapturePanel({
   const reload = () => setRefresh((value) => value + 1);
 
   useEffect(() => {
+    void version;
+    void refresh;
     const controller = new AbortController();
     setError("");
     void request(`${filter}&offset=${offset}`, token, "GET", undefined, controller.signal)

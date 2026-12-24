@@ -86,6 +86,7 @@ export default function NotesPanel({
   const ready = Boolean(note);
 
   useEffect(() => {
+    void revision;
     const controller = new AbortController();
     setPhase("loading");
     setError("");

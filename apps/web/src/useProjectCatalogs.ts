@@ -20,6 +20,7 @@ export function useProjectCatalogs(
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
 
   useEffect(() => {
+    void revision;
     if (!active) return;
     const controller = new AbortController();
     setLoading(true);

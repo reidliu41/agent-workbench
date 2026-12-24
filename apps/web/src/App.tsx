@@ -177,11 +177,15 @@ export function App(): React.JSX.Element {
   const [error, setError] = useState<string>();
   const [folderDialog, setFolderDialog] = useState(false);
   const returnView = navigation.route.returnView;
-  const viewBeforeBoard = useRef<"session" | "settings" | "graph">(
-    returnView === "settings" || returnView === "graph" ? returnView : "session",
+  const viewBeforeBoard = useRef<"session" | "settings" | "graph" | "projects">(
+    returnView === "settings" || returnView === "graph" || returnView === "projects"
+      ? returnView
+      : "session",
   );
-  const viewBeforeGraph = useRef<"session" | "settings" | "board">(
-    returnView === "settings" || returnView === "board" ? returnView : "session",
+  const viewBeforeGraph = useRef<"session" | "settings" | "board" | "projects">(
+    returnView === "settings" || returnView === "board" || returnView === "projects"
+      ? returnView
+      : "session",
   );
   const [graphSessionToAdd, setGraphSessionToAdd] = useState<string>();
   const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfigResponse>();
@@ -255,11 +259,15 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     if (view === "board") {
       viewBeforeBoard.current =
-        returnView === "settings" || returnView === "graph" ? returnView : "session";
+        returnView === "settings" || returnView === "graph" || returnView === "projects"
+          ? returnView
+          : "session";
     }
     if (view === "graph") {
       viewBeforeGraph.current =
-        returnView === "settings" || returnView === "board" ? returnView : "session";
+        returnView === "settings" || returnView === "board" || returnView === "projects"
+          ? returnView
+          : "session";
     }
     if (view === "settings") {
       void refreshSettingsRef.current();

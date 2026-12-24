@@ -6,23 +6,23 @@
 > Licensed under the [MIT License](LICENSE), with regenerated dependency licenses and
 > notices in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).
 
-![React 19.3 + Compiler](https://img.shields.io/badge/React-19.3%20%2B%20Compiler-4C1D95?style=flat-square&logo=react&logoColor=white)
-![Vite 8.3 / Tailwind v4](https://img.shields.io/badge/Vite%208.3-Tailwind%20v4-6D28D9?style=flat-square&logo=vite&logoColor=white)
-![Design System: mad-core-ux (13 pkgs)](https://img.shields.io/badge/Design%20System-mad--core--ux%20(13%20pkgs)-6D28D9?style=flat-square)
-![Node.js 20.19+ / Fastify 5](https://img.shields.io/badge/Node.js%2020.19%2B-Fastify%205-3B0764?style=flat-square&logo=nodedotjs&logoColor=white)
-![Biome: 0 errors / 0 warnings](https://img.shields.io/badge/Biome-0%20errors%20%2F%200%20warnings-5B21B6?style=flat-square)
-[![License: MIT](https://img.shields.io/badge/License-MIT-5B21B6?style=flat-square)](LICENSE)
-[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-6D28D9?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/madronis)
+![React 19.3 + Compiler](https://img.shields.io/badge/React-19.3%20%2B%20Compiler-5241D0?style=flat-square&logo=react&logoColor=white)
+![Vite 8.3 / Tailwind v4](https://img.shields.io/badge/Vite%208.3-Tailwind%20v4-6C5CE7?style=flat-square&logo=vite&logoColor=white)
+![Design System: mad-core-ux v1.0 (13 pkgs)](https://img.shields.io/badge/Design%20System-mad--core--ux%20v1.0%20(13%20pkgs)-6C5CE7?style=flat-square)
+![Node.js 20.19+ / Fastify 5](https://img.shields.io/badge/Node.js%2020.19%2B-Fastify%205-160D2B?style=flat-square&logo=nodedotjs&logoColor=white)
+![Biome: 0 errors / 0 warnings](https://img.shields.io/badge/Biome-0%20errors%20%2F%200%20warnings-5241D0?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-5241D0?style=flat-square)](LICENSE)
+[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-6C5CE7?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/madronis)
 
 `aw` (`@agent-workbench/cli`, also installed as `agent-workbench`) is a local web workspace
 that unifies a React 19 + React Compiler, Vite 8, Tailwind CSS v4, and `mad-core-ux`
-frontend with a Fastify 5 HTTP/WebSocket gateway and a lazy-loaded `node-pty` multiplexer
-for managing native coding-agent sessions (Codex CLI, Claude Code, OpenCode, and Brainstorm
-Mix) across **Session**, **Board**, **Graph**, and **Settings** views, plus on-demand
-**Handoffs** review and history dialogs. Sessions stay attached to their original working
-directories and native stores, while every HTTP, WebSocket, terminal, and Git action
-crosses explicit Bearer-token, `Host`/`Origin`, CSP, environment-sanitization, and
-worktree-containment boundaries.
+(`DESIGN.md` v1.0) frontend with a Fastify 5 HTTP/WebSocket gateway and a lazy-loaded
+`node-pty` multiplexer for managing native coding-agent sessions (**Mad Hermes**, Codex CLI,
+Claude Code, OpenCode, and Brainstorm Mix) across **Session**, **Board**, **Graph**,
+**Projects**, and **Settings** views, plus on-demand **Handoffs**, **Captures**, and
+**Notes** panels. Sessions stay attached to their original working directories and native
+stores, while every HTTP, WebSocket, terminal, and Git action crosses explicit Bearer-token,
+`Host`/`Origin`, CSP, environment-sanitization, and worktree-containment boundaries.
 
 ## Quickstart
 
@@ -100,38 +100,38 @@ npm run smoke:security
 <table align="center">
   <tr>
     <td align="center" width="50%">
-      <strong>Session Board (Dark)</strong><br/>
-      <a href="docs/assets/mosaic-board.png"><img src="docs/assets/mosaic-board.png" width="440" alt="Session Board Kanban in dark mode" /></a><br/>
-      <sub>3-column Kanban with pins, tags, and stack steps</sub>
+      <strong>Mad Hermes Fleet Board (Cyber Obsidian Dark)</strong><br/>
+      <a href="docs/assets/mosaic-board.png"><img src="docs/assets/mosaic-board.png" width="440" alt="Mad Hermes Fleet Session Board Kanban in Cyber Obsidian dark mode" /></a><br/>
+      <sub>Multi-profile Mad Hermes sessions, pins, tags, and stack steps</sub>
     </td>
     <td align="center" width="50%">
-      <strong>Dependency Graph (Dark)</strong><br/>
-      <a href="docs/assets/mosaic-graph.png"><img src="docs/assets/mosaic-graph.png" width="440" alt="Session dependency graph in dark mode" /></a><br/>
+      <strong>Dependency Graph (Cyber Obsidian Dark)</strong><br/>
+      <a href="docs/assets/mosaic-graph.png"><img src="docs/assets/mosaic-graph.png" width="440" alt="Mad Hermes session dependency graph in Cyber Obsidian dark mode" /></a><br/>
       <sub>Ordered stacks, dependency edges, and handoff routes</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <strong>Command Palette (<code>Ctrl/Cmd+K</code>)</strong><br/>
-      <a href="docs/assets/mosaic-palette.png"><img src="docs/assets/mosaic-palette.png" width="440" alt="Command palette in dark mode" /></a><br/>
+      <a href="docs/assets/mosaic-palette.png"><img src="docs/assets/mosaic-palette.png" width="440" alt="Command palette in Cyber Obsidian dark mode" /></a><br/>
       <sub>Instant view, action, and session switcher</sub>
     </td>
     <td align="center" width="50%">
-      <strong>Settings &amp; Health (Light Mode)</strong><br/>
-      <a href="docs/assets/mosaic-settings-light.png"><img src="docs/assets/mosaic-settings-light.png" width="440" alt="Settings and health view in light mode" /></a><br/>
-      <sub>Live runtime configuration and backend status</sub>
+      <strong>Settings &amp; Backend Health (Daylight Light Mode)</strong><br/>
+      <a href="docs/assets/mosaic-settings-light.png"><img src="docs/assets/mosaic-settings-light.png" width="440" alt="Settings and backend health view in light mode" /></a><br/>
+      <sub>Pure White &amp; Mist Lavender runtime configuration and live Mad Hermes status</sub>
     </td>
   </tr>
 </table>
 
-_All screenshots above are captured against synthetic temporary fixtures (`fake-codex` and fictional `/tmp` demo directories); no live repositories or credentials are shown._
+_All screenshots above are captured against synthetic temporary fixtures (`hermes` mock CLI and fictional `/tmp` demo directories); no live repositories or credentials are shown._
 
 <details>
-<summary>Additional session, board, and graph previews</summary>
+<summary>Additional live Mad Hermes session, board, and graph previews</summary>
 
-| Agent CLI plus independent Shell | Board | Graph |
+| Mad Hermes CLI Session | Board | Graph |
 |---|---|---|
-| <a href="docs/assets/home-preview.png"><img src="docs/assets/home-preview.png" width="260" alt="Agent CLI session with independent Shell pane" /></a> | <a href="docs/assets/board-preview.png"><img src="docs/assets/board-preview.png" width="260" alt="Three-column session board" /></a> | <a href="docs/assets/graph-preview.png"><img src="docs/assets/graph-preview.png" width="260" alt="Session dependency graph" /></a> |
+| <a href="docs/assets/home-preview.png"><img src="docs/assets/home-preview.png" width="260" alt="Live Mad Hermes CLI session with status badges and independent Shell controls" /></a> | <a href="docs/assets/board-preview.png"><img src="docs/assets/board-preview.png" width="260" alt="Three-column Mad Hermes session board" /></a> | <a href="docs/assets/graph-preview.png"><img src="docs/assets/graph-preview.png" width="260" alt="Mad Hermes session dependency graph" /></a> |
 
 </details>
 
@@ -139,13 +139,13 @@ _All screenshots above are captured against synthetic temporary fixtures (`fake-
 
 | Area | Current status |
 |---|---|
-| Upstream base | Fork of [`reidliu41/agent-workbench`](https://github.com/reidliu41/agent-workbench) (`@agent-workbench/cli@0.3.4`), incorporating upstream `v0.3.4` features (OpenCode native sessions, Native Skill Library, Saved Shell Commands, Favorite Folders, live session activity, Handoffs) plus the `mad-core-ux` redesign and security hardening. |
+| Upstream base | Fork of [`reidliu41/agent-workbench`](https://github.com/reidliu41/agent-workbench) (`@agent-workbench/cli@0.3.4`), incorporating upstream `v0.3.4` features (OpenCode native sessions, Native Skill Library, Saved Shell Commands, Favorite Folders, live session activity, Handoffs, Captures, Notes, Backups, Projects, split panes) plus native **Mad Hermes** fleet support, the `mad-core-ux` `DESIGN.md` v1.0 redesign, and security hardening. |
 | Monorepo workspaces | 6 npm workspaces (`apps/cli`, `apps/server`, `apps/web`, `packages/protocol`, `packages/core`, `packages/adapters`) on Node.js `>=20.19.0` and TypeScript `5.8`. |
-| Design system | `13` active `@madronis/*` packages vendored under `apps/web/vendor/` from `16` entries in `apps/web/vendor/MANIFEST.json` (`SHA-256` and `SHA-512` metadata). `npm run check:vendor` verifies the `SHA-256` digests of all present tarballs, requiring at least `13` verified tarballs and skipping absent manifest entries. |
-| Frontend quality | Biome `2.6.7` (`73` files checked, `0` errors / `0` warnings) and Vitest `5.1.1` + `axe-core` (`7` test files, `53` passing tests). |
-| Smoke & security coverage | `19` smoke scripts (`smoke` plus `18` `smoke:*` scripts) in `package.json`, including `smoke:security`, `smoke:cli`, `smoke:native`, `smoke:claude`, `smoke:opencode`, `smoke:handoffs`, `smoke:handoffs:claude`, `smoke:graph`, `smoke:skills`, `smoke:prompts`, `smoke:clipboard`, `smoke:links`, `smoke:directories`, `smoke:questions`, `smoke:activity`, and `smoke:shell-commands`. |
-| Packaging hygiene | `prepack` / `npm run check:package` (`scripts/check-package-contents.mjs`) enforces an explicit allowlist of `22` fixed public file paths (including `package.json`) plus the two hashed asset patterns (`apps/web/dist/assets/*.js`, `apps/web/dist/assets/*.css`), rejecting any unexpected or missing release files. Auto-generated [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) is bundled. |
-| Repository screenshots | The 2x2 `mad-core-ux` mosaic screenshots live in `docs/assets/` for the repository README, while `package.json` `files` currently packages the SVG logo and three legacy preview PNGs (`home-preview.png`, `board-preview.png`, `graph-preview.png`). |
+| Design system | `13` active `@madronis/*` packages vendored under `apps/web/vendor/` from `16` entries in `apps/web/vendor/MANIFEST.json` (`DESIGN.md` v1.0 Cyber Obsidian `#0E091C`, Pure White `#FFFFFF`, Madronis Purple `#6C5CE7`, canonical emblem, `SHA-256` and `SHA-512` metadata). `npm run check:vendor` verifies the `SHA-256` digests of all present tarballs. |
+| Frontend quality | Biome `2.6.7` (`86` files checked, `0` errors / `0` warnings) and Vitest `5.1.1` + `axe-core` (`8` test files, `62` passing tests). |
+| Smoke & security coverage | `20` smoke scripts (`smoke` plus `19` `smoke:*` scripts) in `package.json`, including `smoke:hermes`, `smoke:security`, `smoke:cli`, `smoke:native`, `smoke:claude`, `smoke:opencode`, `smoke:handoffs`, `smoke:handoffs:claude`, `smoke:graph`, `smoke:skills`, `smoke:prompts`, `smoke:clipboard`, `smoke:links`, `smoke:directories`, `smoke:questions`, `smoke:activity`, and `smoke:shell-commands`. |
+| Packaging hygiene | `prepack` / `npm run check:package` (`scripts/check-package-contents.mjs`) enforces an explicit allowlist of public release files plus hashed Vite asset patterns, rejecting unexpected or missing files. Auto-generated [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) is bundled. |
+| Repository screenshots | Updated `DESIGN.md` v1.0 mosaic and preview PNGs under `docs/assets/` showcase the native Mad Hermes fleet in both Cyber Obsidian dark and Pure White light themes. |
 
 ## Architecture
 
@@ -236,7 +236,7 @@ flowchart LR
 
 | Capability area | Components | Highlights |
 |---|---|---|
-| **Native coding-agent sessions** | Codex CLI, Claude Code, OpenCode, Brainstorm Mix | OpenCode reads its native SQLite metadata catalog without launching a CLI, Claude Code scans native project directories without launching a CLI, and Codex CLI discovers sessions through `codex app-server`. Resume by native ID and original `cwd`; confirmed native deletion preserving the project. |
+| **Native coding-agent sessions** | **Mad Hermes**, Codex CLI, Claude Code, OpenCode, Brainstorm Mix | Mad Hermes discovers read-only SQLite session catalogs across default and named profiles (`HERMES_HOME`, `HERMES_CLI_COMMAND`), supports native personal/project skills, and detects self-evolution capability; OpenCode, Claude Code, and Codex CLI likewise resume by native ID and original `cwd`. |
 | **Session Board & Stacks** | 3-column To do / Doing / Done Kanban | Reusable tags, pins, custom names/icons, independent expand/collapse controls, and native session timestamps. |
 | **Dependency Graph & Handoffs** | Pan / Fit / Auto layout, Review and Auto handoff modes | Saved negative and positive node coordinates, editable message instructions, handoff history, and native receipt tracking. |
 | **Terminal & Independent Shell** | `xterm.js 6` plus headless serialization | Lazy PTY attach, Select commands to editable Run in Shell preview with empty-prompt readiness check, independent 80%-200% zoom, and hyperlink preview popover. |

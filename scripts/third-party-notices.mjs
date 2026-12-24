@@ -21,7 +21,7 @@ const skipCssPlugin = {
 // Analyze both entry points so notices follow bundled dependencies, including
 // lazy browser imports. No analysis output is written into the release folders.
 const bundles = await Promise.all([
-  build({ absWorkingDir: root, entryPoints: ["apps/cli/src/index.ts"], bundle: true, platform: "node", format: "esm", external: ["node-pty"], metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
+  build({ absWorkingDir: root, entryPoints: ["apps/cli/src/index.ts"], bundle: true, platform: "node", format: "esm", external: ["node-pty", "better-sqlite3", "playwright-core"], metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
   build({ absWorkingDir: root, entryPoints: ["apps/web/src/main.tsx"], bundle: true, platform: "browser", format: "esm", plugins: [skipCssPlugin], metafile: true, write: false, outdir: "dist/license-analysis", logLevel: "silent" }),
 ]);
 const packageRoots = new Set();

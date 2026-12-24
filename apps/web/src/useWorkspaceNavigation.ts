@@ -78,7 +78,10 @@ function readRoute(): WorkspaceRoute {
     stackId: params.get("stack") || undefined,
     tags: [...new Set((params.get("tags") ?? "").split(",").filter(Boolean).slice(0, 100))],
     returnView:
-      previous === "settings" || previous === "board" || previous === "graph"
+      previous === "settings" ||
+      previous === "board" ||
+      previous === "graph" ||
+      previous === "projects"
         ? previous
         : undefined,
   };

@@ -81,7 +81,7 @@ async function images(browser: Browser, sources: Buffer[], output: string | unde
     canvas.width = images.reduce((width, image) => width + image.width, gutter);
     canvas.height = Math.max(...images.map((image) => image.height));
     const context = canvas.getContext("2d")!;
-    context.fillStyle = "#182123";
+    context.fillStyle = "#0E091C";
     context.fillRect(0, 0, canvas.width, canvas.height);
     let x = 0;
     for (const image of images) {
