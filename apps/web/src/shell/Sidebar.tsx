@@ -2,7 +2,7 @@ import type { BackendStatus, NativeCliSession, SessionGraphState } from "@agent-
 import { SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { MadronisLogoMark } from "@madronis/icons";
 import { Badge } from "@madronis/react";
-import { Columns3, Command, Network, Plus, RefreshCw, Settings } from "lucide-react";
+import { Columns3, Command, FolderKanban, Network, Plus, RefreshCw, Settings } from "lucide-react";
 import type React from "react";
 import { AgentSelector } from "../components/AgentSelector";
 import { PinIcon, SessionActionButton, type SessionMenuHandler } from "../SessionActions";
@@ -24,6 +24,7 @@ export interface SidebarProps {
   onRefreshSessions: () => void;
   onSelectBoard: () => void;
   onSelectGraph: () => void;
+  onSelectProjects?: () => void;
   onSelectSettings: () => void;
   onSearchChange: (value: string) => void;
   onSessionMenu: SessionMenuHandler;
@@ -50,6 +51,7 @@ export function Sidebar({
   onSearchChange,
   onSelectBoard,
   onSelectGraph,
+  onSelectProjects = () => undefined,
   onSelectSettings,
   onSessionMenu,
   openingId,
@@ -104,6 +106,16 @@ export function Sidebar({
             >
               <Network aria-hidden="true" size={13} />
               <span>Graph</span>
+            </button>
+            <button
+              aria-label="Projects"
+              aria-pressed={view === "projects"}
+              className="secondary compact-button"
+              onClick={onSelectProjects}
+              type="button"
+            >
+              <FolderKanban aria-hidden="true" size={13} />
+              <span>Projects</span>
             </button>
             <button
               aria-label="Board"

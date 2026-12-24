@@ -5,6 +5,7 @@ import { access, appendFile, lstat, mkdir, open, readFile, readdir, realpath, st
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { populateSessionBoard } from "@agent-workbench/protocol";
+import { prepareSessionDirectory } from "../security/sessionDirectory.js";
 import { sanitizedChildEnv } from "../security/token.js";
 import type {
   AgentContextStatus,
@@ -422,6 +423,12 @@ export class WorkbenchOrchestrator {
       throw Object.assign(new Error("Native profiles are only supported for Mad Hermes sessions."), { statusCode: 400 });
     }
     if (input.backendId === "hermes") validateHermesProfile(input.profile);
+    if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") {
+      throw Object.assign(new Error("Invalid session folder creation flag."), { code: "INVALID_PATH", statusCode: 400 });
+    }
+    if (input.createCwd && (input.sessionId !== undefined || input.taskId !== undefined || !input.cwd)) {
+      throw Object.assign(new Error("Folder creation is only available for a new session with an absolute path."), { code: "INVALID_PATH", statusCode: 400 });
+    }
     if (input.taskId) {
       const task = await this.options.store.getTask(input.taskId);
       if (!task || task.backendId !== input.backendId) throw new Error("Session not found.");
@@ -450,7 +457,9 @@ export class WorkbenchOrchestrator {
     if (backendId === "claude" && input.sessionId && !claude && saved?.agentSessionResumeMode !== "new") throw new Error("Claude session not found. Refresh the session list.");
     if (backendId === "opencode" && input.sessionId && !opencode && saved?.agentSessionResumeMode !== "new") throw new Error("OpenCode session not found. Refresh the session list.");
     if (backendId === "hermes" && input.sessionId && !hermes && saved?.agentSessionResumeMode !== "new") throw new Error("Mad Hermes session not found. Refresh the session list.");
-    const cwd = resolve(native?.cwd ?? claude?.cwd ?? opencode?.cwd ?? hermes?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
+    const cwd = input.createCwd
+      ? await prepareSessionDirectory(input.cwd, true)
+      : resolve(native?.cwd ?? claude?.cwd ?? opencode?.cwd ?? hermes?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
     if (!(await stat(cwd)).isDirectory()) throw new Error(`Session directory is not a directory: ${cwd}`);
     const projects = await this.options.store.listProjects();
     const now = new Date().toISOString();
@@ -1592,7 +1601,7 @@ export class WorkbenchOrchestrator {
 
   async getSessionBoard(backendId: string): Promise<SessionBoardState> {
     const { sessions } = await this.listNativeSessions(backendId);
-    return populateSessionBoard(await this.options.store.getSessionBoard(backendId), sessions.map((session) => session.id));
+    return populateSessionBoard(await this.options.store.getSessionBoard(backendId), sessions);
   }
 
   async moveSessionOnBoard(move: MoveSessionBoardRequest): Promise<SessionBoardState> {
@@ -1600,7 +1609,7 @@ export class WorkbenchOrchestrator {
     if (move.beforeSessionId !== undefined) validateBoardSessionId(move.backendId, move.beforeSessionId);
     const { sessions } = await this.listNativeSessions(move.backendId);
     if (!sessions.some((session) => session.id === move.sessionId)) throw new Error("Session not found in this agent's catalog.");
-    return this.options.store.moveSessionOnBoard(move, sessions.map((session) => session.id));
+    return this.options.store.moveSessionOnBoard(move, sessions);
   }
 
   async updateSessionNotes(taskId: string, notes: string): Promise<Task> {
@@ -1621,9 +1630,10 @@ export class WorkbenchOrchestrator {
     return this.options.store.updateSessionCustomization(input);
   }
 
-  async deleteNativeCodexSession(sessionId: string): Promise<DeleteNativeCliSessionResponse> {
+  async deleteNativeCodexSession(sessionId: string, releaseWriter: () => Promise<void> = async () => undefined): Promise<DeleteNativeCliSessionResponse> {
     const before = await this.listNativeSessions("codex", true);
     if (!before.sessions.some((session) => session.id === sessionId)) throw new Error("Codex session not found. Refresh the session list.");
+    await releaseWriter();
     await deleteNativeCodexThread(sessionId);
     const deletedSessionIds = new Set([sessionId]);
     let warning: string | undefined;

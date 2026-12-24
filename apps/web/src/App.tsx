@@ -25,7 +25,8 @@ import { BrainstormInspector } from "./features/brainstorm/BrainstormInspector";
 import { BrainstormPanel } from "./features/brainstorm/BrainstormPanel";
 import { SettingsWorkspace } from "./features/settings/SettingsWorkspace";
 import { HandoffCenter } from "./HandoffCenter";
-import { NewSessionDialog } from "./NewSessionDialog";
+import { NewSessionDialog, type NewSessionOptions } from "./NewSessionDialog";
+import ProjectBrowser from "./ProjectBrowser";
 import {
   SessionActionsMenu,
   type SessionMenuAnchor,
@@ -34,10 +35,12 @@ import {
 import { SessionActivityProvider } from "./SessionActivity";
 import { SessionBoard } from "./SessionBoard";
 import { useSessionCardDetails } from "./SessionCardDetails";
+import { SessionPane } from "./SessionPane";
 import { Sidebar } from "./shell/Sidebar";
 import { WorkspaceCommandPalette } from "./shell/WorkspaceCommandPalette";
 import { TagEditor } from "./TagEditor";
 import { ThemeToggle } from "./theme/ThemeToggle";
+import { useProjectCatalogs } from "./useProjectCatalogs";
 import { useSessionOrganization } from "./useSessionOrganization";
 import { useSessionSearch } from "./useSessionSearch";
 import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
@@ -120,13 +123,11 @@ const loadSessionBoard = (backendId: string) =>
   api<SessionBoardState>(`/api/session-board?backendId=${encodeURIComponent(backendId)}`);
 const moveSessionBoard = (move: MoveSessionBoardRequest) =>
   api<SessionBoardState>("/api/session-board", { method: "PATCH", body: JSON.stringify(move) });
-const browseSessionDirectories = (path?: string, signal?: AbortSignal) =>
-  api<DirectoryBrowserResponse>(
-    `/api/filesystem/directories${path ? `?path=${encodeURIComponent(path)}` : ""}`,
-    {
-      signal,
-    },
-  );
+const browseSessionDirectories = (path?: string, signal?: AbortSignal, allowMissing = false) => {
+  const suffix = allowMissing ? "&allowMissing=1" : "";
+  const query = path ? `?path=${encodeURIComponent(path)}${suffix}` : "";
+  return api<DirectoryBrowserResponse>(`/api/filesystem/directories${query}`, { signal });
+};
 
 export function mergeAgentEvents(current: AgentEvent[], incoming: AgentEvent[]): AgentEvent[] {
   const unique = new Map<string, AgentEvent>();
@@ -153,6 +154,12 @@ export function App(): React.JSX.Element {
     SessionMenuAnchor & { backendId: string; sessionId: string }
   >();
   const [selectedTask, setSelectedTask] = useState<Task>();
+  const [splitTask, setSplitTask] = useState<Task>();
+  const [openingSplit, setOpeningSplit] = useState(false);
+  const [splitChooser, setSplitChooser] = useState(false);
+  const [activePane, setActivePane] = useState<"primary" | "split">("primary");
+  const splitVersion = useRef(0);
+  const projectCatalog = useProjectCatalogs(view === "projects" || splitChooser, token);
   const { search } = navigation.ui;
   const setSearch = navigation.setSearch;
   const sessionSearch = useSessionSearch(sessions, search);
@@ -427,6 +434,13 @@ export function App(): React.JSX.Element {
   }
 
   async function openSession(session: NativeCliSession, restoring = false): Promise<void> {
+    if (
+      splitTask?.backendId === session.backendId &&
+      (splitTask.agentSessionId ?? splitTask.id) === session.id &&
+      (session.backendId !== "hermes" || splitTask.agentSessionProfile === session.profile)
+    ) {
+      closeSplit();
+    }
     if (!restoring) {
       navigation.navigate({
         backendId: session.backendId,
@@ -489,10 +503,66 @@ export function App(): React.JSX.Element {
     }
   }
 
-  async function createSession(cwd: string, name?: string): Promise<void> {
-    if (creatingRef.current) {
+  function closeSplit(): void {
+    splitVersion.current++;
+    setSplitTask(undefined);
+    setOpeningSplit(false);
+    setSplitChooser(false);
+    setActivePane("primary");
+  }
+
+  async function openSplitSession(session: NativeCliSession): Promise<void> {
+    const primary = selectedTaskRef.current;
+    if (!primary || primary.backendId === "brainstorm-mix") {
+      setError("Open an agent session before choosing a comparison.");
       return;
     }
+    const same = (task: Task | undefined) =>
+      task?.backendId === session.backendId &&
+      (task.agentSessionId ?? task.id) === session.id &&
+      (session.backendId !== "hermes" || task.agentSessionProfile === session.profile);
+    if (same(primary)) {
+      setError("That session is already open in the primary pane.");
+      return;
+    }
+    if (same(splitTask)) {
+      setActivePane("split");
+      setSplitChooser(false);
+      navigation.navigate({ view: "session" });
+      return;
+    }
+    const version = ++splitVersion.current;
+    setOpeningSplit(true);
+    setError(undefined);
+    try {
+      const opened = await api<Task>("/api/native-sessions/open", {
+        method: "POST",
+        body: JSON.stringify({
+          backendId: session.backendId,
+          sessionId: session.id,
+          profile: session.profile,
+        }),
+      });
+      if (version !== splitVersion.current) return;
+      setSplitTask({ ...opened, title: session.displayName, worktreePath: session.cwd });
+      setActivePane("split");
+      setSplitChooser(false);
+      navigation.navigate({ view: "session" });
+    } catch (failure) {
+      if (version === splitVersion.current) {
+        setError(failure instanceof Error ? failure.message : String(failure));
+      }
+    } finally {
+      if (version === splitVersion.current) setOpeningSplit(false);
+    }
+  }
+
+  async function createSession(
+    cwd: string,
+    name?: string,
+    options?: NewSessionOptions,
+  ): Promise<void> {
+    if (creatingRef.current) return;
     creatingRef.current = true;
     const version = ++selectionVersion.current;
     const sourceEntry = navigation.getEntryId();
@@ -501,10 +571,10 @@ export function App(): React.JSX.Element {
     try {
       const task = await api<Task>("/api/native-sessions/open", {
         method: "POST",
-        body: JSON.stringify({ backendId, cwd }),
+        body: JSON.stringify({ backendId, cwd, createCwd: options?.createCwd || undefined }),
       });
       let customization: SessionCustomization | undefined;
-      let nameError: string | undefined;
+      const warnings: string[] = [];
       if (name) {
         try {
           customization = await api<SessionCustomization>("/api/native-sessions/customization", {
@@ -517,34 +587,59 @@ export function App(): React.JSX.Element {
           });
           listVersion.current++;
         } catch (failure) {
-          nameError = `Session created, but its name could not be saved. Use Rename to try again. ${failure instanceof Error ? failure.message : String(failure)}`;
+          const message = failure instanceof Error ? failure.message : String(failure);
+          warnings.push(
+            `Session created, but its name could not be saved. Use Rename to try again. ${message}`,
+          );
         }
       }
-      if (version !== selectionVersion.current || navigation.getEntryId() !== sourceEntry) {
-        return;
+      const id = task.agentSessionId ?? task.id;
+      if (options && options.column !== "todo") {
+        try {
+          await moveSessionBoard({
+            backendId: task.backendId,
+            sessionId: id,
+            column: options.column,
+          });
+        } catch {
+          warnings.push(
+            "Session created, but its board column could not be confirmed. Check Board to move it.",
+          );
+        }
       }
-      setFolderDialog(false);
-      setSelectedTask(task);
-      setCreationWarning(
-        nameError
-          ? {
-              backendId: task.backendId,
-              sessionId: task.agentSessionId ?? task.id,
-              message: nameError,
-            }
-          : undefined,
+      if (version !== selectionVersion.current || navigation.getEntryId() !== sourceEntry) return;
+      const opened = { ...task, title: customization?.name || task.title };
+      const openToRight = Boolean(
+        options?.openToRight &&
+          selectedTaskRef.current &&
+          selectedTaskRef.current.backendId !== "brainstorm-mix",
       );
-      navigation.navigate({
-        backendId: task.backendId,
-        view: "session",
-        sessionId: task.agentSessionId ?? task.id,
-        returnView: undefined,
-      });
+      setFolderDialog(false);
+      if (openToRight) {
+        splitVersion.current++;
+        setSplitTask(opened);
+        setActivePane("split");
+        navigation.navigate({ view: "session" });
+        if (warnings.length) setError(warnings.join(" "));
+      } else {
+        setSelectedTask(opened);
+        setCreationWarning(
+          warnings.length
+            ? { backendId: task.backendId, sessionId: id, message: warnings.join(" ") }
+            : undefined,
+        );
+        navigation.navigate({
+          backendId: task.backendId,
+          view: "session",
+          sessionId: id,
+          returnView: undefined,
+        });
+      }
       setSessions((current) => [
         {
           backendId: backendId as NativeCliBackendId,
           backendName: backends.find((backend) => backend.id === backendId)?.name ?? "Codex CLI",
-          id: task.agentSessionId ?? task.id,
+          id,
           taskId: task.id,
           cwd: task.worktreePath ?? cwd,
           displayName: customization?.name || task.title,
@@ -581,6 +676,16 @@ export function App(): React.JSX.Element {
       body: JSON.stringify({ notes }),
     });
     updateSelectedTask(updated);
+    return updated;
+  }
+
+  async function saveTaskNotes(task: Task, notes: string): Promise<Task> {
+    const updated = await api<Task>(`/api/sessions/${task.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ notes }),
+    });
+    setSelectedTask((current) => (current?.id === updated.id ? updated : current));
+    setSplitTask((current) => (current?.id === updated.id ? updated : current));
     return updated;
   }
 
@@ -657,6 +762,13 @@ export function App(): React.JSX.Element {
       },
     );
     const ids = new Set(result.deletedSessionIds);
+    if (
+      splitTask?.backendId === session.backendId &&
+      (ids.has(splitTask.agentSessionId ?? "") || result.deletedTaskIds.includes(splitTask.id)) &&
+      (session.backendId !== "hermes" || splitTask.agentSessionProfile === session.profile)
+    ) {
+      closeSplit();
+    }
     listVersion.current++;
     setLoading(false);
     setSessions((current) =>
@@ -719,7 +831,7 @@ export function App(): React.JSX.Element {
   const tabTitle =
     view === "session"
       ? (routeSession?.displayName ?? (taskMatchesRoute ? selectedTask?.title : undefined))
-      : { settings: "Settings", graph: "Graph", board: "Board" }[view];
+      : { settings: "Settings", graph: "Graph", board: "Board", projects: "Projects" }[view];
 
   useEffect(() => {
     document.title = tabTitle?.trim() ? `${tabTitle.trim()} · Agent Workbench` : "Agent Workbench";
@@ -769,6 +881,7 @@ export function App(): React.JSX.Element {
               setView("graph");
             }
           }}
+          onSelectProjects={() => setView(view === "projects" ? "session" : "projects")}
           onSelectSettings={() => setView(view === "settings" ? "session" : "settings")}
           onSessionMenu={showSessionMenu}
           openingId={openingId}
@@ -794,8 +907,10 @@ export function App(): React.JSX.Element {
             backends={backends}
             config={runtimeConfig}
             doctor={doctor}
+            agent={backendId}
             doctorRunning={doctorRunning}
             onRefresh={() => void refreshSettings()}
+            token={token}
           />
         ) : null}
         {view === "board" ? (
@@ -863,6 +978,20 @@ export function App(): React.JSX.Element {
             />
           </React.Suspense>
         ) : null}
+        {view === "projects" ? (
+          <ProjectBrowser
+            error={projectCatalog.error}
+            loading={projectCatalog.loading}
+            onOpen={(session) => void openSession(session)}
+            onRefresh={projectCatalog.refresh}
+            onSplit={
+              activeTask && activeTask.backendId !== "brainstorm-mix"
+                ? (session) => void openSplitSession(session)
+                : undefined
+            }
+            sessions={projectCatalog.sessions}
+          />
+        ) : null}
 
         <div className="native-session-view" hidden={view !== "session"}>
           {activeTask?.backendId === "brainstorm-mix" ? (
@@ -916,30 +1045,77 @@ export function App(): React.JSX.Element {
               </aside>
             </div>
           ) : activeTask ? (
-            <React.Suspense
-              fallback={
-                <div className="empty flex items-center gap-2 p-6">
-                  <Spinner label="Opening terminal" size="sm" />
-                  <span>Opening terminal…</span>
-                </div>
-              }
-            >
-              <NativeTerminalWorkspace
-                key={activeTask.id}
-                onSaveSummary={saveNotes}
-                onTaskUpdated={updateSelectedTask}
+            <div className={`session-panes${splitTask ? " is-split" : ""}`}>
+              <SessionPane
+                active={activePane === "primary"}
+                onFocus={() => setActivePane("primary")}
+                split={Boolean(splitTask)}
                 task={
                   selectedSession
-                    ? {
-                        ...activeTask,
-                        title: selectedSession.displayName,
-                        worktreePath: selectedSession.cwd,
-                      }
+                    ? { ...activeTask, title: selectedSession.displayName }
                     : activeTask
                 }
-                token={token}
-              />
-            </React.Suspense>
+              >
+                <React.Suspense
+                  fallback={
+                    <div className="empty flex items-center gap-2 p-6">
+                      <Spinner label="Opening terminal" size="sm" />
+                      <span>Opening terminal…</span>
+                    </div>
+                  }
+                >
+                  <NativeTerminalWorkspace
+                    key={activeTask.id}
+                    onSaveSummary={saveNotes}
+                    onTaskUpdated={updateSelectedTask}
+                    onToggleSplit={() => {
+                      if (splitTask) closeSplit();
+                      else setSplitChooser(true);
+                    }}
+                    splitActive={Boolean(splitTask)}
+                    task={
+                      selectedSession
+                        ? {
+                            ...activeTask,
+                            title: selectedSession.displayName,
+                            worktreePath: selectedSession.cwd,
+                          }
+                        : activeTask
+                    }
+                    token={token}
+                  />
+                </React.Suspense>
+              </SessionPane>
+              {splitTask ? (
+                <SessionPane
+                  active={activePane === "split"}
+                  onClose={closeSplit}
+                  onFocus={() => setActivePane("split")}
+                  split
+                  task={splitTask}
+                >
+                  <React.Suspense
+                    fallback={<p className="session-pane-loading">Loading comparison…</p>}
+                  >
+                    <NativeTerminalWorkspace
+                      key={splitTask.id}
+                      onSaveSummary={(summary) => saveTaskNotes(splitTask, summary)}
+                      onTaskUpdated={(updated) =>
+                        setSplitTask((current) =>
+                          current?.id === updated.id
+                            ? { ...updated, title: current.title }
+                            : current,
+                        )
+                      }
+                      onToggleSplit={closeSplit}
+                      splitActive
+                      task={splitTask}
+                      token={token}
+                    />
+                  </React.Suspense>
+                </SessionPane>
+              ) : null}
+            </div>
           ) : (
             <section className="native-session-empty">
               <h2>
@@ -1020,11 +1196,47 @@ export function App(): React.JSX.Element {
       {folderDialog ? (
         <NewSessionDialog
           backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId}
+          canSplit={Boolean(activeTask && activeTask.backendId !== "brainstorm-mix")}
           creating={creating}
           onBrowse={browseSessionDirectories}
           onClose={() => setFolderDialog(false)}
           onCreate={createSession}
         />
+      ) : null}
+
+      {splitChooser && activeTask ? (
+        <div className="modal-backdrop split-chooser-backdrop">
+          <section
+            aria-label="Choose a session to compare"
+            aria-modal="true"
+            className="modal wide split-chooser"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setSplitChooser(false);
+            }}
+            role="dialog"
+          >
+            <header>
+              <div>
+                <h2>Compare sessions</h2>
+                <p>Choose a session to open beside {activeTask.title}.</p>
+              </div>
+              <button className="secondary" onClick={() => setSplitChooser(false)} type="button">
+                Close
+              </button>
+            </header>
+            <ProjectBrowser
+              error={projectCatalog.error}
+              loading={projectCatalog.loading || openingSplit}
+              onOpen={(session) => void openSplitSession(session)}
+              onRefresh={projectCatalog.refresh}
+              sessions={projectCatalog.sessions.filter(
+                (session) =>
+                  session.backendId !== activeTask.backendId ||
+                  (session.id !== activeTask.agentSessionId && session.taskId !== activeTask.id),
+              )}
+            />
+          </section>
+        </div>
       ) : null}
 
       <WorkspaceCommandPalette

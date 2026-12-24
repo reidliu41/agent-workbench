@@ -161,7 +161,11 @@ export async function deleteNativeCodexThread(id: string): Promise<void> {
     });
   } catch (error) {
     const failure = error as Error & { stderr?: string };
-    throw new Error(failure.stderr?.trim() || failure.message);
+    const message = failure.stderr?.trim() || failure.message;
+    if (/^(?:Error: )?failed to delete session\.?$/i.test(message)) {
+      throw Object.assign(new Error("Codex could not delete this session. If it is open in another terminal or Workbench instance, close it there and retry."), { code: "CODEX_DELETE_FAILED" });
+    }
+    throw new Error(message);
   } finally {
     catalog = undefined;
   }

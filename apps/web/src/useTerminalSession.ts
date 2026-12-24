@@ -84,6 +84,7 @@ export function useTerminalSession({
   const [selection, setSelection] = useState<TerminalTextSelection>();
   const [selectionBox, setSelectionBox] = useState<TerminalSelectionBox>();
   const [selectionError, setSelectionError] = useState<string>();
+  const [captureVersion, setCaptureVersion] = useState(0);
   updateRef.current = onTaskUpdated;
   fontSizeRef.current = fontSize;
   worktreePathRef.current = task.worktreePath;
@@ -448,6 +449,7 @@ export function useTerminalSession({
         if (message.type === "task.updated" && message.task?.id === task.id)
           updateRef.current?.(message.task);
         if (message.taskId && message.taskId !== task.id) return;
+        if (message.type === "capture.ready") setCaptureVersion((value) => value + 1);
         if (message.type === `${channel}.output` && typeof message.data === "string") {
           writes++;
           terminal.write(message.data, () => {
@@ -758,6 +760,7 @@ export function useTerminalSession({
     selection,
     selectionBox,
     selectionError,
+    captureVersion,
   };
 }
 

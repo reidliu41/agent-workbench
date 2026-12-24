@@ -5,8 +5,11 @@ import type {
 } from "@agent-workbench/protocol";
 import { Alert, Badge } from "@madronis/react";
 import { RefreshCw, Server, ShieldCheck, Terminal } from "lucide-react";
-import type React from "react";
+import React from "react";
+import BackupSettings from "../../BackupSettings";
 import { isVisibleAgent } from "../../components/AgentSelector";
+
+const CapturePanel = React.lazy(() => import("../../CapturePanel"));
 
 export interface SettingsWorkspaceProps {
   backends: BackendStatus[];
@@ -14,6 +17,8 @@ export interface SettingsWorkspaceProps {
   doctor?: SystemDoctorResponse;
   doctorRunning: boolean;
   onRefresh: () => void;
+  token?: string;
+  agent?: string;
 }
 
 export function SettingsWorkspace({
@@ -22,6 +27,8 @@ export function SettingsWorkspace({
   doctor,
   doctorRunning,
   onRefresh,
+  token = "",
+  agent = "codex",
 }: SettingsWorkspaceProps): React.JSX.Element {
   const visibleBackends = backends.filter((backend) => isVisibleAgent(backend.id));
   const commands = config?.backendCommands.filter((backend) => isVisibleAgent(backend.id)) ?? [];
@@ -50,7 +57,7 @@ export function SettingsWorkspace({
         <header>
           <div>
             <h2>Settings</h2>
-            <p>Read-only runtime configuration for this local Workbench process.</p>
+            <p>Local runtime configuration, capture storage, and private backups.</p>
           </div>
           <button
             className="secondary compact-button"
@@ -122,6 +129,10 @@ export function SettingsWorkspace({
             </div>
           </section>
         ) : null}
+        <BackupSettings agent={agent} token={token} />
+        <React.Suspense fallback={<p className="empty">Loading Capture settings…</p>}>
+          <CapturePanel token={token} />
+        </React.Suspense>
       </section>
 
       <aside className="settings-side">

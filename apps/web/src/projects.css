@@ -1,0 +1,126 @@
+@reference "./styles/app.css";
+
+.project-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 18px;
+  overflow: auto;
+  color: var(--aw-text);
+}
+
+.project-browser-heading,
+.project-tools,
+.project-group > header,
+.project-session,
+.project-session-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.project-browser-heading,
+.project-group > header,
+.project-session {
+  justify-content: space-between;
+}
+
+.project-browser-heading h2,
+.project-browser-heading p {
+  margin: 0;
+}
+
+.project-browser-heading p,
+.project-meta,
+.project-session-title small {
+  color: var(--aw-secondary);
+}
+
+.project-tools select,
+.project-tools input {
+  min-height: 34px;
+  border: 1px solid var(--aw-divider);
+  border-radius: var(--radius-sm);
+  background: var(--aw-input);
+  color: var(--aw-text);
+}
+
+.project-tools input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+}
+
+.project-list {
+  display: grid;
+  gap: 10px;
+}
+
+.project-group {
+  overflow: hidden;
+  border: 1px solid var(--aw-divider);
+  border-radius: var(--radius-md);
+  background: var(--aw-elevated);
+}
+
+.project-group > header {
+  min-height: 44px;
+  padding: 5px 7px;
+}
+
+.project-toggle {
+  min-width: 0;
+  justify-content: start;
+  color: inherit;
+}
+
+.project-toggle strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px 8px 42px;
+  font-size: 11px;
+}
+
+.project-meta > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-rows {
+  border-top: 1px solid var(--aw-divider);
+}
+
+.project-session {
+  min-width: 0;
+  padding: 8px 10px 8px 32px;
+  border-bottom: 1px solid var(--aw-divider);
+}
+
+.project-session:last-child {
+  border-bottom: 0;
+}
+
+.project-session:hover {
+  background: var(--aw-list-hover);
+}
+
+.project-session-title {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.project-session-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

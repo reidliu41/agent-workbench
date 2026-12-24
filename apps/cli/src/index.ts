@@ -8,6 +8,7 @@ import { Command } from "commander";
 import { defaultStorePath, sanitizedChildEnv } from "@agent-workbench/core";
 import { createWorkbenchServer, isAllInterfaces, type StartedServer } from "@agent-workbench/server";
 import { WorkbenchService, servicePort, type ServiceOptions, type ServiceStatus } from "./service.js";
+import { registerCapture } from "./capture.js";
 
 const program = new Command();
 
@@ -64,6 +65,8 @@ program.command("status").description("Show the background user service status w
 program.command("url").description("Show the running service's private, tokenized access URLs.").action(async () => {
   for (const url of await service.urls()) console.log(url);
 });
+
+registerCapture(program);
 
 program.command("doctor").description("Check local prerequisites.").action(async () => {
   const host = process.env.AGENT_WORKBENCH_HOST ?? "127.0.0.1";

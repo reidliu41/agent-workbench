@@ -222,11 +222,11 @@ export class SqliteStore implements WorkbenchStore {
     return row ? parseJson<SessionBoardState>(row.value) : { todo: [], doing: [], done: [] };
   }
 
-  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState> {
+  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly import("@agent-workbench/protocol").BoardSession[]): Promise<SessionBoardState> {
     return this.open().transaction(() => {
       const key = `session_board:${move.backendId}`;
       const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
-      const board = moveSessionOnBoard(row ? parseJson<SessionBoardState>(row.value) : { todo: [], doing: [], done: [] }, sessionIds, move);
+      const board = moveSessionOnBoard(row ? parseJson<SessionBoardState>(row.value) : { todo: [], doing: [], done: [] }, sessions, move);
       this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, JSON.stringify(board));
       return board;
     })();

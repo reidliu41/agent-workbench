@@ -31,13 +31,16 @@ import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectio
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
+import { registerBackups } from "./backups.js";
+import { registerCaptures } from "./captures.js";
+import { registerStudyNotes } from "./studyNotes.js";
 import { AgentActivity } from "./agentActivity.js";
 import { SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, type DeleteSkillRequest, type SaveSkillRequest } from "@agent-workbench/protocol";
 import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { EventBus, GitClient, HERMES_SESSION_ID, hermesSessionResumeArgs, OPENCODE_SESSION_ID, validateHermesProfile, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
+import { EventBus, captureTaskScope, GitClient, HERMES_SESSION_ID, hermesSessionResumeArgs, OPENCODE_SESSION_ID, prepareSessionDirectory, validateHermesProfile, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, HermesTerminalBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
@@ -88,6 +91,7 @@ import type {
   UploadSessionImageRequest,
   UploadSessionImageResponse,
 } from "@agent-workbench/protocol";
+export { readStudyNote, writeStudyNote } from "./studyNotes.js";
 
 export interface ServerOptions {
   host?: string;
@@ -210,7 +214,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, nativeHermes: 1 },
+    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, nativeHermes: 1, capture: 1, studyNotes: 1, backups: 1 },
   }));
 
   app.get("/api/storage/status", async () => store.health());
@@ -372,8 +376,8 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
 
   app.get("/api/filesystem/directories", async (request): Promise<DirectoryBrowserResponse> => {
-    const query = request.query as { path?: string };
-    return browseDirectories(query.path);
+    const query = request.query as { path?: string; allowMissing?: string };
+    return browseDirectories(query.path, query.allowMissing === "1");
   });
 
   app.get("/api/projects", async () => orchestrator.listProjects());
@@ -488,6 +492,9 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (!task) throw new Error("Session not found.");
     return task;
   };
+  terminals.captures = await registerCaptures(app, store.path, skills, skillTask, (item) => terminals.captureReady(item.backend, item.session));
+  registerStudyNotes(app, store.path, skillTask);
+  registerBackups(app, store.path);
   app.get("/api/sessions/:id/skills", async (request, reply) => {
     reply.header("cache-control", "no-store");
     return skills.list(await skillTask((request.params as { id: string }).id));
@@ -581,9 +588,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const { sessionId } = request.params as { sessionId: string };
     const { confirmedSessionId } = request.body as { confirmedSessionId: string };
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
-    const result = await orchestrator.deleteNativeCodexSession(sessionId);
-    for (const id of result.deletedTaskIds) terminals.remove(id);
-    return result;
+    return terminals.deleteCodexSession(sessionId);
   });
 
   app.delete("/api/native-sessions/claude/:sessionId", {
@@ -740,6 +745,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (input.cwd !== undefined && typeof input.cwd !== "string") throw new Error("Invalid cwd.");
     if (input.sessionId !== undefined && typeof input.sessionId !== "string") throw new Error("Invalid sessionId.");
     if (input.taskId !== undefined && typeof input.taskId !== "string") throw new Error("Invalid taskId.");
+    if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") throw new Error("Invalid session folder creation flag.");
     if (input.profile !== undefined) validateHermesProfile(input.profile);
     return orchestrator.openNativeSession(input);
   });
@@ -1370,6 +1376,7 @@ function simplifyServerError(value: string): string {
 
 interface TerminalHandle {
   activity?: AgentActivity;
+  privateCodex?: boolean;
   working?: boolean;
   shellId: string;
   inputRevision: number;
@@ -1409,7 +1416,9 @@ class TerminalOpenAbortedError extends Error {
 }
 
 export class TerminalManager {
+  captures?: Awaited<ReturnType<typeof registerCaptures>>;
   private closed = false;
+  private readonly deletingCodex = new Set<string>();
   private readonly epochs = new Map<string, number>();
   private readonly sessions = new Map<string, TerminalHandle>();
   private readonly pendingAgentOpens = new Map<string, Promise<TerminalHandle>>();
@@ -1419,6 +1428,22 @@ export class TerminalManager {
   private readonly selectionRequests = new Map<string, { signature: string; result: Promise<{ sent: true }> }>();
 
   constructor(private readonly orchestrator: WorkbenchOrchestrator) {}
+
+  captureReady(backend: string, session: string): void {
+    for (const [key, handle] of this.sessions) {
+      const task = handle.task;
+      if (!["codex", "claude", "opencode", "hermes"].includes(task.backendId)) continue;
+      if (handle.channel === "agent" && task.backendId === backend && captureTaskScope(task).session === session) {
+        this.broadcast(key, { type: "capture.ready", taskId: task.id });
+      }
+    }
+  }
+
+  private checkCodexDeletion(backendId: string, sessionId?: string): void {
+    if (backendId === "codex" && sessionId && this.deletingCodex.has(sessionId)) {
+      throw Object.assign(new Error("This Codex session is being deleted."), { code: "CODEX_SESSION_BUSY", statusCode: 409 });
+    }
+  }
 
   private epoch(key: string): number {
     return this.epochs.get(key) ?? 0;
@@ -1546,6 +1571,12 @@ export class TerminalManager {
     this.assertActiveOpen(key, startEpoch);
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     this.assertActiveOpen(key, startEpoch);
+    this.checkCodexDeletion(context.task.backendId, context.task.agentSessionId);
+    if (context.task.workspaceKind === "native" && context.task.agentSessionId &&
+        ["codex", "claude", "opencode", "hermes"].includes(context.task.backendId)) {
+      await this.captures?.beforeLaunch(context.task.backendId);
+      this.assertActiveOpen(key, startEpoch);
+    }
     validateAgentSessionId(context.task.backendId, context.task.agentSessionId);
     if (context.task.backendId === "hermes") validateHermesProfile(context.task.agentSessionProfile);
     const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
@@ -1566,6 +1597,8 @@ export class TerminalManager {
       : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
     const existing = this.sessions.get(key);
     if (existing && !existing.exited) return existing;
+    this.checkCodexDeletion(context.task.backendId, context.task.agentSessionId);
+    this.assertActiveOpen(key, startEpoch);
     return this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
   }
 
@@ -1653,18 +1686,59 @@ export class TerminalManager {
     }
   }
 
+  async deleteCodexSession(sessionId: string) {
+    this.checkCodexDeletion("codex", sessionId);
+    this.deletingCodex.add(sessionId);
+    try {
+      const result = await this.orchestrator.deleteNativeCodexSession(sessionId, async () => {
+        const agents = [...this.sessions.values()].filter((handle) => handle.channel === "agent" && !handle.exited &&
+          handle.task.backendId === "codex" && handle.task.agentSessionId === sessionId);
+        if (agents.some((handle) => handle.working)) {
+          throw Object.assign(new Error("Codex is still working. Wait for it to finish or use Stop in Agent CLI before deleting."), { code: "CODEX_SESSION_BUSY", statusCode: 409 });
+        }
+        await Promise.all(agents.filter((handle) => handle.privateCodex).map((handle) => this.stopForDeletion(handle)));
+      });
+      for (const id of result.deletedTaskIds) this.remove(id);
+      return result;
+    } finally {
+      this.deletingCodex.delete(sessionId);
+    }
+  }
+
   async stopClaudeSession(sessionId: string): Promise<void> {
     await Promise.all([...this.sessions.values()].filter((handle) => handle.channel === "agent" &&
-      handle.task.backendId === "claude" && handle.task.agentSessionId === sessionId && !handle.exited).map((handle) => new Promise<void>((resolve, reject) => {
+      handle.task.backendId === "claude" && handle.task.agentSessionId === sessionId && !handle.exited)
+      .map((handle) => this.stopForDeletion(handle)));
+  }
+
+  private stopForDeletion(handle: TerminalHandle): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
       handle.obsolete = true;
       this.clearSessionLinkRefresh(handle);
-      const timer = setTimeout(() => { exit.dispose(); handle.obsolete = false; reject(new Error("Claude did not stop. The conversation was not deleted. Try again after it exits.")); }, 2000);
+      const failed = () => {
+        clearTimeout(timer);
+        exit.dispose();
+        handle.obsolete = false;
+        const codex = handle.task.backendId === "codex";
+        const message = `${codex ? "Codex" : "Claude"} did not stop. The conversation was not deleted. Try again after it exits.`;
+        reject(codex
+          ? Object.assign(new Error(message), { code: "CODEX_SESSION_BUSY", statusCode: 409 })
+          : new Error(message));
+      };
+      const timer = setTimeout(failed, 2000);
       const exit = handle.process.onExit(({ exitCode }) => {
-        clearTimeout(timer); exit.dispose(); handle.exited = { exitCode };
-        this.disposeHandle(terminalKey(handle.task.id, "agent"), handle, false); resolve();
+        clearTimeout(timer);
+        exit.dispose();
+        handle.exited = { exitCode };
+        this.disposeHandle(terminalKey(handle.task.id, "agent"), handle, false);
+        resolve();
       });
-      handle.process.kill();
-    })));
+      try {
+        handle.process.kill();
+      } catch {
+        failed();
+      }
+    });
   }
 
   async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
@@ -1830,6 +1904,8 @@ export class TerminalManager {
         ...env,
         AGENT_WORKBENCH_SESSION_ID: task.id,
         AGENT_WORKBENCH_AGENT_SESSION_ID: task.agentSessionId ?? "",
+        AGENT_WORKBENCH_CAPTURE_BACKEND: nativeAgent ? task.backendId : "",
+        AGENT_WORKBENCH_CAPTURE_PROFILE: task.agentSessionProfile ?? "default",
         AGENT_WORKBENCH_DISPLAY_SESSION_ID: displaySessionId(task),
         AGENT_WORKBENCH_WORKTREE: cwd,
         AGENT_WORKBENCH_WORKTREE_REAL: cwd,
@@ -1847,6 +1923,7 @@ export class TerminalManager {
     const header = nativeWorkspace ? "" : `\r\n[Agent Workbench ${channel === "project-shell" ? "project shell" : "terminal"}]\r\ncommand: ${command}\r\ncwd: ${cwd}\r\n\r\n`;
     if (header) screen.write(header);
     const handle: TerminalHandle = {
+      privateCodex: task.backendId === "codex" && nativeAgent && !nativeArgs?.includes("--remote"),
       shellId: randomUUID(), inputRevision: 0,
       shellPrompt: channel === "project-shell" ? new ShellPromptReadiness(screen) : undefined,
       buffer: header ? [header] : [],
@@ -2449,12 +2526,21 @@ async function findWebAsset(relativePath: string, subdir?: string): Promise<stri
   return undefined;
 }
 
-async function browseDirectories(inputPath?: string): Promise<DirectoryBrowserResponse> {
-  const directoryPath = resolve(inputPath?.trim() || homedir());
+async function browseDirectories(inputPath?: unknown, allowMissing = false): Promise<DirectoryBrowserResponse> {
+  const requested = typeof inputPath === "string" ? inputPath.trim() : undefined;
+  if (inputPath !== undefined && requested === undefined) {
+    throw Object.assign(new Error("Invalid directory path."), { code: "INVALID_PATH", statusCode: 400 });
+  }
+  const directoryPath = allowMissing && requested
+    ? await prepareSessionDirectory(requested, false)
+    : resolve(requested || homedir());
   let dirents;
   try {
     dirents = await readdir(directoryPath, { withFileTypes: true });
   } catch (error) {
+    if (allowMissing && requested && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { path: directoryPath, parentPath: dirname(directoryPath), homePath: homedir(), entries: [], gitRepository: false, missing: true };
+    }
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot open directory ${directoryPath}: ${message}`);
   }

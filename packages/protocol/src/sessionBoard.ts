@@ -1,6 +1,9 @@
 export const SESSION_BOARD_COLUMNS = ["todo", "doing", "done"] as const;
 export type SessionBoardColumn = typeof SESSION_BOARD_COLUMNS[number];
-export type SessionBoardState = Record<SessionBoardColumn, string[]>;
+export type SessionBoardState = Record<SessionBoardColumn, string[]> & {
+  todoOrderedAt?: string;
+};
+export type BoardSession = string | { id: string; lastUpdated: string };
 
 export interface MoveSessionBoardRequest {
   backendId: string;
@@ -9,8 +12,10 @@ export interface MoveSessionBoardRequest {
   beforeSessionId?: string;
 }
 
-/** Saved ordering first; newly discovered sessions always enter To do. */
-export function populateSessionBoard(saved: Partial<SessionBoardState>, sessionIds: string[]): SessionBoardState {
+export function populateSessionBoard(
+  saved: Partial<SessionBoardState>,
+  sessions: readonly BoardSession[],
+): SessionBoardState {
   const board: SessionBoardState = { todo: [], doing: [], done: [] };
   const seen = new Set<string>();
   for (const column of SESSION_BOARD_COLUMNS) {
@@ -21,18 +26,36 @@ export function populateSessionBoard(saved: Partial<SessionBoardState>, sessionI
       }
     }
   }
-  for (const id of sessionIds) {
-    if (!seen.has(id)) { board.todo.push(id); seen.add(id); }
+  if (typeof saved.todoOrderedAt === "string") board.todoOrderedAt = saved.todoOrderedAt;
+  const prior = new Set(board.todo);
+  board.todo = [];
+  for (const session of sessions) {
+    const id = typeof session === "string" ? session : session.id;
+    if (seen.has(id)) {
+      if (board.todoOrderedAt &&
+          (typeof session === "string" || session.lastUpdated <= board.todoOrderedAt)) continue;
+      if (!prior.delete(id)) continue;
+    }
+    board.todo.push(id);
+    seen.add(id);
   }
+  for (const id of prior) board.todo.push(id);
   return board;
 }
 
-export function moveSessionOnBoard(saved: SessionBoardState, sessionIds: string[], move: Omit<MoveSessionBoardRequest, "backendId">): SessionBoardState {
-  const board = populateSessionBoard(saved, sessionIds);
+export function moveSessionOnBoard(
+  saved: SessionBoardState,
+  sessions: readonly BoardSession[],
+  move: Omit<MoveSessionBoardRequest, "backendId">,
+): SessionBoardState {
+  const board = populateSessionBoard(saved, sessions);
   if (move.beforeSessionId === move.sessionId) return board;
-  for (const column of SESSION_BOARD_COLUMNS) board[column] = board[column].filter((id) => id !== move.sessionId);
+  for (const column of SESSION_BOARD_COLUMNS) {
+    board[column] = board[column].filter((id) => id !== move.sessionId);
+  }
   const target = board[move.column];
   const index = move.beforeSessionId ? target.indexOf(move.beforeSessionId) : -1;
   target.splice(index < 0 ? target.length : index, 0, move.sessionId);
+  if (move.column === "todo") board.todoOrderedAt = new Date().toISOString();
   return board;
 }

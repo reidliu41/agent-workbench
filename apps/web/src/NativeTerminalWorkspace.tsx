@@ -1,8 +1,8 @@
 import type { SessionQuestion, SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
 import { Alert, Badge, Button } from "@madronis/react";
-import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "./auth";
+import { CaptureButton } from "./CaptureButton";
 import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
 import { SessionSummary } from "./SessionSummary";
@@ -17,6 +17,7 @@ import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
 import { useTerminalSession } from "./useTerminalSession";
 
+const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
 
@@ -32,16 +33,22 @@ export default function NativeTerminalWorkspace({
   token,
   onSaveSummary,
   onTaskUpdated,
+  onToggleSplit,
+  splitActive = false,
 }: {
   task: Task;
   token: string;
   onSaveSummary: (summary: string) => Promise<Task>;
   onTaskUpdated: (task: Task) => void;
+  onToggleSplit?: () => void;
+  splitActive?: boolean;
 }): React.JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(terminalZoomKey);
   const [shellOpen, setShellOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const sideOpen = shellOpen || notesOpen;
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
     try {
@@ -68,6 +75,7 @@ export default function NativeTerminalWorkspace({
     selection,
     selectionBox,
     selectionError,
+    captureVersion,
   } = useTerminalSession({
     task,
     token,
@@ -156,11 +164,32 @@ export default function NativeTerminalWorkspace({
     };
   }, [questionsOpen, task.id, task.backendId, token]);
 
+  function openShell(): void {
+    setNotesOpen(false);
+    setShellOpen(true);
+  }
+
+  function toggleShell(): void {
+    setNotesOpen(false);
+    setShellOpen((open) => !open);
+  }
+
+  function toggleNotes(): void {
+    setShellOpen(false);
+    setNotesOpen((open) => !open);
+  }
+
+  function toggleSide(): void {
+    setNotesOpen(false);
+    setShellOpen((open) => notesOpen || !open);
+  }
+
   function resizeShell(clientX: number): void {
     const bounds = workspaceRef.current?.getBoundingClientRect();
     if (!bounds) return;
     const width = bounds.right - clientX;
-    setShellOpen(width >= 64);
+    if (width < 64) setNotesOpen(false);
+    setShellOpen(width >= 64 && !notesOpen);
     if (width >= 64) setShellWidth(Math.max(160, Math.min(width, maxShellWidth)));
   }
 
@@ -178,7 +207,7 @@ export default function NativeTerminalWorkspace({
       className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
       ref={workspaceRef}
       style={{
-        gridTemplateColumns: `minmax(0, 1fr) 12px ${shellOpen ? visibleShellWidth : 0}px`,
+        gridTemplateColumns: `minmax(0, 1fr) 12px ${sideOpen ? visibleShellWidth : 0}px`,
       }}
     >
       <section className="native-session-output">
@@ -202,9 +231,22 @@ export default function NativeTerminalWorkspace({
           </Button>
           <div className="native-agent-controls">
             <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
+            {["codex", "claude", "opencode", "hermes"].includes(task.backendId) ? (
+              <CaptureButton
+                insert={(content) => {
+                  if (status !== "running" || !connectionRef.current) {
+                    throw new Error("Reconnect the agent before inserting a capture request.");
+                  }
+                  connectionRef.current.insertPrompt(content, false);
+                }}
+                task={task}
+                token={token}
+                version={captureVersion}
+              />
+            ) : null}
             <ShellCommandLibrary
               key={task.id}
-              onOpenShell={() => setShellOpen(true)}
+              onOpenShell={openShell}
               onSelect={() => {
                 connectionRef.current?.cancelCommandSelection();
                 setSelectingCommands((value) => !value);
@@ -248,15 +290,37 @@ export default function NativeTerminalWorkspace({
               Stop
             </Button>
             <Button
+              aria-expanded={notesOpen}
+              aria-label="Toggle notes"
+              className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              onClick={toggleNotes}
+              size="sm"
+              variant="secondary"
+            >
+              Notes
+            </Button>
+            <Button
               aria-expanded={shellOpen}
               aria-label="Toggle shell"
               className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
-              onClick={() => setShellOpen((open) => !open)}
+              onClick={toggleShell}
               size="sm"
               variant="secondary"
             >
               Shell
             </Button>
+            {onToggleSplit ? (
+              <Button
+                aria-label={splitActive ? "Close split view" : "Compare sessions"}
+                aria-pressed={splitActive}
+                className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+                onClick={onToggleSplit}
+                size="sm"
+                variant="secondary"
+              >
+                {splitActive ? "Unsplit" : "Split"}
+              </Button>
+            ) : null}
           </div>
         </nav>
         {error ? (
@@ -286,7 +350,7 @@ export default function NativeTerminalWorkspace({
             <TerminalShellAction
               onDismissSelection={() => connectionRef.current?.cancelCommandSelection()}
               onFocusTerminal={() => connectionRef.current?.focus()}
-              onOpenShell={() => setShellOpen(true)}
+              onOpenShell={openShell}
               selection={selection}
               sessionId={task.id}
               sessionTitle={task.title}
@@ -323,29 +387,31 @@ export default function NativeTerminalWorkspace({
       </section>
       {/* biome-ignore lint/a11y/useSemanticElements: WAI-ARIA focusable window splitter separator wraps the collapse button; <hr> is a void element */}
       <div
-        aria-label="Resize shell"
+        aria-label={`Resize ${notesOpen ? "notes" : "shell"}`}
         aria-orientation="vertical"
         aria-valuemax={Math.round(maxShellWidth)}
         aria-valuemin={0}
-        aria-valuenow={shellOpen ? Math.round(visibleShellWidth) : 0}
+        aria-valuenow={sideOpen ? Math.round(visibleShellWidth) : 0}
         className="native-terminal-divider"
         onDoubleClick={(event) => {
-          if (event.target === event.currentTarget) setShellOpen((open) => !open);
+          if (event.target === event.currentTarget) toggleSide();
         }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
             const next =
-              (shellOpen ? visibleShellWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
-            setShellOpen(next >= 160 || (!shellOpen && event.key === "ArrowLeft"));
+              (sideOpen ? visibleShellWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
+            if (notesOpen && next < 160) setNotesOpen(false);
+            else setShellOpen(next >= 160 || (!sideOpen && event.key === "ArrowLeft"));
             setShellWidth(Math.min(maxShellWidth, Math.max(160, next)));
           } else if (event.key === "Home") {
             event.preventDefault();
+            setNotesOpen(false);
             setShellOpen(false);
           } else if (event.key === "Enter") {
             event.preventDefault();
-            setShellOpen((open) => !open);
+            toggleSide();
           }
         }}
         onLostPointerCapture={() => {
@@ -368,20 +434,27 @@ export default function NativeTerminalWorkspace({
         tabIndex={0}
       >
         <Button
-          aria-expanded={shellOpen}
-          aria-label={shellOpen ? "Collapse shell" : "Expand shell"}
+          aria-expanded={sideOpen}
+          aria-label={sideOpen ? "Collapse side panel" : "Expand side panel"}
           className="h-12 min-h-12 w-3 rounded-[var(--radius-sm)] border-0 bg-[var(--aw-elevated)] p-0 text-lg text-[color:var(--aw-accent)]"
-          onClick={() => setShellOpen((open) => !open)}
+          onClick={toggleSide}
           size="sm"
-          title={shellOpen ? "Collapse shell" : "Expand shell"}
+          title={sideOpen ? "Collapse side panel" : "Expand side panel"}
           variant="ghost"
         >
-          {shellOpen ? "›" : "‹"}
+          {sideOpen ? "›" : "‹"}
         </Button>
       </div>
       {shellOpen ? (
         <aside aria-label="Shell" className="native-project-terminal">
           <ProjectShellPanel task={task} token={token} />
+        </aside>
+      ) : null}
+      {notesOpen ? (
+        <aside aria-label="Notes" className="native-project-terminal notes-panel">
+          <React.Suspense fallback={<p className="p-3 text-sm">Loading notes…</p>}>
+            <NotesPanel close={toggleNotes} key={task.id} taskId={task.id} token={token} />
+          </React.Suspense>
         </aside>
       ) : null}
     </div>

@@ -1,4 +1,5 @@
-import type { DirectoryBrowserResponse } from "@agent-workbench/protocol";
+import type { DirectoryBrowserResponse, SessionBoardColumn } from "@agent-workbench/protocol";
+import { SESSION_BOARD_COLUMNS } from "@agent-workbench/protocol";
 import { X } from "@madronis/icons";
 import { Alert, Badge, Button, IconButton, Input } from "@madronis/react";
 import { Folder } from "lucide-react";
@@ -8,17 +9,35 @@ import { createPortal } from "react-dom";
 import { directorySearch, matchingDirectories, sameDirectoryPath } from "./directorySearch";
 import { FavoriteFolders } from "./FavoriteFolders";
 
+export interface NewSessionOptions {
+  column: SessionBoardColumn;
+  createCwd: boolean;
+  openToRight: boolean;
+}
+
+const boardLabels: Record<SessionBoardColumn, string> = {
+  todo: "To do",
+  doing: "Doing",
+  done: "Done",
+};
+
 export function NewSessionDialog({
   backendName,
+  canSplit = false,
   creating,
   onBrowse,
   onCreate,
   onClose,
 }: {
   backendName: string;
+  canSplit?: boolean;
   creating: boolean;
-  onBrowse: (path?: string, signal?: AbortSignal) => Promise<DirectoryBrowserResponse>;
-  onCreate: (cwd: string, name?: string) => Promise<void>;
+  onBrowse: (
+    path?: string,
+    signal?: AbortSignal,
+    allowMissing?: boolean,
+  ) => Promise<DirectoryBrowserResponse>;
+  onCreate: (cwd: string, name?: string, options?: NewSessionOptions) => Promise<void>;
   onClose: () => void;
 }): React.JSX.Element {
   const idPrefix = useId();
@@ -29,6 +48,8 @@ export function NewSessionDialog({
   const [error, setError] = useState<string>();
   const [hidden, setHidden] = useState(false);
   const [query, setQuery] = useState<{ parent: string; prefix: string; target: string }>();
+  const [column, setColumn] = useState<SessionBoardColumn>("todo");
+  const [openToRight, setOpenToRight] = useState(false);
   const version = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const controller = useRef<AbortController | undefined>(undefined);
@@ -62,18 +83,19 @@ export function NewSessionDialog({
   }, []);
 
   const browse = useCallback(
-    async (nextPath?: string): Promise<void> => {
+    async (nextPath?: string, allowMissing = false): Promise<void> => {
       const request = cancelPending();
       const abort = new AbortController();
       controller.current = abort;
       setLoading(true);
       setError(undefined);
       try {
-        const result = await onBrowseRef.current(nextPath, abort.signal);
+        const result = await onBrowseRef.current(nextPath, abort.signal, allowMissing);
         if (request !== version.current) return;
         remember(result);
         if (nextPath === undefined) home.current = result.path;
-        base.current = result.path;
+        else if (!home.current && result.homePath) home.current = result.homePath;
+        if (!result.missing) base.current = result.path;
         setDirectory(result);
         setPath(result.path);
         setQuery({ parent: result.path, prefix: "", target: result.path });
@@ -121,7 +143,7 @@ export function NewSessionDialog({
       const abort = new AbortController();
       controller.current = abort;
       void onBrowseRef
-        .current(search.parent, abort.signal)
+        .current(search.parent, abort.signal, true)
         .then((result) => {
           if (request !== version.current) return;
           remember(result);
@@ -157,13 +179,24 @@ export function NewSessionDialog({
     ? matchingDirectories(directory.entries, query?.prefix ?? "", hidden)
     : [];
   const resolved = directory && query && sameDirectoryPath(directory.path, query.parent);
-  const selected = !path.trim()
-    ? undefined
-    : resolved && sameDirectoryPath(query.target, directory.path)
-      ? directory.path
-      : resolved
-        ? matches.find((entry) => sameDirectoryPath(entry.path, query.target))?.path
-        : undefined;
+  const selected =
+    !path.trim() || directory?.missing
+      ? undefined
+      : resolved && sameDirectoryPath(query.target, directory.path)
+        ? directory.path
+        : resolved
+          ? matches.find((entry) => sameDirectoryPath(entry.path, query.target))?.path
+          : undefined;
+  const hiddenMatch =
+    resolved &&
+    !hidden &&
+    query.prefix.startsWith(".") &&
+    directory.entries.some((entry) => entry.hidden && sameDirectoryPath(entry.path, query.target));
+  const pendingFolder =
+    resolved && path.trim() && !selected && !matches.length && !hiddenMatch && query.prefix !== "."
+      ? query.target
+      : undefined;
+  const cwd = selected ?? pendingFolder;
   const up =
     selected && directory && !sameDirectoryPath(selected, directory.path)
       ? directory.path
@@ -189,14 +222,23 @@ export function NewSessionDialog({
       query?.prefix && matches.length === 1 && firstMatch
         ? firstMatch.path
         : (query?.target ?? path);
-    if (target.trim()) void browse(target);
+    if (target.trim()) void browse(target, true);
   }
 
   async function create(): Promise<void> {
-    if (!selected || loading || creating || composing.current) return;
+    if (!cwd || loading || creating || composing.current) return;
     const customName = name.trim();
+    const customTitle = customName && customName !== "New session" ? customName : undefined;
     try {
-      await onCreate(selected, customName && customName !== "New session" ? customName : undefined);
+      if (column !== "todo" || pendingFolder || openToRight) {
+        await onCreate(cwd, customTitle, {
+          column,
+          createCwd: Boolean(pendingFolder),
+          openToRight: canSplit && openToRight,
+        });
+      } else {
+        await onCreate(cwd, customTitle);
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
@@ -354,6 +396,35 @@ export function NewSessionDialog({
             Show hidden
           </label>
         </div>
+        <fieldset className="new-session-launch-options m-0 border-0 px-3 py-2">
+          <legend className="px-0 text-xs text-[var(--aw-secondary)]">Launch options</legend>
+          <fieldset aria-label="Board column" className="m-0 border-0 p-0 flex flex-wrap gap-1.5">
+            {SESSION_BOARD_COLUMNS.map((id) => (
+              <Button
+                aria-pressed={column === id}
+                className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+                disabled={creating}
+                key={id}
+                onClick={() => setColumn(id)}
+                size="sm"
+                variant={column === id ? "primary" : "secondary"}
+              >
+                {boardLabels[id]}
+              </Button>
+            ))}
+          </fieldset>
+          {canSplit ? (
+            <label className="mt-2 flex items-center gap-2 text-xs">
+              <input
+                checked={openToRight}
+                disabled={creating}
+                onChange={(event) => setOpenToRight(event.target.checked)}
+                type="checkbox"
+              />
+              Open to the right
+            </label>
+          ) : null}
+        </fieldset>
         {error ? (
           <Alert className="error px-3 py-2 text-xs" description={error} tone="danger" />
         ) : null}
@@ -397,13 +468,17 @@ export function NewSessionDialog({
           )}
           {!loading && directory && !matches.length ? (
             <p className="empty" role="status">
-              {query?.prefix ? "No matching folders." : "No subfolders. You can use this folder."}
+              {pendingFolder
+                ? "The missing folder will be created when you create the session."
+                : query?.prefix
+                  ? "No matching folders."
+                  : "No subfolders. You can use this folder."}
             </p>
           ) : null}
         </section>
         <footer>
-          <small title={selected ?? directory?.path}>
-            {selected ?? directory?.path ?? "Choose a folder"}
+          <small title={cwd ?? directory?.path}>
+            {cwd ?? directory?.path ?? "Choose a folder"}
           </small>
           <Button
             className="secondary"
@@ -415,7 +490,7 @@ export function NewSessionDialog({
             Cancel
           </Button>
           <Button
-            disabled={creating || loading || !selected}
+            disabled={creating || loading || !cwd}
             onClick={() => void create()}
             size="sm"
             variant="primary"

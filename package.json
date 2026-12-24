@@ -29,6 +29,7 @@
     "docs/assets/board-preview.png",
     "docs/assets/graph-preview.png",
     "dist/cli/index.js",
+    "skills/aw-capture/SKILL.md",
     "apps/web/dist/index.html",
     "apps/web/dist/assets/*.js",
     "apps/web/dist/assets/*.css"
@@ -40,7 +41,7 @@
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @agent-workbench/server\" \"npm run dev -w @agent-workbench/web\"",
     "build": "npm run build --workspaces --if-present",
-    "build:package": "npm run build -w @agent-workbench/web && esbuild apps/cli/src/index.ts --bundle --platform=node --format=esm --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);' --external:node-pty --external:better-sqlite3 --outfile=dist/cli/index.js && node scripts/chmod-package-bin.mjs && node scripts/third-party-notices.mjs",
+    "build:package": "npm run build -w @agent-workbench/web && esbuild apps/cli/src/index.ts --bundle --platform=node --format=esm --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);' --external:node-pty --external:better-sqlite3 --external:playwright-core --outfile=dist/cli/index.js && node scripts/chmod-package-bin.mjs && node scripts/third-party-notices.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint:web": "npm run lint -w @agent-workbench/web",
     "test:web": "npm run test -w @agent-workbench/web",
