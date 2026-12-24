@@ -36,7 +36,7 @@ export type AgentContextStatus =
   | "transcript_fallback"
   | "unknown";
 
-export type BackendKind = "gemini" | "codex" | "claude" | "opencode" | "qwen" | "copilot" | "brainstorm" | "generic-pty" | "external";
+export type BackendKind = "gemini" | "codex" | "claude" | "opencode" | "hermes" | "qwen" | "copilot" | "brainstorm" | "generic-pty" | "external";
 
 export type AgentCapability =
   | "terminal"
@@ -130,7 +130,7 @@ export interface ProjectBranch {
   updatedAt?: string;
 }
 
-export type BrainstormParticipantId = "gemini" | "codex" | "claude" | "qwen" | "copilot";
+export type BrainstormParticipantId = "gemini" | "codex" | "claude" | "qwen" | "copilot" | "hermes";
 
 export interface BrainstormParticipant {
   enabled: boolean;
@@ -157,6 +157,7 @@ export interface Task {
   prompt: string;
   status: TaskStatus;
   agentSessionId?: string;
+  agentSessionProfile?: string;
   agentSessionKind?: "acp" | "native-cli" | "native-cli-pending";
   agentSessionOrigin?: "imported" | "new";
   agentSessionResumeMode?: "new" | "load" | "resume";
@@ -276,7 +277,7 @@ export interface GeminiProjectSession {
   summary?: string;
 }
 
-export type NativeCliBackendId = "gemini-acp" | "codex" | "claude" | "opencode" | "qwen" | "copilot";
+export type NativeCliBackendId = "gemini-acp" | "codex" | "claude" | "opencode" | "hermes" | "qwen" | "copilot";
 
 export interface NativeCliProjectSession {
   backendId: NativeCliBackendId;
@@ -289,6 +290,7 @@ export interface NativeCliProjectSession {
   messageCount: number;
   startTime: string;
   summary?: string;
+  profile?: string;
 }
 
 export interface NativeCliSession extends Omit<NativeCliProjectSession, "backendId"> {
@@ -309,6 +311,7 @@ export interface OpenNativeCliSessionRequest {
   sessionId?: string;
   taskId?: string;
   cwd?: string;
+  profile?: string;
 }
 
 export interface DeleteNativeCliSessionResponse {
@@ -931,7 +934,7 @@ export interface TerminalStatusMessage {
 }
 
 export interface SessionActivity {
-  backendId: "codex" | "claude" | "opencode";
+  backendId: "codex" | "claude" | "opencode" | "hermes";
   sessionId: string;
   taskId: string;
 }

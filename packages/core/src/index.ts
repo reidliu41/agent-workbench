@@ -7,3 +7,4 @@ export * from "./storage/storeFactory.js";
 export { readNativeCodexThread } from "./integrations/codexRpc.js";
 export { findClaudeSession } from "./integrations/claudeSessions.js";
 export { OPENCODE_SESSION_ID, findOpenCodeSession, openCodeSessionWorking } from "./integrations/opencodeSessions.js";
+export { HERMES_PROFILE_NAME, HERMES_SESSION_ID, findHermesSession, hermesSessionResumeArgs, validateHermesProfile } from "./integrations/hermesSessions.js";

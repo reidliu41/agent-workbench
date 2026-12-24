@@ -213,7 +213,7 @@ export default function NativeTerminalWorkspace({
               task={task}
               token={token}
             />
-            {["codex", "claude", "opencode"].includes(task.backendId) ? (
+            {["codex", "claude", "opencode", "hermes"].includes(task.backendId) ? (
               <SkillLibrary task={task} token={token} />
             ) : null}
             <PromptLibrary

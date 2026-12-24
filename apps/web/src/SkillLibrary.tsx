@@ -111,7 +111,8 @@ export function SkillLibrary({ task, token }: { task: Task; token: string }): Re
         const result = await request<SkillLibraryResponse>("", "GET", undefined, signal);
         const locations = result.locations.filter(
           (item) =>
-            item.scope === "personal" &&
+            (item.scope === "personal" ||
+              (task.backendId === "hermes" && item.scope === "project")) &&
             (task.backendId !== "codex" || !/[\\/]\.agents[\\/]skills[\\/]?$/.test(item.directory)),
         );
         const ids = new Set(locations.map((item) => item.id));
@@ -601,7 +602,11 @@ export function SkillLibrary({ task, token }: { task: Task; token: string }): Re
                     <code>
                       {location?.directory}/{draft.name || "skill-name"}/SKILL.md
                     </code>
-                    <small>Personal skill · available to this CLI across your projects.</small>
+                    <small>
+                      {location?.scope === "project"
+                        ? "Project skill · available to this CLI in this workspace."
+                        : "Personal skill · available to this CLI across your projects."}
+                    </small>
                   </p>
                   {draft.advanced ? (
                     <>
@@ -855,7 +860,9 @@ export function SkillLibrary({ task, token }: { task: Task; token: string }): Re
                       ? "If a new skill is missing, run /reload-skills."
                       : task.backendId === "opencode"
                         ? "OpenCode discovers personal skills automatically for new turns."
-                        : "If autocomplete is stale, open /skills → Enable/Disable Skills, then close the menu with Esc to reload. No skill needs toggling."}
+                        : task.backendId === "hermes"
+                          ? "Mad Hermes discovers personal and workspace skills for new turns."
+                          : "If autocomplete is stale, open /skills → Enable/Disable Skills, then close the menu with Esc to reload. No skill needs toggling."}
                     {catalog?.skipped ? (
                       <span>
                         {catalog.skipped} linked or unsupported entries are managed outside this
@@ -898,7 +905,9 @@ export function SkillLibrary({ task, token }: { task: Task; token: string }): Re
               ? "Codex CLI"
               : task.backendId === "opencode"
                 ? "OpenCode"
-                : "Claude Code"}{" "}
+                : task.backendId === "hermes"
+                  ? "Mad Hermes"
+                  : "Claude Code"}{" "}
             · {deleting.scope === "personal" ? "Personal" : "Project"} · {deleting.name}
           </p>
           <strong>Location</strong>

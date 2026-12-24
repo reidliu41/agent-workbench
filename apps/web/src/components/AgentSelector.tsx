@@ -1,4 +1,5 @@
 import type { BackendStatus } from "@agent-workbench/protocol";
+import { Badge } from "@madronis/react";
 import { Check, ChevronDown } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -7,11 +8,24 @@ const agents = [
   { id: "codex", name: "Codex CLI" },
   { id: "claude", name: "Claude Code" },
   { id: "opencode", name: "OpenCode" },
+  { id: "hermes", name: "Mad Hermes" },
   { id: "brainstorm-mix", name: "Brainstorm Mix" },
 ];
 
 export function isVisibleAgent(id: string): boolean {
   return agents.some((agent) => agent.id === id);
+}
+
+function HermesBadge(): React.JSX.Element {
+  return (
+    <Badge
+      aria-hidden="true"
+      className="inline-flex size-[18px] min-h-[18px] shrink-0 justify-center rounded-[var(--ux-radius-sm)] border-0 p-0 text-[10px] leading-none"
+      tone="accent"
+    >
+      H
+    </Badge>
+  );
 }
 
 export interface AgentSelectorProps {
@@ -35,7 +49,9 @@ export function AgentSelector({
   const hoverOpened = useRef(false);
   const closeTimer = useRef<number | undefined>(undefined);
   const id = useId();
-  const openCodeReady = backends.some((backend) => backend.id === "opencode");
+  const registered = new Set(backends.map((backend) => backend.id));
+  const unavailable = (agentId: string): boolean =>
+    (agentId === "opencode" || agentId === "hermes") && !registered.has(agentId);
   const selected =
     agents.find((agent) => agent.id === value)?.name ??
     backends.find((backend) => backend.id === value)?.name ??
@@ -159,19 +175,22 @@ export function AgentSelector({
         type="button"
         value={value}
       >
-        <span>{selected}</span>
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          {value === "hermes" ? <HermesBadge /> : null}
+          <span>{selected}</span>
+        </span>
         <ChevronDown aria-hidden="true" size={14} />
       </button>
       {open ? (
         <div aria-label="Agents" className="agent-selector-options" id={id} role="listbox">
           {agents.map((agent, index) => (
             <button
-              aria-disabled={agent.id === "opencode" && !openCodeReady ? true : undefined}
+              aria-disabled={unavailable(agent.id) ? true : undefined}
               aria-selected={agent.id === value}
               data-backend-id={agent.id}
               key={agent.id}
               onClick={() => {
-                if (agent.id === "opencode" && !openCodeReady) return;
+                if (unavailable(agent.id)) return;
                 onChange(agent.id);
                 close(true);
               }}
@@ -179,15 +198,14 @@ export function AgentSelector({
               role="option"
               tabIndex={index === active ? 0 : -1}
               title={
-                agent.id === "opencode" && !openCodeReady
-                  ? "Restart Workbench to enable OpenCode"
-                  : undefined
+                unavailable(agent.id) ? `Restart Workbench to enable ${agent.name}` : undefined
               }
               type="button"
             >
               <span aria-hidden="true" className="agent-selector-check">
                 {agent.id === value ? <Check size={13} /> : null}
               </span>
+              {agent.id === "hermes" ? <HermesBadge /> : null}
               {agent.name}
             </button>
           ))}

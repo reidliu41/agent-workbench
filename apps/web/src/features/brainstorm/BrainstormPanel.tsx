@@ -20,6 +20,7 @@ export const brainstormParticipantOptions: Array<{
   { id: "gemini", label: "Gemini CLI", role: "broad repo analysis and alternatives" },
   { id: "qwen", label: "Qwen Code", role: "second-opinion engineering review" },
   { id: "copilot", label: "GitHub Copilot CLI", role: "GitHub workflow and delivery ergonomics" },
+  { id: "hermes", label: "Mad Hermes", role: "self-evolution and independent engineering review" },
 ];
 
 export interface BrainstormPanelProps {
@@ -256,6 +257,9 @@ function brainstormParticipantAliases(id: BrainstormParticipantId): string[] {
   }
   if (id === "qwen") {
     return ["qwen", "qwen-code"];
+  }
+  if (id === "hermes") {
+    return ["hermes", "mad-hermes"];
   }
   return ["copilot", "github-copilot"];
 }

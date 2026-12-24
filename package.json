@@ -61,6 +61,7 @@
     "smoke:claude": "node --import tsx scripts/claude-catalog-smoke.mjs && node --import tsx scripts/claude-smoke.mjs",
     "smoke:claude:local": "node --import tsx scripts/claude-local-smoke.mjs",
     "smoke:opencode": "node --import tsx scripts/opencode-smoke.mjs",
+    "smoke:hermes": "node --import tsx scripts/hermes-smoke.mjs",
     "smoke:handoffs": "node --import tsx scripts/handoff-smoke.mjs",
     "smoke:handoffs:claude": "node --import tsx scripts/claude-handoff-smoke.mjs",
     "smoke:handoffs:claude:local": "node --import tsx scripts/claude-handoff-local-smoke.mjs",

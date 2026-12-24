@@ -380,7 +380,7 @@ export function useTerminalSession({
       }
       if (
         channel !== "terminal" ||
-        !["codex", "claude", "opencode"].includes(task.backendId) ||
+        !["codex", "claude", "opencode", "hermes"].includes(task.backendId) ||
         event.key !== "Enter" ||
         !event.shiftKey ||
         event.altKey ||
@@ -390,9 +390,8 @@ export function useTerminalSession({
         event.keyCode === 229
       )
         return true;
-      // Legacy terminal encoding loses Shift on Enter. Codex and OpenCode
-      // accept CSI-u's Shift+Enter; Claude accepts Ctrl+J as an unsubmitted
-      // newline.
+      // Legacy terminal encoding loses Shift on Enter. Codex, OpenCode and Mad Hermes
+      // accept CSI-u's Shift+Enter; Claude accepts Ctrl+J as an unsubmitted newline.
       event.preventDefault();
       if (event.type === "keydown")
         interactiveInput(task.backendId === "claude" ? "\n" : "\x1b[13;2u");

@@ -61,6 +61,7 @@ function readRoute(): WorkspaceRoute {
         "codex",
         "claude",
         "opencode",
+        "hermes",
         "gemini",
         "gemini-acp",
         "qwen",

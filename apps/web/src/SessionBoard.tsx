@@ -414,6 +414,14 @@ export function SessionBoard({
                         <span className="session-board-card-title">
                           <SessionActivityIcon session={session} />
                           <strong>{session.displayName}</strong>
+                          {session.backendId === "hermes" && session.profile ? (
+                            <Badge
+                              className="min-w-0 shrink-0 px-1.5 py-0 text-[10px]"
+                              tone="accent"
+                            >
+                              {session.profile}
+                            </Badge>
+                          ) : null}
                           {session.customization?.pinned ? (
                             <span aria-label="Pinned" className="session-pinned" role="img">
                               <PinIcon />

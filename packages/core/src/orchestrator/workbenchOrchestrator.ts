@@ -90,6 +90,7 @@ import {
 } from "../integrations/codexSessions.js";
 import { deleteNativeCodexThread, listNativeCodexThreads, readNativeCodexThread, startNativeCodexThread } from "../integrations/codexRpc.js";
 import { listNativeCodexQuestions } from "../integrations/codexQuestions.js";
+import { deleteHermesSession, findHermesSession, HERMES_SESSION_ID, listHermesSessions, validateHermesProfile } from "../integrations/hermesSessions.js";
 import { deleteOpenCodeSession, findOpenCodeSession, listOpenCodeSessions, listOpenCodeSessionQuestions, OPENCODE_SESSION_ID } from "../integrations/opencodeSessions.js";
 import {
   bridgeGeminiSessionToWorktree,
@@ -112,10 +113,19 @@ export function validateAgentSessionId(backendId: string | undefined, agentSessi
     agentSessionId.trim().length > 0 &&
     !agentSessionId.startsWith("-") &&
     (backend === "opencode" ? OPENCODE_SESSION_ID.test(agentSessionId) :
-      UUID_SESSION_BACKENDS.has(backend) ? NATIVE_SESSION_UUID.test(agentSessionId) : !/[\s\x00-\x1f\x7f]/.test(agentSessionId));
+      backend === "hermes" ? HERMES_SESSION_ID.test(agentSessionId) :
+        UUID_SESSION_BACKENDS.has(backend) ? NATIVE_SESSION_UUID.test(agentSessionId) : !/[\s\x00-\x1f\x7f]/.test(agentSessionId));
   if (!valid) {
     throw Object.assign(new Error("Invalid agentSessionId."), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
   }
+}
+
+function validateBoardSessionId(backendId: string | undefined, agentSessionId: unknown): void {
+  if (typeof agentSessionId !== "string" || /[\\/]/.test(agentSessionId) || agentSessionId === "." || agentSessionId === "..") {
+    throw Object.assign(new Error("Invalid agentSessionId."), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  }
+  if (NATIVE_SESSION_UUID.test(agentSessionId)) return;
+  validateAgentSessionId(backendId, agentSessionId);
 }
 
 export interface AgentBackend {
@@ -314,6 +324,57 @@ export class WorkbenchOrchestrator {
         }).map(decorate),
       };
     }
+    if (backendId === "hermes") {
+      const native = await listHermesSessions();
+      const key = (id: string, profile?: string) => `${profile ?? ""}:${id}`;
+      const byId = new Map(tasks
+        .filter((task) => task.backendId === backendId && task.agentSessionId)
+        .map((task) => [key(task.agentSessionId!, task.agentSessionProfile), task]));
+      for (const session of native) {
+        const task = byId.get(key(session.id, session.profile));
+        if (task?.agentSessionResumeMode === "new") {
+          const updated = await this.updateTask({ ...task, agentSessionResumeMode: "resume", agentContextStatus: "resumed" });
+          byId.set(key(session.id, session.profile), updated);
+        }
+      }
+      const sessions: NativeCliSession[] = native.map((session) => ({
+        backendId,
+        backendName: "Mad Hermes",
+        id: session.id,
+        cwd: session.cwd,
+        displayName: session.displayName,
+        firstUserMessage: session.firstUserMessage,
+        startTime: session.startTime,
+        lastUpdated: session.lastUpdated,
+        messageCount: session.messageCount,
+        profile: session.profile,
+        taskId: byId.get(key(session.id, session.profile))?.id,
+      }));
+      const present = new Set(sessions.map((session) => key(session.id, session.profile)));
+      for (const task of tasks) {
+        const id = task.agentSessionId ?? task.id;
+        if (task.backendId === backendId && !present.has(key(id, task.agentSessionProfile)) &&
+          (task.workspaceKind !== "native" || task.agentSessionResumeMode === "new")) {
+          sessions.push({
+            backendId,
+            backendName: "Mad Hermes",
+            id,
+            cwd: task.worktreePath ?? process.cwd(),
+            displayName: task.title,
+            firstUserMessage: task.prompt,
+            startTime: task.createdAt,
+            lastUpdated: task.updatedAt,
+            messageCount: 0,
+            profile: task.agentSessionProfile,
+            taskId: task.id,
+          });
+        }
+      }
+      return {
+        defaultCwd: process.cwd(),
+        sessions: sessions.sort((left, right) => Date.parse(right.lastUpdated) - Date.parse(left.lastUpdated)).map(decorate),
+      };
+    }
     if (backendId === "claude" || backendId === "opencode") {
       const backendName = backendId === "opencode" ? "OpenCode" : "Claude Code";
       const native = backendId === "opencode" ? await listOpenCodeSessions(refresh) : await listClaudeSessions(refresh);
@@ -357,13 +418,17 @@ export class WorkbenchOrchestrator {
   }
 
   async openNativeSession(input: OpenNativeCliSessionRequest): Promise<Task> {
+    if (input.profile !== undefined && input.backendId !== "hermes") {
+      throw Object.assign(new Error("Native profiles are only supported for Mad Hermes sessions."), { statusCode: 400 });
+    }
+    if (input.backendId === "hermes") validateHermesProfile(input.profile);
     if (input.taskId) {
       const task = await this.options.store.getTask(input.taskId);
       if (!task || task.backendId !== input.backendId) throw new Error("Session not found.");
       return task;
     }
     if (!input.sessionId) return this.openNativeSessionWorkspace(input);
-    const key = `${input.backendId}:${input.sessionId}`;
+    const key = `${input.backendId}:${input.profile ?? ""}:${input.sessionId}`;
     const existing = this.nativeOpenings.get(key);
     if (existing) return existing;
     const opening = this.openNativeSessionWorkspace(input).finally(() => this.nativeOpenings.delete(key));
@@ -375,13 +440,17 @@ export class WorkbenchOrchestrator {
     const backendId = input.backendId;
     if (backendId !== BRAINSTORM_BACKEND_ID && !this.backends.has(backendId)) throw new Error("Backend not found.");
     validateAgentSessionId(backendId, input.sessionId);
+    const saved = input.sessionId ? (await this.options.store.listTasks()).find((task) =>
+      task.backendId === backendId && task.agentSessionId === input.sessionId &&
+      (backendId !== "hermes" || task.agentSessionProfile === input.profile)) : undefined;
     const native = backendId === "codex" && input.sessionId ? await readNativeCodexThread(input.sessionId) : undefined;
     const claude = backendId === "claude" && input.sessionId ? await findClaudeSession(input.sessionId) : undefined;
     const opencode = backendId === "opencode" && input.sessionId ? findOpenCodeSession(input.sessionId) : undefined;
-    const saved = input.sessionId ? (await this.options.store.listTasks()).find((task) => task.backendId === backendId && task.agentSessionId === input.sessionId) : undefined;
+    const hermes = backendId === "hermes" && input.sessionId ? findHermesSession(input.sessionId, input.profile) : undefined;
     if (backendId === "claude" && input.sessionId && !claude && saved?.agentSessionResumeMode !== "new") throw new Error("Claude session not found. Refresh the session list.");
     if (backendId === "opencode" && input.sessionId && !opencode && saved?.agentSessionResumeMode !== "new") throw new Error("OpenCode session not found. Refresh the session list.");
-    const cwd = resolve(native?.cwd ?? claude?.cwd ?? opencode?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
+    if (backendId === "hermes" && input.sessionId && !hermes && saved?.agentSessionResumeMode !== "new") throw new Error("Mad Hermes session not found. Refresh the session list.");
+    const cwd = resolve(native?.cwd ?? claude?.cwd ?? opencode?.cwd ?? hermes?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
     if (!(await stat(cwd)).isDirectory()) throw new Error(`Session directory is not a directory: ${cwd}`);
     const projects = await this.options.store.listProjects();
     const now = new Date().toISOString();
@@ -393,20 +462,22 @@ export class WorkbenchOrchestrator {
     }
     const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd) : undefined;
     const existing = saved ?? (thread ? (await this.options.store.listTasks()).find((task) => task.backendId === "codex" && task.agentSessionId === thread.id) : undefined);
-    const agentSessionId = thread?.id ?? claude?.id ?? opencode?.id ?? existing?.agentSessionId ?? (backendId === "opencode" ? `ses_${randomUUID().replaceAll("-", "")}` : usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
+    const agentSessionId = thread?.id ?? claude?.id ?? opencode?.id ?? hermes?.id ?? existing?.agentSessionId ??
+      (backendId === "opencode" ? `ses_${randomUUID().replaceAll("-", "")}` : backendId === "hermes" || usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
     return this.updateTask({
       ...existing,
       id: existing?.id ?? randomUUID(),
       projectId: project.id,
       backendId,
-      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || claude?.displayName || opencode?.displayName || existing?.title || "New session",
+      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || claude?.displayName || opencode?.displayName || hermes?.displayName || existing?.title || "New session",
       prompt: existing?.prompt ?? "",
       status: existing?.status === "running" && this.activeTerminals.has(existing.id) ? "running" : "created",
       agentSessionId,
+      agentSessionProfile: backendId === "hermes" ? hermes?.profile ?? existing?.agentSessionProfile ?? input.profile : undefined,
       agentSessionKind: agentSessionId ? "native-cli" : undefined,
       agentSessionOrigin: existing?.agentSessionOrigin ?? (input.sessionId ? "imported" : "new"),
-      agentSessionResumeMode: thread || claude || opencode ? "resume" : existing?.agentSessionResumeMode ?? "new",
-      agentContextStatus: thread || claude || opencode ? "resumed" : "new_process",
+      agentSessionResumeMode: thread || claude || opencode || hermes ? "resume" : existing?.agentSessionResumeMode ?? "new",
+      agentContextStatus: thread || claude || opencode || hermes ? "resumed" : "new_process",
       workspaceKind: "native",
       worktreePath: cwd,
       baseBranch: undefined,
@@ -833,9 +904,11 @@ export class WorkbenchOrchestrator {
     if (!project) {
       throw new Error("Project not found.");
     }
-    const backendIds: NativeCliBackendId[] = backendId ? [backendId] : ["gemini-acp", "codex", "claude", "opencode", "qwen", "copilot"];
+    const backendIds: NativeCliBackendId[] = backendId ? [backendId] : ["gemini-acp", "codex", "claude", "opencode", "hermes", "qwen", "copilot"];
     const groups = await Promise.all(
       backendIds.map(async (id) => {
+        if (id === "hermes") return (await listHermesSessions()).filter((session) => resolve(session.cwd) === resolve(project.path))
+          .map((session): NativeCliProjectSession => ({ ...session, backendId: "hermes", backendName: "Mad Hermes" }));
         if (id === "opencode") return (await listOpenCodeSessions()).filter((session) => resolve(session.cwd) === resolve(project.path))
           .map((session): NativeCliProjectSession => ({ ...session, backendId: "opencode", backendName: "OpenCode" }));
         if (id === "gemini-acp") {
@@ -910,6 +983,7 @@ export class WorkbenchOrchestrator {
       throw new Error(`${nativeCliBackendName(backendId)} session not found: ${sessionId}`);
     }
     if (backendId === "opencode") return this.openNativeSession({ backendId, sessionId });
+    if (backendId === "hermes") return this.openNativeSession({ backendId, sessionId, profile: nativeSession.profile });
     return this.createSession({
       agentSessionId: nativeSession.id,
       backendId,
@@ -1522,6 +1596,8 @@ export class WorkbenchOrchestrator {
   }
 
   async moveSessionOnBoard(move: MoveSessionBoardRequest): Promise<SessionBoardState> {
+    validateBoardSessionId(move.backendId, move.sessionId);
+    if (move.beforeSessionId !== undefined) validateBoardSessionId(move.backendId, move.beforeSessionId);
     const { sessions } = await this.listNativeSessions(move.backendId);
     if (!sessions.some((session) => session.id === move.sessionId)) throw new Error("Session not found in this agent's catalog.");
     return this.options.store.moveSessionOnBoard(move, sessions.map((session) => session.id));
@@ -1539,6 +1615,7 @@ export class WorkbenchOrchestrator {
   }
 
   async updateNativeSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
+    validateBoardSessionId(input.backendId, input.sessionId);
     const { sessions } = await this.listNativeSessions(input.backendId);
     if (!sessions.some((session) => session.id === input.sessionId)) throw new Error("Session not found in this agent's catalog.");
     return this.options.store.updateSessionCustomization(input);
@@ -1584,6 +1661,18 @@ export class WorkbenchOrchestrator {
     if (!session && saved?.agentSessionResumeMode !== "new") throw new Error("OpenCode session not found. Refresh the session list.");
     const deletedSessionIds = session ? await deleteOpenCodeSession(sessionId) : [sessionId];
     const deletedTaskIds = await this.options.store.deleteNativeSessions("opencode", deletedSessionIds);
+    for (const id of deletedTaskIds) { this.clearQueuedTurns(id); this.activeTurns.delete(id); }
+    return { deletedSessionIds, deletedTaskIds };
+  }
+
+  async deleteNativeHermesSession(sessionId: string, profile?: string): Promise<DeleteNativeCliSessionResponse> {
+    validateHermesProfile(profile);
+    const session = findHermesSession(sessionId, profile);
+    const saved = (await this.options.store.listTasks()).find((task) =>
+      task.backendId === "hermes" && task.agentSessionId === sessionId && task.agentSessionProfile === profile);
+    if (!session && saved?.agentSessionResumeMode !== "new") throw new Error("Mad Hermes session not found. Refresh the session list.");
+    const deletedSessionIds = session ? await deleteHermesSession(sessionId, session.profile) : [sessionId];
+    const deletedTaskIds = await this.options.store.deleteNativeSessions("hermes", deletedSessionIds, session?.profile ?? profile);
     for (const id of deletedTaskIds) { this.clearQueuedTurns(id); this.activeTurns.delete(id); }
     return { deletedSessionIds, deletedTaskIds };
   }
@@ -4038,6 +4127,13 @@ function brainstormParticipantDefinitions(): BrainstormParticipant[] {
       order: 50,
       role: "GitHub workflow, practical developer ergonomics, and delivery-oriented review.",
     },
+    {
+      enabled: false,
+      id: "hermes",
+      label: "Mad Hermes",
+      order: 60,
+      role: "Self-evolution awareness, repository reasoning, and independent engineering review.",
+    },
   ];
 }
 
@@ -4092,6 +4188,11 @@ function brainstormCommand(
         command: process.env.COPILOT_CLI_COMMAND ?? "copilot",
         args: ["--prompt", prompt, "--mode", "plan"],
       };
+    case "hermes":
+      return {
+        command: process.env.HERMES_CLI_COMMAND ?? "hermes",
+        args: ["--prompt", prompt],
+      };
   }
 }
 
@@ -4129,37 +4230,34 @@ async function runCommandCapture(command: string, args: string[], cwd: string, t
   stderr: string;
   stdout: string;
 }> {
-  return new Promise((resolvePromise, rejectPromise) => {
+  return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd,
       env: sanitizedChildEnv(),
+      shell: false,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
+    let failure: Error | undefined;
+    let timedOut = false;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => { stdout = (stdout + chunk).slice(-120_000); });
+    child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-40_000); });
+    child.on("error", (error) => { failure = error; });
     const timeout = setTimeout(() => {
-      child.kill("SIGTERM");
-      rejectPromise(new Error(`${command} timed out after ${timeoutMs}ms.`));
+      timedOut = true;
+      child.kill();
     }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-      if (stdout.length > 120_000) {
-        stdout = stdout.slice(-120_000);
-      }
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-      if (stderr.length > 40_000) {
-        stderr = stderr.slice(-40_000);
-      }
-    });
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      rejectPromise(error);
-    });
     child.on("close", (exitCode) => {
       clearTimeout(timeout);
-      resolvePromise({ exitCode, stderr, stdout });
+      const message = failure?.message ?? (timedOut ? `Command timed out after ${timeoutMs}ms.` : "");
+      resolve({
+        exitCode: failure || timedOut ? null : exitCode,
+        stdout,
+        stderr: (stderr || message).slice(-40_000),
+      });
     });
   });
 }
@@ -5217,7 +5315,7 @@ function isCopilotBackendId(backendId: string): boolean {
 }
 
 function isNativeCliBackendId(backendId: string): boolean {
-  return backendId === "opencode" || isGeminiBackendId(backendId) || isCodexBackendId(backendId) || isClaudeBackendId(backendId) || isQwenBackendId(backendId) || isCopilotBackendId(backendId);
+  return backendId === "opencode" || backendId === "hermes" || isGeminiBackendId(backendId) || isCodexBackendId(backendId) || isClaudeBackendId(backendId) || isQwenBackendId(backendId) || isCopilotBackendId(backendId);
 }
 
 function usesPreallocatedNativeSessionId(backendId: string): boolean {
@@ -5245,6 +5343,9 @@ function sanitizeQwenCwd(cwd: string): string {
 function nativeCliBackendName(backendId: NativeCliBackendId): string {
   if (backendId === "opencode") {
     return "OpenCode";
+  }
+  if (backendId === "hermes") {
+    return "Mad Hermes";
   }
   if (backendId === "gemini-acp") {
     return "Gemini CLI";

@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { WebSocket } from "ws";
 import Fastify from "fastify";
 import { EventBus, GitClient, LocalStore, WorkbenchOrchestrator, extractToken, mapSessionFileOpenError, readFilePrefix, redactGitCredentials, sanitizePathSegment, sanitizedChildEnv, stripWorkbenchToken, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
-import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
+import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, HermesTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import { createWorkbenchServer, isAllInterfaces, normalizeApiError, redactTokenFromUrl, rejectSocket, TerminalManager, workbenchLoggerOptions } from "@agent-workbench/server";
 
 const execFileAsync = promisify(execFile);
@@ -47,7 +47,7 @@ async function wsCloseCode(url, headers = {}) {
   });
 }
 
-const ProbeBackends = [ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, QwenTerminalBackend, GeminiAcpBackend, GeminiBackend];
+const ProbeBackends = [ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, QwenTerminalBackend, GeminiAcpBackend, GeminiBackend, HermesTerminalBackend];
 
 async function adapterSecuritySmoke(tempDir) {
   const command = join(tempDir, "security-probe-cli");
@@ -291,18 +291,20 @@ async function terminalManagerSecuritySmoke() {
     assert.equal(replacement.disposals, 1);
     assert.equal(replacement.activityDisposals, 1);
 
-    const invalidOpenCode = makeContext("invalid-opencode", "opencode");
-    invalidOpenCode.task.agentSessionId = "--resume=attacker-controlled";
-    const invalidManager = new TerminalManager({ sessionTerminalContext: async () => invalidOpenCode });
-    const callsBeforeInvalidOpen = ptySpawnCalls;
-    try {
-      await assert.rejects(() => invalidManager.open(invalidOpenCode.task.id, socketMessages().socket), {
-        statusCode: 400,
-        code: "INVALID_AGENT_SESSION_ID",
-      });
-      assert.equal(ptySpawnCalls, callsBeforeInvalidOpen, "invalid OpenCode IDs must never reach node-pty.spawn");
-    } finally {
-      await invalidManager.close();
+    for (const [backendId, sessionId] of [["opencode", "--resume=attacker-controlled"], ["hermes", "../attacker-controlled"]]) {
+      const invalid = makeContext(`invalid-${backendId}`, backendId);
+      invalid.task.agentSessionId = sessionId;
+      const invalidManager = new TerminalManager({ sessionTerminalContext: async () => invalid });
+      const callsBeforeInvalidOpen = ptySpawnCalls;
+      try {
+        await assert.rejects(() => invalidManager.open(invalid.task.id, socketMessages().socket), {
+          statusCode: 400,
+          code: "INVALID_AGENT_SESSION_ID",
+        });
+        assert.equal(ptySpawnCalls, callsBeforeInvalidOpen, `invalid ${backendId} IDs must never reach node-pty.spawn`);
+      } finally {
+        await invalidManager.close();
+      }
     }
   } finally {
     if (orphanManager) {
@@ -642,6 +644,10 @@ async function main() {
   }
   assert.doesNotThrow(() => validateAgentSessionId("opencode", "ses_Abcd1234"));
   assert.throws(() => validateAgentSessionId("opencode", uuid), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  assert.doesNotThrow(() => validateAgentSessionId("hermes", "Session.v1:alpha-123"));
+  for (const invalid of ["../session", "two words", "-option", "x".repeat(129)]) {
+    assert.throws(() => validateAgentSessionId("hermes", invalid), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  }
   for (const invalid of ["", "   ", "-resume", 42, null]) {
     assert.throws(() => validateAgentSessionId("codex", invalid), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
   }
@@ -842,7 +848,7 @@ async function main() {
     }
 
     // F-13: route validation runs before project lookup or process creation.
-    for (const [backendId, agentSessionId] of [["codex", "not-a-uuid"], ["claude", "--resume=other"], ["opencode", uuid]]) {
+    for (const [backendId, agentSessionId] of [["codex", "not-a-uuid"], ["claude", "--resume=other"], ["opencode", uuid], ["hermes", "../other"]]) {
       const response = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
@@ -851,6 +857,95 @@ async function main() {
       assert.equal(response.status, 400);
       assert.equal((await response.json()).code, "INVALID_AGENT_SESSION_ID");
     }
+
+    const boardPatch = async (path, payload, expectedStatus = 200) => {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload),
+      });
+      const text = await response.text();
+      assert.equal(response.status, expectedStatus, `${path} returned ${response.status}: ${text}`);
+      return JSON.parse(text);
+    };
+    const boardNow = new Date().toISOString();
+    const hermesBoardId = "Session.v1:board-main";
+    const qwenBoardId = "22000000-0000-4000-8000-000000000001";
+    const boardCards = [["hermes", hermesBoardId], ["qwen", qwenBoardId], ["opencode", uuid]];
+    for (const task of [
+      { id: "11000000-0000-4000-8000-000000000001", backendId: "hermes", agentSessionId: hermesBoardId },
+      { id: "11000000-0000-4000-8000-000000000002", backendId: "qwen", agentSessionId: qwenBoardId },
+      { id: uuid, backendId: "opencode" },
+    ]) {
+      await store.upsertTask({
+        ...task,
+        projectId: "board-project",
+        title: `${task.backendId} worktree card`,
+        prompt: "",
+        status: "created",
+        workspaceKind: "worktree",
+        worktreePath: repoDir,
+        createdAt: boardNow,
+        updatedAt: boardNow,
+      });
+    }
+    const boardEnvironment = Object.fromEntries(["HERMES_HOME", "OPENCODE_DB"].map((key) => [key, process.env[key]]));
+    process.env.HERMES_HOME = join(tempDir, "missing-hermes-home");
+    process.env.OPENCODE_DB = join(tempDir, "missing-opencode.sqlite");
+    try {
+      for (const [backendId, sessionId] of boardCards) {
+        const board = await boardPatch("/api/session-board", { backendId, sessionId, column: "doing", beforeSessionId: undefined });
+        assert(board.doing.includes(sessionId), `${backendId} move to end of column must succeed without beforeSessionId`);
+        for (const beforeSessionId of ["../bad", "--flag"]) {
+          const invalid = await boardPatch("/api/session-board", { backendId, sessionId, column: "todo", beforeSessionId }, 400);
+          assert.equal(invalid.code, "INVALID_AGENT_SESSION_ID");
+        }
+      }
+      const invalidGeneric = await boardPatch("/api/session-board", { backendId: "brainstorm-mix", sessionId: "../bad", column: "todo" }, 400);
+      assert.equal(invalidGeneric.code, "INVALID_AGENT_SESSION_ID");
+      await boardPatch("/api/native-sessions/customization", { backendId: "opencode", sessionId: uuid, name: "Worktree card alias" });
+      for (const sessionId of ["../bad", "--flag", "line\nbreak", "not-a-uuid"]) {
+        const invalidMove = await boardPatch("/api/session-board", { backendId: "opencode", sessionId, column: "todo" }, 400);
+        assert.equal(invalidMove.code, "INVALID_AGENT_SESSION_ID");
+        const invalidCustomization = await boardPatch("/api/native-sessions/customization", { backendId: "opencode", sessionId, name: "Invalid" }, 400);
+        assert.equal(invalidCustomization.code, "INVALID_AGENT_SESSION_ID");
+      }
+      const strictNativeOpen = await fetch(`http://127.0.0.1:${port}/api/native-sessions/open`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ backendId: "opencode", sessionId: uuid, cwd: repoDir }),
+      });
+      assert.equal(strictNativeOpen.status, 400, "board UUID support must not relax native OpenCode resume validation");
+      assert.equal((await strictNativeOpen.json()).code, "INVALID_AGENT_SESSION_ID");
+    } finally {
+      for (const [key, value] of Object.entries(boardEnvironment)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+
+    const duplicateHermesId = "Session.v1:duplicate-profile";
+    const profileTaskIds = ["33000000-0000-4000-8000-000000000001", "33000000-0000-4000-8000-000000000002"];
+    for (const [index, profile] of [undefined, "research"].entries()) {
+      await store.upsertTask({
+        id: profileTaskIds[index],
+        projectId: "board-project",
+        backendId: "hermes",
+        title: "Profile cleanup card",
+        prompt: "",
+        status: "created",
+        agentSessionId: duplicateHermesId,
+        agentSessionProfile: profile,
+        workspaceKind: "worktree",
+        worktreePath: repoDir,
+        createdAt: boardNow,
+        updatedAt: boardNow,
+      });
+    }
+    assert.deepEqual(await store.deleteNativeSessions("hermes", [duplicateHermesId], "research"), [profileTaskIds[1]]);
+    const remainingTaskIds = new Set((await store.listTasks()).map((task) => task.id));
+    assert.equal(remainingTaskIds.has(profileTaskIds[0]), true, "deletion must preserve the same native ID in other profiles");
+    assert.equal(remainingTaskIds.has(profileTaskIds[1]), false);
 
     // Prefix bypass /api/health-extra must require auth (401)
     const healthPrefix = await rawRequest(port, "/api/health-extra");

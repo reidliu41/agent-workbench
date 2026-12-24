@@ -249,7 +249,7 @@ export class SqliteStore implements WorkbenchStore {
     return row ? parseJson<Record<string, SessionCustomization>>(row.value) : {};
   }
 
-  async deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]> {
+  async deleteNativeSessions(backendId: string, sessionIds: string[], profile?: string): Promise<string[]> {
     const ids = new Set(sessionIds);
     return this.open().transaction(() => {
       const db = this.open();
@@ -259,7 +259,8 @@ export class SqliteStore implements WorkbenchStore {
         const records = parseJson<SessionHandoff[]>(handoffRow.value).filter((item) => item.backendId !== backendId || !ids.has(item.source) && !ids.has(item.target));
         db.prepare("UPDATE meta SET value = ? WHERE key = 'handoffs'").run(JSON.stringify(records));
       }
-      const taskIds = tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id)).map((task) => task.id);
+      const taskIds = tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id) &&
+        (backendId !== "hermes" || task.agentSessionProfile === profile)).map((task) => task.id);
       for (const id of taskIds) {
         db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
         for (const table of ["events", "approvals", "diffs", "snapshots"]) db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(id);

@@ -77,7 +77,7 @@ export interface WorkbenchStore {
   moveSessionOnBoard(move: MoveSessionBoardRequest, sessionIds: string[]): Promise<SessionBoardState>;
   getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>>;
   updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization>;
-  deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]>;
+  deleteNativeSessions(backendId: string, sessionIds: string[], profile?: string): Promise<string[]>;
   appendEvent(taskId: string, event: AgentEvent): Promise<void>;
   listEvents(taskId: string): Promise<AgentEvent[]>;
   appendDiff(snapshot: DiffSnapshot): Promise<void>;
@@ -311,11 +311,12 @@ export class LocalStore implements WorkbenchStore {
     });
   }
 
-  async deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]> {
+  async deleteNativeSessions(backendId: string, sessionIds: string[], profile?: string): Promise<string[]> {
     return this.mutate((data) => {
       const ids = new Set(sessionIds);
       data.handoffs = data.handoffs.filter((item) => item.backendId !== backendId || !ids.has(item.source) && !ids.has(item.target));
-      const taskIds = new Set(data.tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id)).map((task) => task.id));
+      const taskIds = new Set(data.tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id) &&
+        (backendId !== "hermes" || task.agentSessionProfile === profile)).map((task) => task.id));
       data.tasks = data.tasks.filter((task) => !taskIds.has(task.id));
       for (const id of taskIds) delete data.events[id];
       data.diffs = data.diffs.filter((item) => !taskIds.has(item.taskId));

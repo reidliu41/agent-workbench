@@ -93,7 +93,7 @@ afterEach(() => {
 
 describe("v0.3.4 OpenCode agent selector", () => {
   it("offers only the visible agents and reports visibility", () => {
-    const visible = ["codex", "claude", "opencode", "brainstorm-mix"];
+    const visible = ["codex", "claude", "opencode", "hermes", "brainstorm-mix"];
     for (const backend of backends) {
       expect(isVisibleAgent(backend.id)).toBe(visible.includes(backend.id));
     }
@@ -106,6 +106,7 @@ describe("v0.3.4 OpenCode agent selector", () => {
       "Codex CLI",
       "Claude Code",
       "OpenCode",
+      "HMad Hermes",
       "Brainstorm Mix",
     ]);
     expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Codex CLI");
@@ -167,7 +168,7 @@ describe("v0.3.4 OpenCode agent selector", () => {
     fireEvent.keyDown(option(0), { key: "ArrowDown" });
     fireEvent.keyDown(option(1), { key: "Home" });
     fireEvent.keyDown(option(0), { key: "End" });
-    fireEvent.keyDown(option(3), { key: "Escape" });
+    fireEvent.keyDown(option(4), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
     expect(document.activeElement).toBe(trigger);
 

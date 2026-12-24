@@ -37,8 +37,8 @@ import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol"
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { EventBus, GitClient, OPENCODE_SESSION_ID, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
-import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
+import { EventBus, GitClient, HERMES_SESSION_ID, hermesSessionResumeArgs, OPENCODE_SESSION_ID, validateHermesProfile, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
+import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, HermesTerminalBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
   SavePromptRequest,
@@ -153,7 +153,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     store,
     git: new GitClient(),
     eventBus,
-    backends: [new GeminiAcpBackend(), new GeminiBackend(), new CodexTerminalBackend(), new ClaudeTerminalBackend(), new OpenCodeTerminalBackend(), new QwenTerminalBackend(), new CopilotTerminalBackend(), new GenericPtyBackend()],
+    backends: [new GeminiAcpBackend(), new GeminiBackend(), new CodexTerminalBackend(), new ClaudeTerminalBackend(), new OpenCodeTerminalBackend(), new HermesTerminalBackend(), new QwenTerminalBackend(), new CopilotTerminalBackend(), new GenericPtyBackend()],
     worktreeRoot,
   });
   await orchestrator.init();
@@ -210,7 +210,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1 },
+    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, nativeHermes: 1 },
   }));
 
   app.get("/api/storage/status", async () => store.health());
@@ -244,6 +244,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         label: "Claude Code terminal",
       },
       { command: process.env.OPENCODE_CLI_COMMAND ?? "opencode", envVar: "OPENCODE_CLI_COMMAND", id: "opencode", label: "OpenCode terminal" },
+      { command: process.env.HERMES_CLI_COMMAND ?? "hermes", envVar: "HERMES_CLI_COMMAND", id: "hermes", label: "Mad Hermes terminal" },
       {
         command: process.env.QWEN_CODE_COMMAND ?? "qwen",
         envVar: "QWEN_CODE_COMMAND",
@@ -288,20 +289,21 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   }));
 
   app.get("/api/system/doctor", async (): Promise<SystemDoctorResponse> => {
-    const [node, git, gemini, codex, claude, opencode, qwen, copilot, storage] = await Promise.all([
+    const [node, git, gemini, codex, claude, opencode, hermes, qwen, copilot, storage] = await Promise.all([
       checkCommand("node", ["-v"]),
       checkCommand("git", ["--version"]),
       checkCommand(process.env.GEMINI_CLI_COMMAND ?? "gemini", ["--version"]),
       checkCommand(process.env.CODEX_CLI_COMMAND ?? "codex", ["--version"]),
       checkCommand(process.env.CLAUDE_CODE_COMMAND ?? "claude", ["--version"]),
       checkCommand(process.env.OPENCODE_CLI_COMMAND ?? "opencode", ["--version"]),
+      checkCommand(process.env.HERMES_CLI_COMMAND ?? "hermes", ["--version"]),
       checkCommand(process.env.QWEN_CODE_COMMAND ?? "qwen", ["--version"]),
       checkCommand(process.env.COPILOT_CLI_COMMAND ?? "copilot", ["--version"]),
       store.health(),
     ]);
     const usesJsonStore = extname(storage.path).toLowerCase() === ".json";
     return {
-      checks: [node, git, gemini, codex, claude, opencode, qwen, copilot],
+      checks: [node, git, gemini, codex, claude, opencode, hermes, qwen, copilot],
       host,
       port,
       storage: {
@@ -317,6 +319,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         codex.ok ? undefined : "Codex CLI is not available; Codex terminal sessions will not work until it is installed and authenticated.",
         claude.ok ? undefined : "Claude Code is not available; Claude terminal sessions will not work until it is installed and authenticated.",
         opencode.ok ? undefined : "OpenCode is not available; OpenCode terminal sessions will not work until it is installed and authenticated.",
+        hermes.ok ? undefined : "Mad Hermes is not available; Mad Hermes terminal sessions will not work until it is installed and authenticated.",
         qwen.ok ? undefined : "Qwen Code is not available; Qwen terminal sessions will not work until it is installed and authenticated.",
         copilot.ok ? undefined : "GitHub Copilot CLI is not available; Copilot terminal sessions will not work until it is installed and authenticated.",
       ].filter((warning): warning is string => Boolean(warning)),
@@ -412,7 +415,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return orchestrator.listProjectGeminiSessions(params.id);
   });
 
-  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
+  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "hermes", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
   app.get("/api/projects/:id/native-sessions", {
     schema: { querystring: { type: "object", properties: { backendId: boardBackendSchema } } },
   }, async (request): Promise<NativeCliProjectSession[]> => {
@@ -439,6 +442,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (!body.sessionId || typeof body.sessionId !== "string") {
       throw new Error("Missing required field: sessionId");
     }
+    validateAgentSessionId(body.backendId, body.sessionId);
     return orchestrator.importNativeCliSession(params.id, body.backendId, body.sessionId, body.modeId);
   });
 
@@ -611,6 +615,24 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     return result;
   });
 
+  app.delete("/api/native-sessions/hermes/:sessionId", {
+    schema: {
+      params: { type: "object", required: ["sessionId"], properties: { sessionId: { type: "string", pattern: HERMES_SESSION_ID.source } } },
+      body: { type: "object", required: ["confirmedSessionId"], additionalProperties: false, properties: {
+        confirmedSessionId: { type: "string" },
+        profile: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+      } },
+    },
+  }, async (request, reply) => {
+    const { sessionId } = request.params as { sessionId: string };
+    const { confirmedSessionId, profile } = request.body as { confirmedSessionId: string; profile?: string };
+    if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
+    validateHermesProfile(profile);
+    const result = await orchestrator.deleteNativeHermesSession(sessionId, profile);
+    for (const id of result.deletedTaskIds) terminals.remove(id);
+    return result;
+  });
+
   app.get("/api/session-graph", {
     schema: { querystring: { type: "object", required: ["backendId"], properties: { backendId: boardBackendSchema } } },
   }, async (request) => store.getSessionGraph((request.query as { backendId: string }).backendId));
@@ -639,6 +661,14 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     } },
   }, async (request, reply) => {
     const { backendId, revision, operation } = request.body as UpdateSessionGraphRequest;
+    if (backendId === "hermes") {
+      const sessionIds = [
+        ...("sessionIds" in operation ? operation.sessionIds : []),
+        ...("source" in operation ? [operation.source, operation.target] : []),
+        ...("positions" in operation ? Object.keys(operation.positions) : []),
+      ];
+      for (const sessionId of sessionIds) validateAgentSessionId(backendId, sessionId);
+    }
     const catalog = await orchestrator.listNativeSessions(backendId);
     try { return await store.updateSessionGraph(backendId, operation, catalog.sessions.map((session) => session.id), revision); }
     catch (error) {
@@ -710,6 +740,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (input.cwd !== undefined && typeof input.cwd !== "string") throw new Error("Invalid cwd.");
     if (input.sessionId !== undefined && typeof input.sessionId !== "string") throw new Error("Invalid sessionId.");
     if (input.taskId !== undefined && typeof input.taskId !== "string") throw new Error("Invalid taskId.");
+    if (input.profile !== undefined) validateHermesProfile(input.profile);
     return orchestrator.openNativeSession(input);
   });
 
@@ -1443,7 +1474,7 @@ export class TerminalManager {
   }
 
   watchActivity(socket: TerminalSocket, backendId?: string): void {
-    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode") return;
+    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode" && backendId !== "hermes") return;
     this.activitySubscribers.set(socket, backendId);
     this.send(socket, this.activitySnapshot(backendId));
   }
@@ -1452,7 +1483,7 @@ export class TerminalManager {
     const activity: SessionActivity[] = [];
     for (const handle of this.sessions.values()) {
       if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || handle.task.backendId !== backendId) continue;
-      if (backendId === "codex" || backendId === "claude" || backendId === "opencode") activity.push({ backendId, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
+      if (backendId === "codex" || backendId === "claude" || backendId === "opencode" || backendId === "hermes") activity.push({ backendId, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
     }
     return { type: "session.activity", activity };
   }
@@ -1516,6 +1547,7 @@ export class TerminalManager {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     this.assertActiveOpen(key, startEpoch);
     validateAgentSessionId(context.task.backendId, context.task.agentSessionId);
+    if (context.task.backendId === "hermes") validateHermesProfile(context.task.agentSessionProfile);
     const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
       ? context.task.backendId === "codex"
         ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, async (socket) => {
@@ -1523,12 +1555,13 @@ export class TerminalManager {
           return this.codexHistory.socket(socket);
         })
         : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId]
-        : context.task.backendId === "opencode" ? ["-s", openCodeCliSessionId(context.task)!] : undefined
+        : context.task.backendId === "opencode" ? ["-s", openCodeCliSessionId(context.task)!]
+        : context.task.backendId === "hermes" ? hermesSessionResumeArgs(context.task.agentSessionId, context.task.agentSessionProfile) : undefined
       : undefined;
     this.assertActiveOpen(key, startEpoch);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
-    const executable = context.task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
+    const executable = context.task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : context.task.backendId === "hermes" ? process.env.HERMES_CLI_COMMAND ?? "hermes" : context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
     const command = nativeArgs ? [executable, ...nativeArgs].map(shellQuote).join(" ")
       : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
     const existing = this.sessions.get(key);
@@ -1779,7 +1812,7 @@ export class TerminalManager {
     let env = sanitizedChildEnv(extraEnv);
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
-    const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode"].includes(task.backendId);
+    const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode", "hermes"].includes(task.backendId);
     if (nativeAgent && task.backendId === "codex") env = codexBrowserEnvironment(env);
     let args: string[];
     if (nativeAgent) {
@@ -1789,7 +1822,7 @@ export class TerminalManager {
     } else {
       args = ["-lc", guardedCommand];
     }
-    const executable = nativeAgent ? task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
+    const executable = nativeAgent ? task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : task.backendId === "hermes" ? process.env.HERMES_CLI_COMMAND ?? "hermes" : task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
     const processHandle = loadNodePty().spawn(executable, args, {
       cols,
       cwd,
@@ -1830,7 +1863,7 @@ export class TerminalManager {
       task,
     };
     this.sessions.set(key, handle);
-    if (channel === "agent" && (task.backendId === "codex" || task.backendId === "claude" || task.backendId === "opencode")) {
+    if (channel === "agent" && (task.backendId === "codex" || task.backendId === "claude" || task.backendId === "opencode" || task.backendId === "hermes")) {
       handle.activity = new AgentActivity(screen, (working) => {
         handle.working = working;
         this.publishActivity(task.backendId);
@@ -1916,7 +1949,7 @@ export class TerminalManager {
   }
 
   private captureNativeSessionFromTerminal(taskId: string, handle: TerminalHandle): void {
-    if (handle.task.backendId === "opencode") return; // The native ID is fixed before launch.
+    if (handle.task.backendId === "opencode" || handle.task.backendId === "hermes") return; // The native ID is fixed before launch.
     if (handle.task.workspaceKind === "native" && handle.task.backendId === "claude" && handle.task.agentSessionId) return;
     if (handle.task.backendId === "codex") {
       this.captureCodexSessionFromTerminal(taskId, handle);
@@ -2029,7 +2062,7 @@ export class TerminalManager {
 
   private scheduleSessionLinkRefresh(taskId: string, handle: TerminalHandle): void {
     this.clearSessionLinkRefresh(handle);
-    if (handle.task.backendId === "opencode") return;
+    if (handle.task.backendId === "opencode" || handle.task.backendId === "hermes") return;
     handle.sessionLinkRefresh = setInterval(() => {
       if (handle.exited || handle.obsolete) {
         this.clearSessionLinkRefresh(handle);
@@ -2055,6 +2088,13 @@ function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: 
     const executable = shellQuote(process.env.OPENCODE_CLI_COMMAND ?? "opencode");
     const sessionId = openCodeCliSessionId(task);
     return sessionId ? `${executable} -s ${shellQuote(sessionId)}` : executable;
+  }
+  if (task?.backendId === "hermes") {
+    validateHermesProfile(task.agentSessionProfile);
+    const executable = process.env.HERMES_CLI_COMMAND ?? "hermes";
+    return task.agentSessionId
+      ? [executable, ...hermesSessionResumeArgs(task.agentSessionId, task.agentSessionProfile)].map(shellQuote).join(" ")
+      : shellQuote(executable);
   }
   if (task?.backendId === "codex") {
     const sessionId = nativeCodexCliSessionId(task);
@@ -2095,6 +2135,9 @@ function defaultTerminalCommand(task?: Task): string {
   if (task?.backendId === "opencode") {
     return "opencode";
   }
+  if (task?.backendId === "hermes") {
+    return "hermes";
+  }
   if (task?.backendId === "codex") {
     return "codex";
   }
@@ -2134,7 +2177,7 @@ function openCodeCliSessionId(task: Task): string | undefined {
 }
 
 function displaySessionId(task: Task): string {
-  if (task.backendId === "opencode" && task.agentSessionId) return task.agentSessionId;
+  if ((task.backendId === "opencode" || task.backendId === "hermes") && task.agentSessionId) return task.agentSessionId;
   return nativeGeminiCliSessionId(task) ?? nativeCodexCliSessionId(task) ?? nativeClaudeCliSessionId(task) ?? nativeQwenCliSessionId(task) ?? nativeCopilotCliSessionId(task) ?? task.id;
 }
 

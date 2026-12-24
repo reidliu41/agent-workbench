@@ -1,6 +1,7 @@
 import type { BackendStatus, NativeCliSession, SessionGraphState } from "@agent-workbench/protocol";
 import { SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { MadronisLogoMark } from "@madronis/icons";
+import { Badge } from "@madronis/react";
 import { Columns3, Command, Network, Plus, RefreshCw, Settings } from "lucide-react";
 import type React from "react";
 import { AgentSelector } from "../components/AgentSelector";
@@ -195,6 +196,11 @@ export function Sidebar({
                   <span className="session-row-title">
                     <SessionActivityIcon session={session} />
                     <strong>{openingId === session.id ? "Opening…" : session.displayName}</strong>
+                    {session.backendId === "hermes" && session.profile ? (
+                      <Badge className="min-w-0 shrink-0 px-1.5 py-0 text-[10px]" tone="accent">
+                        {session.profile}
+                      </Badge>
+                    ) : null}
                     {session.customization?.pinned ? (
                       <span aria-label="Pinned" className="session-pinned" role="img">
                         <PinIcon />

@@ -456,8 +456,8 @@ export function App(): React.JSX.Element {
       const opened = await api<Task>("/api/native-sessions/open", {
         method: "POST",
         body: JSON.stringify(
-          ["codex", "claude", "opencode"].includes(session.backendId)
-            ? { backendId: session.backendId, sessionId: session.id }
+          ["codex", "claude", "opencode", "hermes"].includes(session.backendId)
+            ? { backendId: session.backendId, sessionId: session.id, profile: session.profile }
             : { backendId: session.backendId, taskId: session.taskId },
         ),
       });
@@ -554,6 +554,7 @@ export function App(): React.JSX.Element {
           startTime: task.createdAt,
           lastUpdated: task.updatedAt,
           messageCount: 0,
+          profile: task.agentSessionProfile,
         },
         ...current.filter(
           (session) => session.id !== task.agentSessionId && session.taskId !== task.id,
@@ -652,7 +653,7 @@ export function App(): React.JSX.Element {
       `/api/native-sessions/${session.backendId}/${encodeURIComponent(session.id)}`,
       {
         method: "DELETE",
-        body: JSON.stringify({ confirmedSessionId: session.id }),
+        body: JSON.stringify({ confirmedSessionId: session.id, profile: session.profile }),
       },
     );
     const ids = new Set(result.deletedSessionIds);
