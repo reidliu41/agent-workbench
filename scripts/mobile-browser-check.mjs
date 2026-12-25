@@ -338,7 +338,7 @@ try {
   await phone.tap(".new-session-targets input");
   await phone.tap('.new-native-session-dialog [aria-label="Close"]');
   await viewport(390, 760);
-  for (const [index, name] of [[2,"session-board"],[3,"session-graph"],[4,"settings-workspace"]]) {
+  for (const [index, name] of [[2,"session-board"],[3,"session-graph"],[4,"pr-workspace"],[5,"settings-workspace"]]) {
     step = name;
     await phone.tap(".mobile-nav button:nth-child(" + index + ")");
     await fits("." + name);

@@ -54,7 +54,7 @@
 .aw-mobile :is(.native-session-row,.session-board-card) .session-actions-button { top: 3px; right: 3px; width: 40px; height: 40px; }
 .aw-mobile .mobile-nav {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: 6px 10px;
   border-top: 1px solid var(--aw-divider);
   background: var(--aw-sidebar);

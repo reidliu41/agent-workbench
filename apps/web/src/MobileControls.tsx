@@ -18,6 +18,7 @@ const tabs = [
   ["session", "Sessions", "M4 4h16v12H9l-5 4z M8 8h8 M8 12h5"],
   ["board", "Board", "M3 4h18v16H3z M9 4v16 M15 4v16"],
   ["graph", "Graph", "M3 3h6v6H3z M15 15h6v6h-6z M6 9v6q0 3 3 3h6 M15 3h6v6h-6z M9 6h6"],
+  ["prs", "PR", "M6 8v8M18 16v-6q0-4-4-4h-3m3-3-3 3 3 3 M8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M8 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M20 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"],
   ["settings", "Settings", "M3 6h5m4 0h9 M8 4h4v4H8z M3 17h10m4 0h4 M13 15h4v4h-4z"],
 ] as const;
 

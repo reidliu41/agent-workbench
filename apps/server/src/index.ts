@@ -23,6 +23,7 @@ import { ShellPromptReadiness } from "./shellPrompt.js";
 import { SHELL_SELECTION_LIMIT, VOICE_WINDOW_MS, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { readLessonReply } from "./learnReplies.js";
+import { registerPullRequests } from "./pullRequests.js";
 import { registerStudyNotes } from "./studyNotes.js";
 import { registerBackups, type BackupState } from "./backups.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
@@ -512,6 +513,7 @@ export async function prepareGateway(
     return task;
   };
   registerStudyNotes(app, store.path, sessionTask);
+  const pulls = registerPullRequests(app, store.path);
   const captures = await registerCaptures(app, store.path, skills, sessionTask, item => terminals.captureReady(item.backend, item.session));
   app.get("/api/sessions/:id/skills", async (request, reply) => {
     reply.header("cache-control", "no-store");
@@ -665,6 +667,7 @@ export async function prepareGateway(
     const result = await terminals.deleteCodexSession(sessionId);
     for (const id of result.deletedSessionIds) terminals.forgetCodex(id);
     center.remove("codex", result.deletedSessionIds);
+    pulls.remove("codex", result.deletedSessionIds);
     return result;
   });
 
@@ -680,6 +683,7 @@ export async function prepareGateway(
     await terminals.stopClaudeSession(sessionId);
     const result = await orchestrator.deleteNativeClaudeSession(sessionId);
     center.remove("claude", result.deletedSessionIds);
+    pulls.remove("claude", result.deletedSessionIds);
     for (const id of result.deletedTaskIds) closeShells(id);
     return result;
   });
@@ -694,6 +698,7 @@ export async function prepareGateway(
     if ((request.body as { confirmedSessionId: string }).confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     const result = await orchestrator.deleteNativeOpenCodeSession(sessionId);
     center.remove("opencode", result.deletedSessionIds);
+    pulls.remove("opencode", result.deletedSessionIds);
     for (const id of result.deletedTaskIds) { terminals.stop(id); closeShells(id); }
     return result;
   });
@@ -816,7 +821,9 @@ export async function prepareGateway(
     if (input.cwd !== undefined && typeof input.cwd !== "string") throw new Error("Invalid cwd.");
     if (input.sessionId !== undefined && typeof input.sessionId !== "string") throw new Error("Invalid sessionId.");
     if (input.taskId !== undefined && typeof input.taskId !== "string") throw new Error("Invalid taskId.");
-    return orchestrator.openNativeSession(input);
+    const task = await orchestrator.openNativeSession(input);
+    const pullLinks = input.sessionId && pulls.links(input.backendId, input.sessionId);
+    return pullLinks?.length ? { ...task, pullLinks } : task;
   });
 
   app.get("/api/mix/defaults", async () => orchestrator.mix.defaults());
@@ -1385,7 +1392,7 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
-  if ((code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
+  if ((code === "PULL_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
   if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
   if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
   if (rawMessage.startsWith("Missing required field:")) {

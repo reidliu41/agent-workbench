@@ -21,6 +21,7 @@ export function restoreGuide(paths: string[], skipped: number) {
   ];
   if (has("workbench/notes/")) sections.push("**Notes** — Place `workbench/notes/` beside the store file. Preserve agent subdirectories and Markdown file names.");
   if (has("workbench/store.json.mix.sqlite")) sections.push("**Mix** — Copy `workbench/store.json.mix.sqlite` to the store file path with `.mix.sqlite` appended.");
+  if (has("workbench/store.json.pr.sqlite")) sections.push("**Pull requests** — Copy `workbench/store.json.pr.sqlite` to the store file path with `.pr.sqlite` appended to restore the cache, stars, history and session links.");
   if (has("workbench/captures/")) sections.push("**Capture** — Restore the database and media in `workbench/captures/` together. Use `captures/` beside the store file or the directory set by `AGENT_WORKBENCH_CAPTURE_DIR`.");
   if (has("codex/")) sections.push("**Codex** — Copy any available `sessions/`, `archived_sessions/`, `session_index.jsonl`, `history.jsonl` and `skills/` from `codex/` into `~/.codex/` or `CODEX_HOME`.");
   if (has("claude/")) sections.push("**Claude Code** — Copy any available `projects/`, `history.jsonl` and `skills/` from `claude/` into `~/.claude/` or `CLAUDE_CONFIG_DIR`. Keep the subdirectory names in `projects/` because they correspond to project paths.");

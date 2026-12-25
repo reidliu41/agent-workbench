@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Task } from "@agent-workbench/protocol";
+import type { LinkedPull, Task } from "@agent-workbench/protocol";
 import { rememberShell } from "./shellFocus";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
@@ -24,6 +24,9 @@ import { MobileTerminalKeys } from "./MobileControls";
 import { agentCommands } from "./terminalShortcuts";
 import { supportsModelPreview, type AgentMenu, type MenuAction, type ModelMenu } from "./terminalMenus";
 
+import { takePrompt, useLinkedPulls } from "./pulls/session";
+import { linkPull, type Api } from "./pulls/api";
+const PullDetail = React.lazy(() => import("./pulls/Detail").then(m=>({default:m.Detail})));
 const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
 const LearnPanel = React.lazy(() => import("./learn/LearnPanel"));
 const NotesPanel = React.lazy(() => import("./NotesPanel"));
@@ -212,7 +215,8 @@ function AgentShortcuts({ backend, disabled, run, menu, container }: {
   </div>;
 }
 
-export default function NativeTerminalWorkspace({ task, token, features, network, onSaveSummary, onTaskUpdated, visible = true }: {
+export default function NativeTerminalWorkspace({ task, api, token, features, network, onSaveSummary, onTaskUpdated, visible = true }: {
+  api: Api;
   network?: string;
   visible?: boolean;
   task: Task;
@@ -226,7 +230,9 @@ export default function NativeTerminalWorkspace({ task, token, features, network
   const supportsSkills = ["codex", "claude", "opencode"].includes(task.backendId);
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
-  const [panel, setPanel] = useState<"shell" | StudyView>();
+  const [links, updatePull] = useLinkedPulls(task);
+  const [pull, setPull] = useState<LinkedPull>();
+  const [panel, setPanel] = useState<"shell" | "PR" | StudyView>();
   const [revealShell, setRevealShell] = useState<{ id: string }>();
   function showCommandShell(id?: string) {
     if (id) {
@@ -236,9 +242,10 @@ export default function NativeTerminalWorkspace({ task, token, features, network
     setPanel("shell");
   }
   const [studyWidth, setStudyWidth] = useState<number>();
-  const study = panel === "shell" ? undefined : panel;
-  const dividerLabel = study ? `Close ${study}` : panel ? "Collapse shell" : "Expand shell";
-  const minSideWidth = study ? 300 : 160;
+  const study = panel === "shell" || panel === "PR" ? undefined : panel;
+  const reading = study || panel === "PR";
+  const dividerLabel = panel === "PR" ? "Collapse PR" : study ? `Close ${study}` : panel ? "Collapse shell" : "Expand shell";
+  const minSideWidth = reading ? 300 : 160;
   const sideOpen = !!panel;
   const toggleSide = () => setPanel(panel ? undefined : "shell");
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -254,9 +261,31 @@ export default function NativeTerminalWorkspace({ task, token, features, network
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
   const { containerRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const [initial, setInitial] = useState<string>();
+  const [manual, setManual] = useState(false);
+  const [pullError, setPullError] = useState("");
+  useEffect(() => { setInitial(takePrompt(task.id)); }, [task.id]);
+  useEffect(() => {
+    if (!initial || manual) return;
+    if (!visible || status === "exited" || status === "error") { setManual(true); return; }
+    if (status !== "running") return;
+    const controller = new AbortController();
+    const deadline = Date.now()+8000;
+    let timer: number;
+    const attempt = () => {
+      const connection = connectionRef.current;
+      if (!document.hidden && connection?.initialPromptReady()) {
+        void connection.sendCheckedPrompt(initial,controller.signal).then(()=>setInitial(undefined),
+          ()=>setManual(true));
+      } else if (Date.now() >= deadline) setManual(true);
+      else timer = window.setTimeout(attempt,200);
+    };
+    timer=window.setTimeout(attempt,250);
+    return ()=>{ controller.abort(); window.clearTimeout(timer); };
+  }, [initial,manual,status,visible]);
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
-  const sideWidth = Math.min(study ? studyWidth ?? Math.max(420, Math.round(workspaceWidth * .42)) : shellWidth, maxShellWidth);
-  const setSideWidth = study ? setStudyWidth : setShellWidth;
+  const sideWidth = Math.min(reading ? studyWidth ?? Math.max(420, Math.round(workspaceWidth * .42)) : shellWidth, maxShellWidth);
+  const setSideWidth = reading ? setStudyWidth : setShellWidth;
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -324,7 +353,24 @@ export default function NativeTerminalWorkspace({ task, token, features, network
             <small title={task.worktreePath}>{task.worktreePath}</small>
             {task.agentSessionId ? <code>{task.agentSessionId}</code> : null}
           </div>
+          {!!links.length && <div className="pr-session-links">{links.map(link=><button key={link.repo+"#"+link.number}
+            type="button" className="secondary compact-button" title={link.repo+" · "+link.title}
+            aria-pressed={panel === "PR" && pull?.repo === link.repo && pull.number === link.number}
+            onClick={()=>{setPull(link);setPullError("");setPanel(panel === "PR" && pull?.repo === link.repo && pull.number === link.number?undefined:"PR");}}>
+            <span aria-hidden="true">⑂</span> #{link.number} {link.state}</button>)}</div>}
         </header>
+        {initial && <div className="pr-first-prompt" role="status">
+          {manual ? "PR prompt not sent. Check your CLI before inserting." : "Waiting for an empty CLI prompt…"}
+          {manual && <button type="button" className="secondary compact-button" onClick={()=>{
+            try {
+              if(!connectionRef.current) throw new Error("Reconnect the agent first.");
+              connectionRef.current.insertPrompt(initial,false);
+              setInitial(undefined); setPullError("");
+            } catch(e) { setPullError(String(e)); }
+          }}>Insert draft</button>}
+          <button type="button" className="secondary compact-button" onClick={()=>{ setInitial(undefined);setPullError(""); }}>Cancel</button>
+          {pullError}
+        </div>}
         <SessionSummary onSave={onSaveSummary} task={task} />
         <nav className="session-tabs native-session-controls" aria-label="Session tabs">
           <button aria-current="page" className="selected" onClick={() => connectionRef.current?.focus()} type="button">
@@ -391,7 +437,7 @@ export default function NativeTerminalWorkspace({ task, token, features, network
         </div>
         {mobile && <MobileTerminalKeys disabled={status !== "running"} send={key => connectionRef.current?.sendKey(key)} />}
       </section>
-      <div aria-label={`Resize ${study ?? "shell"}`} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
+      <div aria-label={`Resize ${panel ?? "shell"}`} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
         aria-valuenow={sideOpen ? Math.round(sideWidth) : 0} className="native-terminal-divider" role="separator" tabIndex={0}
         onDoubleClick={(event) => { if (event.target === event.currentTarget) toggleSide(); }}
         onKeyDown={(event) => {
@@ -418,6 +464,27 @@ export default function NativeTerminalWorkspace({ task, token, features, network
         <button aria-label={dividerLabel} aria-expanded={sideOpen}
           onClick={toggleSide} title={dividerLabel} type="button">{sideOpen ? "›" : "‹"}</button>
       </div>
+      {panel === "PR" && pull && <aside aria-label="PR" className="native-project-terminal pr-side">
+        <div className="pr-side-tools">
+          <button className="secondary compact-button" onClick={toggleSide}>‹ Agent CLI</button>
+          <button className="secondary compact-button" onClick={async ()=>{
+            try {
+              await linkPull(api,{repo:pull.repo,number:pull.number,backendId:task.backendId,sessionId:task.agentSessionId ?? task.id,unlink:true});
+              setPanel(undefined);
+            } catch(e) {setPullError(String(e));}
+          }}>Unlink PR</button>
+        </div>
+        {pullError && <div role="alert">{pullError}</div>}
+        <React.Suspense fallback={<p className="empty">Opening PR…</p>}>
+          <PullDetail api={api} key={pull.repo+"#"+pull.number} target={pull} close={toggleSide} onRead={({overview})=>updatePull(overview)} update={text=>{
+            try {
+              if(!connectionRef.current) throw new Error("Reconnect the agent first.");
+              connectionRef.current.insertPrompt(text,false);
+              if (mobile) setPanel(undefined);
+            } catch(e) {setPullError(String(e));}
+          }}/>
+        </React.Suspense>
+      </aside>}
       {study && visible && <aside aria-label={study} className={`native-project-terminal ${study === "Learn" ? "learn-panel" : "notes-panel"}`}>
         <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close {study}</button>}>
           {study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} /> :
@@ -426,7 +493,7 @@ export default function NativeTerminalWorkspace({ task, token, features, network
             selection={selection?.text} close={toggleSide} sendToMain={task.backendId === "codex" ? undefined : (text, signal) => {
               if (!connectionRef.current || status !== "running") throw new Error("Reconnect the agent before asking Learn.");
               if (selectingCommands || agentMenu) throw new Error("Close the CLI menu or finish selecting commands first.");
-              return connectionRef.current.sendLesson(text, signal);
+              return connectionRef.current.sendCheckedPrompt(text, signal);
             }} />}
         </React.Suspense>
       </aside>}

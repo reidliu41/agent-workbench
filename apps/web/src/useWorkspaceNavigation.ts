@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionBoardColumn } from "@agent-workbench/protocol";
 
-export type WorkspaceView = "session" | "settings" | "board" | "graph";
+export type WorkspaceView = "session" | "settings" | "board" | "graph" | "prs";
 export interface WorkspaceRoute {
   backendId: string;
   view: WorkspaceView;
@@ -23,11 +23,11 @@ function readRoute(): WorkspaceRoute {
   const view = params.get("view"), previous = params.get("returnView");
   return {
     backendId: backend && ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"].includes(backend) ? backend : window.localStorage.getItem("agent-workbench-native-backend") || "codex",
-    view: view === "settings" || view === "board" || view === "graph" ? view : "session",
+    view: view === "settings" || view === "board" || view === "graph" || view === "prs" ? view : "session",
     sessionId: params.get("session") || undefined,
     stackId: params.get("stack") || undefined,
     tags: [...new Set((params.get("tags") ?? "").split(",").filter(Boolean).slice(0, 100))],
-    returnView: previous === "settings" || previous === "board" || previous === "graph" ? previous : undefined,
+    returnView: previous === "settings" || previous === "board" || previous === "graph" || previous === "prs" ? previous : undefined,
   };
 }
 function routeUrl(route: WorkspaceRoute): URL {

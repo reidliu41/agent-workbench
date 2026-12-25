@@ -70,6 +70,7 @@ try {
   fixture("cx/state_5.sqlite", codex + "; INSERT INTO threads VALUES ('test','Saved thread')");
   const native = fixture("oc.db", opencode + "; INSERT INTO session_v2 VALUES ('chat'); INSERT INTO session_message VALUES('msg',x'0001ff'); CREATE TABLE credential(value TEXT)");
   native.prepare("INSERT INTO credential VALUES (?)").run(excluded);
+  fixture("state/aw.json.pr.sqlite", "CREATE TABLE links(number INTEGER); INSERT INTO links VALUES (123)");
   fixture("state/aw.json.mix.sqlite", "CREATE TABLE messages(data TEXT); INSERT INTO messages VALUES ('mix reply')");
   const { createWorkbenchServer } = await import("../apps/server/src/index.ts");
   ({ app } = await createWorkbenchServer({ host:"127.0.0.1", port:0, token, skillHome:root, worktreeRoot:path("worktrees") }));
@@ -122,7 +123,7 @@ try {
   const saved = name => readFile(join(folder,name),"utf8");
   const guide = await saved("RESTORE.md");
   assert.doesNotMatch(guide, /\p{Script=Han}|Prepare link|Save Link As/iu);
-  for (const instruction of ["Download backup", "Save As", "Restore browser data", "codex/restore.sql", "opencode/restore.sql"]) {
+  for (const instruction of ["Download backup", "Save As", "Restore browser data", "store.json.pr.sqlite", "codex/restore.sql", "opencode/restore.sql"]) {
     assert.ok(guide.includes(instruction), instruction);
   }
   assert.match(await saved("workbench/store.json"),/saved prompt/);
@@ -140,6 +141,7 @@ try {
     assert.equal((await readFile(join(folder, item.path))).length, item.bytes);
   }
   for (const [name, query, expected] of [["store.json.mix.sqlite","SELECT data FROM messages","mix reply"],
+    ["store.json.pr.sqlite","SELECT number FROM links",123],
     ["captures/captures.sqlite","SELECT count(*) FROM media",2]]) {
     const db = new Database(join(folder,"workbench",name), {readonly:true});
     assert.equal(db.prepare(query).pluck().get(),expected);

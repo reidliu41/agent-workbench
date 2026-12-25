@@ -138,6 +138,7 @@ export async function createBackup(directory: string, store: string, browser: st
     report("scan");
     await file(store, "workbench/store.json", true, true);
     await database(store + ".mix.sqlite", "workbench/store.json.mix.sqlite");
+    await database(store + ".pr.sqlite", "workbench/store.json.pr.sqlite");
     await tree(join(dirname(store), "notes"), "workbench/notes", /^(codex|claude|opencode)\/[\w-]+\.md$/, 1);
     if (await folder(captures, "workbench/captures")) {
       await database(join(captures, "captures.sqlite"), "workbench/captures/captures.sqlite");

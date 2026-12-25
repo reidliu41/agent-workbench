@@ -41,7 +41,7 @@ export interface NewSessionOptions {
   openToRight: boolean;
 }
 
-export function NewSessionDialog({ initialPath, backendId, loadLaunchOptions, loadMixOptions, backendName, canSplit, creating, onBrowse, onCreate, onClose }: {
+export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptions, loadMixOptions, backendName, canSplit, creating, onBrowse, onCreate, onClose }: {
   backendId: string;
   loadLaunchOptions: LoadLaunchOptions;
   loadMixOptions?: () => Promise<MixMemberOptions>;
@@ -49,6 +49,7 @@ export function NewSessionDialog({ initialPath, backendId, loadLaunchOptions, lo
   canSplit: boolean;
   creating: boolean;
   initialPath?: string;
+  pull?: import("@agent-workbench/protocol").PullStart;
   onBrowse: (path?: string, signal?: AbortSignal, allowMissing?: boolean) => Promise<DirectoryBrowserResponse>;
   onCreate: (options: NewSessionOptions) => Promise<void>;
   onClose: () => void;
@@ -62,7 +63,7 @@ export function NewSessionDialog({ initialPath, backendId, loadLaunchOptions, lo
   const [directory, setDirectory] = useState<DirectoryBrowserResponse>();
   const [options, setOptions] = useState<MixMemberOptions>();
   const [path, setPath] = useState("");
-  const [name, setName] = useState(mix ? "New Mix" : "New session");
+  const [name, setName] = useState(pull ? "pr-" + pull.number : mix ? "New Mix" : "New session");
   const [openInNewTab, setOpenInNewTab] = useOpenTarget("tab");
   const [openToRight, setOpenToRight] = useOpenTarget("right");
   const [settings, setSettings] = useState<MixSettings>();
@@ -215,6 +216,7 @@ export function NewSessionDialog({ initialPath, backendId, loadLaunchOptions, lo
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }}>
         <header><div><h2 id="new-native-session-title">{mix ? "New Mix" : "New session"}</h2><p>{choosingMembers ? "Choose who joins the discussion." : mobile ? backendName : `Choose a folder for ${backendName}.`}</p></div><button aria-label="Close" className="secondary compact-button" disabled={creating} onClick={onClose} type="button">×</button></header>
+        {pull && <small>{pull.repo} #{pull.number} · {pull.prompt ? "Create and send the selected prompt" : "Link to this pull request"}</small>}
         <label className="new-session-name"><span>Session name</span><input aria-label="Session name" autoComplete="off" disabled={creating} maxLength={200} onChange={(event) => setName(event.target.value)} placeholder="New session" value={name} /></label>
         {!choosingMembers && <div className="new-session-options">
           {connection ? <>
@@ -273,7 +275,7 @@ export function NewSessionDialog({ initialPath, backendId, loadLaunchOptions, lo
             </label>}
           </div>}
           <button className="secondary" disabled={creating} onClick={choosingMembers ? () => { setChoosingMembers(false); setError(undefined); } : onClose} type="button">{choosingMembers ? "Back" : "Cancel"}</button>
-          <button disabled={creating || loading || !cwd || launch.blocked} onClick={() => void create()} type="button">{creating ? "Starting…" : choosingMembers ? "Create Mix" : mix ? "Next" : "Create session"}</button></footer>
+          <button disabled={creating || loading || !cwd || launch.blocked} onClick={() => void create()} type="button">{creating ? "Starting…" : choosingMembers ? "Create Mix" : mix ? "Next" : pull?.prompt ? "Create and send" : "Create session"}</button></footer>
       </div>
     </div>, document.body,
   );

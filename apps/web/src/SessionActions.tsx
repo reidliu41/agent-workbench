@@ -40,7 +40,7 @@ export function SessionActionButton({ session, onMenu, surface }: { session: Nat
   </button>;
 }
 
-export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabUrl, onSplit, loadBoard, onMove, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
+export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabUrl, onSplit, loadBoard, onMove, onSave, onDelete, onClose, onAddToStack, onLinkPull, onEditTags, detailsExpanded, onToggleDetails }: {
   loadLaunchOptions: LoadLaunchOptions;
   session: NativeCliSession;
   anchor: SessionMenuAnchor;
@@ -52,6 +52,7 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
   onDelete: (session: NativeCliSession) => Promise<void>;
   onClose: () => void;
   onAddToStack?: (session: NativeCliSession) => void;
+  onLinkPull?: (session: NativeCliSession) => void;
   onEditTags?: (session: NativeCliSession) => void;
   detailsExpanded?: boolean;
   onToggleDetails?: () => void;
@@ -206,6 +207,8 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
       {["codex", "claude", "opencode"].includes(session.backendId) && <button disabled={busy} onClick={() => setMode("launch")} role="menuitem" type="button">
         <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>{launchLabel}
       </button>}
+      {onLinkPull && session.backendId !== "brainstorm-mix" && <button disabled={busy} onClick={() => onLinkPull(session)} role="menuitem" type="button">
+        <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M6 8v8m12 0V9q0-4-4-4h-3m3-3-3 3 3 3"/></svg>Link PR…</button>}
       {onAddToStack ? <button disabled={busy} onClick={() => onAddToStack(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></svg>Add to Stack…</button> : null}
       {onEditTags ? <button disabled={busy} onClick={() => onEditTags(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11Z" /><circle cx="7" cy="7" r="1" /></svg>Edit tags…</button> : null}
       {onToggleDetails ? <button disabled={busy} onClick={() => { onToggleDetails(); close(); }} role="menuitem" type="button"><CardDetailsIcon expanded={Boolean(detailsExpanded)} />{detailsExpanded ? "Collapse card" : "Expand card"}</button> : null}

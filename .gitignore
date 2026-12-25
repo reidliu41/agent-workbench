@@ -224,6 +224,13 @@ mix-rooms.json
 mix-rooms.json.*
 *.mix.sqlite.*
 
+# Local pull request cache, review history, session links and dated copies.
+*.pr.sqlite.*
+# PR browser checks can use a temporary directory inside the checkout.
+aw-pr-check-*/
+aw-pr-desktop.png
+aw-pr-mobile.png
+
 # Custom local CLI profiles and copied live-session/inbox metadata.
 claude-profile/
 claude-home/

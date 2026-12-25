@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
   LaunchOptions,
+  PullStart,
   MixMemberOptions,
   BackendStatus,
   NativeCliBackendId,
@@ -44,6 +45,10 @@ import { MobileLogin, MobileNavigation } from "./MobileControls";
 import "./mobile.css";
 import "./sessionPanes.css";
 const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
+import { linkPull } from "./pulls/api";
+import { passPrompt } from "./pulls/session";
+const PullWorkspace = React.lazy(() => import("./pulls/Workspace"));
+const LinkDialog = React.lazy(() => import("./pulls/Dialogs").then(m => ({ default: m.PullInput })));
 const ProjectBrowser = React.lazy(() => import("./ProjectBrowser"));
 const SessionGraph = React.lazy(() => import("./SessionGraph"));
 const CapturePanel = React.lazy(() => import("./CapturePanel"));
@@ -90,8 +95,12 @@ function reserveSessionTab() {
     catch { return false; } // The tab navigated to another origin.
   };
   return {
-    open(session: NativeCliSession) {
+    open(session: NativeCliSession, prompt?: string) {
       if (!pending()) return false;
+      if (prompt && session.taskId) {
+        try { passPrompt(session.taskId, prompt, tab); }
+        catch { tab.location.replace(sessionPageUrl(session)); return false; }
+      }
       tab.location.replace(sessionPageUrl(session));
       return true;
     },
@@ -203,6 +212,7 @@ function App(): React.JSX.Element {
   const boardCards = useSessionCardDetails("board", backendId);
   const [tagEditor, setTagEditor] = useState<{ session?: NativeCliSession }>();
   const [backends, setBackends] = useState<BackendStatus[]>([]);
+  const [linkSession,setLinkSession] = useState<NativeCliSession>();
   const [projects, setProjects] = useState(false);
   const { catalogs, sessions, refresh, update } = useSessionCatalogs(backendId, projects, navigation.getPaneIds(), loadCatalog);
   const [sessionMenu, setSessionMenu] = useState<(SessionMenuAnchor & { backendId: string; sessionId: string })>();
@@ -225,11 +235,11 @@ function App(): React.JSX.Element {
   const [creationWarning, setCreationWarning] = useState<{ backendId: string; sessionId: string; message: string }>();
   const [actionError, setError] = useState<string>();
   const error = actionError ?? (projects ? undefined : catalogs[backendId]?.error);
-  const [folderDialog, setFolderDialog] = useState<false | { agent: string; path?: string }>(false);
+  const [folderDialog, setFolderDialog] = useState<false | { agent: string; path?: string; pull?:PullStart }>(false);
   const creationBackend = folderDialog ? folderDialog.agent : backendId;
   const returnView = navigation.route.returnView;
-  const viewBeforeBoard = useRef<"session" | "settings" | "graph">(returnView === "settings" || returnView === "graph" ? returnView : "session");
-  const viewBeforeGraph = useRef<"session" | "settings" | "board">(returnView === "settings" || returnView === "board" ? returnView : "session");
+  const viewBeforeBoard = useRef<"session" | "settings" | "graph" | "prs">(returnView === "prs" || returnView === "settings" || returnView === "graph" ? returnView : "session");
+  const viewBeforeGraph = useRef<"session" | "settings" | "board" | "prs">(returnView === "prs" || returnView === "settings" || returnView === "board" ? returnView : "session");
   const [graphSessionToAdd, setGraphSessionToAdd] = useState<string>();
   const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfigResponse>();
   const [doctor, setDoctor] = useState<SystemDoctorResponse>();
@@ -249,7 +259,7 @@ function App(): React.JSX.Element {
     void api<BackendStatus[]>("/api/backends").then(setBackends).catch((failure: unknown) => setError(String(failure)));
   }, []);
   useEffect(() => {
-    const pop = () => { setSessionMenu(undefined); setTagEditor(undefined); setFolderDialog(false); setGraphSessionToAdd(undefined); };
+    const pop = () => { setLinkSession(undefined); setSessionMenu(undefined); setTagEditor(undefined); setFolderDialog(false); setGraphSessionToAdd(undefined); };
     window.addEventListener("popstate", pop);
     return () => window.removeEventListener("popstate", pop);
   }, []);
@@ -259,8 +269,8 @@ function App(): React.JSX.Element {
   }, [organization.loaded, organization.graph.tags, selectedTags]);
 
   useEffect(() => {
-    if (view === "board") viewBeforeBoard.current = returnView === "settings" || returnView === "graph" ? returnView : "session";
-    if (view === "graph") viewBeforeGraph.current = returnView === "settings" || returnView === "board" ? returnView : "session";
+    if (view === "board") viewBeforeBoard.current = returnView === "prs" || returnView === "settings" || returnView === "graph" ? returnView : "session";
+    if (view === "graph") viewBeforeGraph.current = returnView === "prs" || returnView === "settings" || returnView === "board" ? returnView : "session";
     if (view === "settings") void refreshSettings();
   }, [view, returnView]);
 
@@ -327,6 +337,17 @@ function App(): React.JSX.Element {
           warnings.push("Session created, but its column could not be confirmed. Check Board to move it.");
         }
       }
+      const pull = folderDialog && folderDialog.pull;
+      let prompt: string | undefined;
+      if (pull) {
+        try {
+          const pullLinks = await linkPull(api, { repo:pull.repo, number:pull.number, backendId, sessionId:id, folder:cwd });
+          Object.assign(task, { pullLinks });
+          prompt = pull.prompt;
+        } catch (failure) {
+          warnings.push("Session created without a PR link. Use Link PR to retry. " + String(failure));
+        }
+      }
       if (navigation.getEntryId() !== sourceEntry) return;
       setFolderDialog(false);
       const session: NativeCliSession = {
@@ -346,12 +367,14 @@ function App(): React.JSX.Element {
       update(backendId, (current) => [session, ...current.filter(item => item.id !== session.id && item.taskId !== task.id)]);
       if (!openInNewTab || openToRight) {
         setCreationWarning(warnings.length ? { backendId: task.backendId, sessionId: session.id, message: warnings.join(" ") } : undefined);
+        if (prompt && !tab) passPrompt(task.id,prompt);
         layout.select(session, openToRight, task);
       }
       if (tab) {
-        const opened = tab.open(session);
+        const opened = tab.open(session, prompt);
         tab = undefined;
-        if (!openToRight && !opened) setError("Session created. The new tab was closed or changed. Open the session from Sessions.");
+        if (!opened && prompt) setError("Session created. The new tab could not receive the PR prompt. Open the session and send it manually.");
+        else if (!openToRight && !opened) setError("Session created. The new tab was closed or changed. Open the session from Sessions.");
         else if (!openToRight && warnings.length) setError(warnings.join(" "));
       }
       // An explicit move already loaded the catalog to verify the new session.
@@ -419,7 +442,7 @@ function App(): React.JSX.Element {
   const routeSession = catalogLoaded && sessionId ? sessions.find((session) => session.id === sessionId || session.taskId === sessionId) : undefined;
   const tabTitle = view === "session"
     ? routeSession?.displayName ?? activePane?.session.displayName
-    : { settings: "Settings", graph: "Graph", board: "Board" }[view];
+    : { settings: "Settings", graph: "Graph", board: "Board", prs: "Pull requests" }[view];
 
   useEffect(() => {
     document.title = tabTitle?.trim() ? `${tabTitle.trim()} · Agent Workbench` : "Agent Workbench";
@@ -445,6 +468,7 @@ function App(): React.JSX.Element {
                 if (view === "board") setView(viewBeforeBoard.current);
                 else { viewBeforeBoard.current = view; setView("board"); }
               }} type="button">Board</button>
+              <button title="Pull requests" aria-pressed={view === "prs"} className="secondary compact-button" onClick={() => setView(view === "prs" ? "session" : "prs")} type="button">PR</button>
             </nav>}
           </div>
         </div>
@@ -501,6 +525,10 @@ function App(): React.JSX.Element {
         </header>}
         {error ? <div className="error" role="alert">{error}</div> : null}
         {view === "session" && creationWarning?.backendId === backendId && creationWarning.sessionId === sessionId ? <div className="error" role="alert">{creationWarning.message}</div> : null}
+        {view === "prs" && <React.Suspense fallback={<p className="empty">Loading pull requests…</p>}>
+          <PullWorkspace api={api} sessions={Object.values(catalogs).flatMap(c=>c.sessions ?? [])} agent={backendId}
+            open={session=>openSession(session)} start={pull=>setFolderDialog({agent:pull.agent,path:pull.path,pull})}/>
+        </React.Suspense>}
         {view === "settings" ? (
           <SettingsWorkspace agent={backendId} backends={backends} config={runtimeConfig} doctor={doctor} doctorRunning={doctorRunning} onRefresh={() => void refreshSettings()} />
         ) : null}
@@ -528,7 +556,7 @@ function App(): React.JSX.Element {
                       ? <MixWorkspace id={task.id} visible={view === "session"} title={session.displayName}
                         notes={<SessionNotesPanel task={task} onSave={text => saveNotes(task, text)} />} token={token} api={api}
                         onDeleted={() => { layout.remove(session.backendId, new Set([session.id])); void refresh(session.backendId, true); }} />
-                      : <NativeTerminalWorkspace visible={view === "session"} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
+                      : <NativeTerminalWorkspace api={api} visible={view === "session"} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
                         task={{ ...task, title: session.displayName, worktreePath: session.cwd }} token={token} />}
                   </React.Suspense>}
               </SessionPane>
@@ -550,6 +578,7 @@ function App(): React.JSX.Element {
       {mobile && !(view === "session" && sessionId) && <MobileNavigation view={view}
         onChange={next => next === "session" ? navigation.navigate({ view: next, sessionId: undefined, returnView: undefined }) : setView(next)} />}
       {sessionMenu && menuSession ? <SessionActionsMenu loadLaunchOptions={loadLaunchOptions} anchor={sessionMenu} key={`${sessionMenu.backendId}:${sessionMenu.sessionId}:${sessionMenu.surface ?? "graph"}`} newTabUrl={sessionPageUrl(menuSession)}
+        onLinkPull={session=>{ setSessionMenu(undefined);setLinkSession(session); }}
         loadBoard={loadSessionBoard} onMove={placeSession}
         onSplit={canSplit && sessionMenu.surface === "sidebar" && !panes.some(p => sessionKey(p.session) === sessionKey(menuSession))
           ? () => openSession(menuSession, true) : undefined}
@@ -560,8 +589,9 @@ function App(): React.JSX.Element {
           setGraphSessionToAdd(session.id); setView("graph"); setSessionMenu(undefined);
         } : undefined} onEditTags={menuSession.backendId === backendId ? (session) => { setSessionMenu(undefined); organization.clearError(); setTagEditor({ session }); } : undefined} session={menuSession} /> : null}
       {tagEditor ? <TagEditor key={tagEditor.session?.id ?? "library"} onClose={() => { setTagEditor(undefined); organization.clearError(); }} organization={organization} session={tagEditor.session} /> : null}
-      {folderDialog ? <NewSessionDialog key={creationBackend} backendId={creationBackend} initialPath={folderDialog.path} loadLaunchOptions={loadLaunchOptions} loadMixOptions={creationBackend === "brainstorm-mix" ? () => api<MixMemberOptions>("/api/mix/member-options") : undefined} backendName={backends.find((backend) => backend.id === creationBackend)?.name ?? creationBackend} creating={creating}
-        canSplit={canSplit} onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
+      {linkSession && <React.Suspense fallback={null}><LinkDialog api={api} session={linkSession} close={()=>setLinkSession(undefined)}/></React.Suspense>}
+      {folderDialog ? <NewSessionDialog pull={folderDialog.pull} key={creationBackend} backendId={creationBackend} initialPath={folderDialog.path} loadLaunchOptions={loadLaunchOptions} loadMixOptions={creationBackend === "brainstorm-mix" ? () => api<MixMemberOptions>("/api/mix/member-options") : undefined} backendName={backends.find((backend) => backend.id === creationBackend)?.name ?? creationBackend} creating={creating}
+        canSplit={canSplit || (!!folderDialog.pull && !mobile && !!sessionId && !!panes.length)} onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
       <HandoffCenter backendId={backendId} token={token} />
     </main>
     </SessionActivityProvider>

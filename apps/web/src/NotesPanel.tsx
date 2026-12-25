@@ -41,7 +41,7 @@ function renderToken(token: MarkedToken): React.ReactNode {
   }
 }
 
-const Preview = React.memo(function Preview({ text }: { text: string }) {
+export const Preview = React.memo(function Preview({ text }: { text: string }) {
   try {
     return <article className="notes-preview">{render(marked.lexer(text))}</article>;
   } catch {

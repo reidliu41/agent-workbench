@@ -28,7 +28,8 @@ interface TerminalConnection {
   stop: () => void;
   focus: () => void;
   insertPrompt: (content: string, submit?: boolean, inline?: boolean) => void;
-  sendLesson: (content: string, signal: AbortSignal) => Promise<void>;
+  initialPromptReady: () => boolean;
+  sendCheckedPrompt: (content: string, signal: AbortSignal) => Promise<void>;
   scrollToBottom: () => void;
   updateQuestions: (questions: SessionQuestion[]) => void;
   jumpToQuestion: (id: string) => boolean | Promise<boolean>;
@@ -546,11 +547,13 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       dismissClipboard: clipboard.dismiss,
       readInputTrace: () => inputTrace?.read(),
       focus: () => terminal.focus(),
-      async sendLesson(content, signal) {
+      initialPromptReady: () => lastInput === -Infinity && !writes && !navigation && !ime.hasPendingInput()
+        && terminal.modes.bracketedPasteMode && matchesComposer(terminal, task.backendId),
+      async sendCheckedPrompt(content, signal) {
         const original = socket, input = lastInput;
         function check() {
           if (signal.aborted || disposed || socket !== original || socket?.readyState !== WebSocket.OPEN || document.hidden)
-            throw new Error("The session changed. Reopen Learn and try again.");
+            throw new Error("The session changed. Reopen it and try again.");
           if (working({ backendId: task.backendId, id: task.agentSessionId ?? task.id, taskId: task.id }))
             throw new Error("The agent is still working. Wait for its reply, then try again.");
           if (navigation || writes || !terminal.modes.bracketedPasteMode)
@@ -558,7 +561,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
           if (input !== lastInput || ime.hasPendingInput() || performance.now() - lastInput < 180)
             throw new Error("CLI input changed. Check your draft before trying again.");
         }
-        if (!menus || new RegExp(PROMPT_CONTROL_PATTERN).test(content)) throw new Error("Invalid lesson request.");
+        if (!menus || new RegExp(PROMPT_CONTROL_PATTERN).test(content)) throw new Error("Invalid prompt request.");
         wheel.reset();
         if (writes) await drainOutput();
         check();

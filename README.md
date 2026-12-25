@@ -327,6 +327,20 @@ Opening Projects reads local session listings on demand. Browsing folders never 
 </details>
 
 <details>
+<summary>PR · browse public GitHub pull requests and link sessions</summary>
+
+Open **PR → + Repo** and enter a public GitHub repository or its URL. Workbench shows the 100 newest open PRs by number and title. **Labels** applies the selected labels on GitHub before pagination. Use **Load more** for older entries, or change the state and sort order. The search box searches saved titles and numbers locally. Use the refresh button to check the list for new PRs.
+
+- Use **+ Open PR** for a URL, `owner/repo#123` or a number in the selected repository. This shows a single matching row, even for a PR outside the loaded pages. Click the row to open the description. Drag the divider to resize the two panes or double-click it to reset. Close the detail pane to restore the full list. Small screens show one pane at a time.
+- **Files**, **Comments**, **Commits** and **CI** load when selected. In **Files**, expand a file and choose **Unified** or **Split** to compare lines without another request. Large sections have their own **Load more** button.
+- Use **Link existing** or **… → Link PR** on a session. Open its PR badge to read alongside the terminal. **Mark reviewed** records the revision locally for that session. **Unlink** preserves the conversation.
+- **+ New session** lets you select an agent, a working folder and an optional prompt. Check the prompt before choosing **Create and send**. If Workbench cannot verify an empty CLI input, check the terminal and insert the draft manually. Linking alone never sends a prompt.
+- Workbench makes anonymous, read-only requests to GitHub from the gateway. GitHub may include extra fields in search and lookup responses. Workbench discards the body until you open the PR. Reopening shows saved details first and checks for changes. Tabs reuse loaded results. There is no background polling. When GitHub reports a rate limit, Workbench shows the retry time and keeps cached data available. Search and regular requests have separate primary limits.
+- The SQLite file beside the store (`store.json.pr.sqlite` by default) holds the local cache, review history, stars, label selections and links. These are shared by clients of the same gateway and included in private backups.
+
+</details>
+
+<details>
 <summary>Codex CLI and Claude Code sessions</summary>
 
 `CODEX_CLI_COMMAND` can select a specific Codex executable. Workbench uses the same executable for session discovery and terminal resume.
@@ -678,7 +692,7 @@ Workbench metadata, including personal prompts, Stacks, dependencies, node layou
 
 Save pending edits and let active tasks finish for the most consistent snapshot. Click **Settings → Backup → Download backup**. On supported browsers over HTTPS or localhost, choose a file name and folder on the device running the browser. Cancelling the picker leaves the backup unstarted. The suggested name starts with the selected agent and uses the browser’s local time down to the second, for example `codex-2026-12-20-07-14-08.tar.gz`. Each download covers **all supported agents** on this Workbench machine.
 
-- The archive includes Workbench metadata, prompts, shell commands, boards, graphs, Mix, Markdown notes, captures, saved Codex and Claude Code transcripts, OpenCode session data and personal `SKILL.md` files. Learn lessons and selected preferences come from this browser at this address. That browser data goes to your Workbench gateway for packaging.
+- The archive includes Workbench metadata, prompts, shell commands, boards, graphs, the PR cache and links, Mix, Markdown notes, captures, saved Codex and Claude Code transcripts, OpenCode session data and personal `SKILL.md` files. Learn lessons and selected preferences come from this browser at this address. That browser data goes to your Workbench gateway for packaging.
 - Dedicated login and configuration files, project folders, running terminals and unsaved drafts are excluded. The archive is **unencrypted**. Messages, images and commands may contain sensitive information. Use a trusted connection and store the file privately.
 - If the browser cannot open a system save dialog, as on a plain HTTP LAN address, the same click downloads the finished archive using the browser’s download settings.
 - The progress bar shows bytes processed during compression. You can cancel or return to Settings in the same tab. For browser-managed downloads, follow the transfer in your browser’s downloads list.

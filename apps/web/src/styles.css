@@ -169,7 +169,7 @@ button.activity-trigger[aria-expanded=true] { border-color: var(--aw-accent); co
   display: grid;
   gap: 4px;
   grid-column: 1 / -1;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1.18fr 1fr 1fr .65fr;
   margin: 0;
   width: 100%;
 }
@@ -7145,3 +7145,16 @@ small {
 .study-menu svg { color: var(--aw-mint); }
 .study-menu button:is(:hover,:focus-visible,[aria-pressed=true]) { background: var(--aw-control-hover); }
 .study-menu button[aria-pressed=true]::after { content: "✓"; margin-left: auto; color: var(--aw-accent); }
+
+.native-session-heading > .pr-session-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-end;
+  max-width: 42%;
+  max-height: 68px;
+  overflow: auto;
+}
+.pr-session-links button.secondary { color: var(--aw-mint); font-size: 12px; padding: 4px 7px; text-transform: capitalize; }
+.pr-session-links button.secondary[aria-pressed=true] { color: var(--aw-accent); border-color: var(--aw-accent); }
+.pr-first-prompt { display:flex; align-items:center; gap:6px; padding:5px 10px; font-size:13px; color:var(--aw-mint); }
