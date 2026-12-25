@@ -6,13 +6,13 @@
 > Licensed under the [MIT License](LICENSE), with regenerated dependency licenses and
 > notices in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).
 
-![React 19.3 + Compiler](https://img.shields.io/badge/React-19.3%20%2B%20Compiler-5241D0?style=flat-square&logo=react&logoColor=white)
-![Vite 8.3 / Tailwind v4](https://img.shields.io/badge/Vite%208.3-Tailwind%20v4-6C5CE7?style=flat-square&logo=vite&logoColor=white)
-![Design System: mad-core-ux v1.0 (13 pkgs)](https://img.shields.io/badge/Design%20System-mad--core--ux%20v1.0%20(13%20pkgs)-6C5CE7?style=flat-square)
-![Node.js 20.19+ / Fastify 5](https://img.shields.io/badge/Node.js%2020.19%2B-Fastify%205-160D2B?style=flat-square&logo=nodedotjs&logoColor=white)
-![Biome: 0 errors / 0 warnings](https://img.shields.io/badge/Biome-0%20errors%20%2F%200%20warnings-5241D0?style=flat-square)
-[![License: MIT](https://img.shields.io/badge/License-MIT-5241D0?style=flat-square)](LICENSE)
-[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-6C5CE7?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/madronis)
+![React 19.3 + Compiler](https://img.shields.io/badge/React-19.3%20%2B%20Compiler-4C1D95?style=flat-square&logo=react&logoColor=white)
+![Vite 8.3 / Tailwind v4](https://img.shields.io/badge/Vite%208.3-Tailwind%20v4-6D28D9?style=flat-square&logo=vite&logoColor=white)
+![Design System: mad-core-ux v1.0 (13 pkgs)](https://img.shields.io/badge/Design%20System-mad--core--ux%20v1.0%20(13%20pkgs)-6D28D9?style=flat-square)
+![Node.js 20.19+ / Fastify 5](https://img.shields.io/badge/Node.js%2020.19%2B-Fastify%205-3B0764?style=flat-square&logo=nodedotjs&logoColor=white)
+![Biome: 0 errors / 0 warnings](https://img.shields.io/badge/Biome-0%20errors%20%2F%200%20warnings-3B0764?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-5B21B6?style=flat-square)](LICENSE)
+[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-6D28D9?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/madronis)
 
 `aw` (`@agent-workbench/cli`, also installed as `agent-workbench`) is a local web workspace
 that unifies a React 19 + React Compiler, Vite 8, Tailwind CSS v4, and `mad-core-ux`
