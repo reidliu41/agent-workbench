@@ -46,8 +46,7 @@
 - **Frontend unit and accessibility suite:** `12` Vitest test files / `96`
   listed test cases under `apps/web/src/testing/`.
 - **Linting:** Biome `2.6.7` (`npm run lint:web`) checks `99` files with
-  `0` errors; `39` warnings and `9` infos introduced in the shell-splits
-  sync are disclosed rather than hidden.
+  `0` errors, `0` warnings, and `0` infos.
 - **Packaging allowlist:** `24`-entry `package.json` `files` allowlist
   (`22` fixed public paths plus `2` hashed Vite asset globs), enforced by
   `prepack` / `npm run check:package` (`scripts/check-package-contents.mjs`)
@@ -58,7 +57,8 @@
   deterministic offline/mock-CLI verification (`check:vendor`, `typecheck`,
   `lint:web`, `test:web`, `build:package`, `check:package`, `smoke:hermes`,
   `smoke:shell-commands`, `smoke:questions`, `smoke:links`,
-  `smoke:directories`, and `smoke:clipboard`).
+  `smoke:directories`, `smoke:clipboard`, `smoke:security`, `smoke:activity`,
+  `smoke:graph`, `smoke:skills`, `smoke:prompts`, and `smoke:cli`).
 
 ## Honest release and scope boundary
 

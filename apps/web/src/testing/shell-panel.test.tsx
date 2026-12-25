@@ -1,5 +1,5 @@
 import type { ShellLayout, Task } from "@agent-workbench/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ProjectShellPanel } from "../ProjectShellPanel";
@@ -7,7 +7,7 @@ import { expectNoA11yViolations } from "./setup";
 
 const mockTerminalSession = vi.hoisted(() => ({
   status: "running",
-  cwd: "/workspace/demo",
+  cwd: "/tmp/demo",
   error: undefined as string | undefined,
   isAtBottom: true,
   clipboardState: undefined,
@@ -200,7 +200,9 @@ describe("ProjectShellPanel splits, tabs, rename and maximize", () => {
     if (!maximize) throw new Error("expected Maximize Shell button");
     fireEvent.click(maximize);
     expect(screen.getByRole("button", { name: "Restore Shell" })).toBeInTheDocument();
-    fireEvent.doubleClick(container.querySelector(".native-project-shell-heading")!);
+    const heading = container.querySelector(".native-project-shell-heading");
+    if (!heading) throw new Error("expected Shell heading");
+    fireEvent.doubleClick(heading);
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Restore Shell" })).not.toBeInTheDocument(),
     );
@@ -235,9 +237,12 @@ describe("ProjectShellPanel splits, tabs, rename and maximize", () => {
       expect(container.querySelectorAll(".shell-tabs button").length).toBeGreaterThanOrEqual(2),
     );
     const tabs = container.querySelectorAll(".shell-tabs button");
-    expect(tabs[0]!.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(tabs[1]!);
-    expect(tabs[1]!.getAttribute("aria-pressed")).toBe("true");
+    const firstTab = tabs[0];
+    const secondTab = tabs[1];
+    if (!firstTab || !secondTab) throw new Error("expected both Shell tabs");
+    expect(firstTab.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(secondTab);
+    expect(secondTab.getAttribute("aria-pressed")).toBe("true");
     await expectNoA11yViolations(container);
   });
 
@@ -245,7 +250,7 @@ describe("ProjectShellPanel splits, tabs, rename and maximize", () => {
     const onClose = vi.fn();
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: string, init?: RequestInit) => {
+      vi.fn(async (_input: string, init?: RequestInit) => {
         if (init?.method === "POST")
           return { ok: true, json: async () => ({ layout: { version: 2, tabs: [] } }) };
         return {

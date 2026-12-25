@@ -18,7 +18,7 @@ describe("shellLayout fail-closed parsing", () => {
   it("accepts a plain leaf layout", () => {
     const layout = parseShellLayout({ version: 1, tabs: [{ id: "main", name: "Shell" }] });
     expect(layout.tabs).toHaveLength(1);
-    expect(shellLeaves(layout.tabs[0]!)).toEqual([{ id: "main", name: "Shell" }]);
+    expect(layout.tabs.flatMap(shellLeaves)).toEqual([{ id: "main", name: "Shell" }]);
   });
 
   it("rejects non-objects, arrays, missing version and oversized versions", () => {
@@ -35,7 +35,7 @@ describe("shellLayout fail-closed parsing", () => {
       parseShellLayout({
         version: 1,
         tabs: Array.from({ length: SHELL_MAX_TABS + 1 }, (_, index) => ({
-          id: "t" + index,
+          id: `t${index}`,
           name: "T",
         })),
       }),
@@ -62,11 +62,11 @@ describe("shellLayout fail-closed parsing", () => {
     let node: unknown = deep;
     for (let index = 0; index < SHELL_MAX_DEPTH; index++)
       node = {
-        id: "l" + index,
+        id: `l${index}`,
         axis: "right",
         ratio: 0.5,
         first: node,
-        second: { id: "z" + index, name: "Z" },
+        second: { id: `z${index}`, name: "Z" },
       };
     expect(() => parseShellLayout({ version: 1, tabs: [node as never] })).toThrow(ShellLayoutError);
     const wide: ShellNode = {
@@ -137,12 +137,12 @@ describe("shellLayout fail-closed parsing", () => {
     });
     let group = 0;
     const pair = (nodes: unknown[]): unknown => {
-      if (nodes.length === 1) return nodes[0]!;
+      if (nodes.length === 1) return nodes[0];
       const half = Math.ceil(nodes.length / 2);
       group += 1;
-      return split("g" + group, pair(nodes.slice(0, half)), pair(nodes.slice(half)));
+      return split(`g${group}`, pair(nodes.slice(0, half)), pair(nodes.slice(half)));
     };
-    const leaves = Array.from({ length: SHELL_MAX_PANES }, (_, index) => leaf("p" + index));
+    const leaves = Array.from({ length: SHELL_MAX_PANES }, (_, index) => leaf(`p${index}`));
     const root = pair(leaves);
     expect(countPanes(root as never)).toBe(SHELL_MAX_PANES);
     const over = pair([...leaves, leaf("extra")]);
@@ -190,20 +190,23 @@ describe("ShellLayouts.change rejects oversized splits atomically", () => {
     const taskId = "task-1";
     const initial = layouts.get(taskId);
     expect(initial.tabs).toHaveLength(1);
-    let leafId = initial.tabs[0]!.id;
+    const initialTab = initial.tabs[0];
+    if (!initialTab) throw new Error("expected the initial Shell tab");
+    let leafId = initialTab.id;
     let layout = initial;
     for (let index = 0; index < SHELL_MAX_DEPTH; index++) {
       const action: "down" | "right" = index % 2 === 0 ? "down" : "right";
       const result = layouts.change(taskId, { action, id: leafId });
       layout = result.layout;
-      leafId = result.created!;
+      if (!result.created) throw new Error("expected the split to create a Shell");
+      leafId = result.created;
     }
-    expect(shellLeaves(layout.tabs[0]!)).toHaveLength(SHELL_MAX_DEPTH + 1);
+    expect(layout.tabs.flatMap(shellLeaves)).toHaveLength(SHELL_MAX_DEPTH + 1);
     expect(() => layouts.change(taskId, { action: "down", id: leafId })).toThrow(ShellLayoutError);
     expect(layouts.get(taskId)).toEqual(layout);
     const renamed = layouts.change(taskId, { action: "rename", id: "main", name: "Main shell" });
     expect(renamed.layout.version).toBe(layout.version + 1);
-    expect(shellLeaves(renamed.layout.tabs[0]!)).toHaveLength(SHELL_MAX_DEPTH + 1);
+    expect(renamed.layout.tabs.flatMap(shellLeaves)).toHaveLength(SHELL_MAX_DEPTH + 1);
     const added = layouts.change(taskId, { action: "tab", id: "main" });
     expect(added.layout.tabs).toHaveLength(2);
     expect(added.created).toBeDefined();

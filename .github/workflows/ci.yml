@@ -60,3 +60,9 @@ jobs:
           npm run smoke:links
           npm run smoke:directories
           npm run smoke:clipboard
+          npm run smoke:security
+          npm run smoke:activity
+          npm run smoke:graph
+          npm run smoke:skills
+          npm run smoke:prompts
+          npm run smoke:cli

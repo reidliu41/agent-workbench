@@ -22,6 +22,12 @@
   border: 1px solid var(--aw-divider);
   border-radius: 7px;
 }
+.shell-workspace .shell-pane .native-project-shell-heading {
+  padding: 8px 11px;
+  gap: 5px 8px;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .shell-workspace[data-multiple="true"] .shell-pane[data-active="true"] {
   border-color: var(--aw-accent);
 }
@@ -29,12 +35,6 @@
   .shell-pane[data-active="true"]
   .native-project-shell-heading {
   background: color-mix(in srgb, var(--aw-accent) 12%, var(--aw-panel));
-}
-.shell-workspace .shell-pane .native-project-shell-heading {
-  padding: 8px 11px;
-  gap: 5px 8px;
-  align-items: center;
-  grid-template-columns: minmax(0, 1fr) auto;
 }
 .shell-titlebar,
 .shell-pane .native-shell-controls {

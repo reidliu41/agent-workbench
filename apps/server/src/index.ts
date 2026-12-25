@@ -2034,18 +2034,7 @@ export class TerminalManager {
 
   private disposeShell(key: string): void {
     const handle = this.sessions.get(key);
-    if (!handle || handle.disposed) return;
-    handle.disposed = true;
-    handle.obsolete = true;
-    this.sessions.delete(key);
-    if (!handle.exited) {
-      handle.process.onExit(({ exitCode }) => {
-        handle.exited = { exitCode };
-        this.broadcastStatus(handle.task.id, handle);
-      });
-      handle.process.kill();
-    }
-    handle.screen.dispose();
+    if (handle) this.disposeHandle(key, handle, true);
   }
 
   closeProjectShells(taskId: string): void {

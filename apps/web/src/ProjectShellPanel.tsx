@@ -8,7 +8,7 @@ import {
 } from "@agent-workbench/protocol";
 import { Alert, Badge, Button } from "@madronis/react";
 import type React from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiFetch } from "./auth";
 import { ShellDivider } from "./ShellDivider";
@@ -23,6 +23,7 @@ import "./shellPanes.css";
 const shellZoomKey = "agent-workbench.shell-zoom";
 const single: ShellLayout = { version: 0, tabs: [{ id: "main", name: "Shell" }] };
 const tabHeight = 38;
+const noop = () => {};
 type PanelProps = {
   task?: Task;
   token: string;
@@ -44,8 +45,8 @@ function ShellWorkspace({
   enabled = false,
   reveal,
   maxWidth = 640,
-  onExpand = () => {},
-  onClose = () => {},
+  onExpand = noop,
+  onClose = noop,
 }: PanelProps & { task: Task }) {
   const root = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -62,12 +63,13 @@ function ShellWorkspace({
   const current = enabled ? layout : single;
 
   useLayoutEffect(() => {
-    const element = root.current!;
-    function measure() {
+    const element = root.current;
+    if (!element) return;
+    const measure = () => {
       const { clientWidth: width, clientHeight: height } = element;
       if (width && height)
         setSize((old) => (old.width === width && old.height === height ? old : { width, height }));
-    }
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -75,17 +77,20 @@ function ShellWorkspace({
     return () => observer.disconnect();
   }, []);
 
-  function apply(next: ShellLayout) {
-    for (const id of tabFocus.current.keys()) {
-      if (!next.tabs.some((tab) => tab.id === id)) tabFocus.current.delete(id);
-    }
-    if (!next.tabs.length) {
-      rememberShell(task.id);
-      onClose();
-      return;
-    }
-    setLayout((old) => (old && old.version >= next.version ? old : next));
-  }
+  const apply = useCallback(
+    (next: ShellLayout) => {
+      for (const id of tabFocus.current.keys()) {
+        if (!next.tabs.some((tab) => tab.id === id)) tabFocus.current.delete(id);
+      }
+      if (!next.tabs.length) {
+        rememberShell(task.id);
+        onClose();
+        return;
+      }
+      setLayout((old) => (old && old.version >= next.version ? old : next));
+    },
+    [onClose, task.id],
+  );
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();
@@ -105,24 +110,28 @@ function ShellWorkspace({
       alive.current = false;
       controller.abort();
     };
-  }, [enabled, endpoint]);
+  }, [enabled, endpoint, token, apply]);
 
-  function activate(id: string) {
-    setActive(id);
-    rememberShell(task.id, id);
-  }
+  const activate = useCallback(
+    (id: string) => {
+      setActive(id);
+      rememberShell(task.id, id);
+    },
+    [task.id],
+  );
   useEffect(() => {
     if (reveal && reveal !== lastReveal.current) {
       lastReveal.current = reveal;
       setMaximized(undefined);
       activate(reveal.id);
     }
-  }, [reveal]);
+  }, [reveal, activate]);
 
   const panes = current?.tabs.flatMap(shellLeaves) ?? [];
   const selected = panes.find((pane) => pane.id === active) ?? panes[0];
+  const selectedId = selected?.id;
   const tab = current?.tabs.find((node) =>
-    shellLeaves(node).some((pane) => pane.id === selected?.id),
+    shellLeaves(node).some((pane) => pane.id === selectedId),
   );
   const min = tab && minimum(tab);
   const grouped = !!current && current.tabs.length > 1;
@@ -130,20 +139,22 @@ function ShellWorkspace({
     !!min && (size.width < min.width || size.height < min.height + (grouped ? tabHeight : 0));
   const tabs = (compact ? panes : current?.tabs) ?? [];
   const strip = tabs.length > 1;
-  const solo = maximized === selected?.id && !!tab && "axis" in tab;
+  const solo = maximized === selectedId && !!tab && "axis" in tab;
   const shown = compact || solo ? selected : tab;
+  const focusedSplitId = tab && "axis" in tab ? tab.id : undefined;
 
   useEffect(() => {
-    if (selected && enabled) {
-      rememberShell(task.id, selected.id);
-      if (tab && "axis" in tab) tabFocus.current.set(tab.id, selected.id);
+    if (selectedId && enabled) {
+      rememberShell(task.id, selectedId);
+      if (focusedSplitId) tabFocus.current.set(focusedSplitId, selectedId);
     }
-  }, [selected?.id, tab?.id, enabled, task.id]);
+  }, [selectedId, focusedSplitId, enabled, task.id]);
   useEffect(() => {
+    if (!selectedId || !strip) return;
     root.current
       ?.querySelector('.shell-tabs [aria-pressed="true"]')
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [selected?.id, strip]);
+  }, [selectedId, strip]);
 
   async function change(operation: ShellChange) {
     if (busy) return;
@@ -191,7 +202,8 @@ function ShellWorkspace({
             const group = shellLeaves(node);
             const focused = group.find((p) => p.id === selected?.id);
             const target =
-              focused ?? group.find((p) => p.id === tabFocus.current.get(node.id)) ?? group[0]!;
+              focused ?? group.find((p) => p.id === tabFocus.current.get(node.id)) ?? group[0];
+            if (!target) return null;
             return (
               <button
                 type="button"

@@ -80,7 +80,7 @@ export function ShellSelectionDialog({
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
-  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection?choose=1${pane ? "&paneId=" + encodeURIComponent(pane) : ""}`;
+  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection?choose=1${pane ? `&paneId=${encodeURIComponent(pane)}` : ""}`;
 
   const destination = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
@@ -115,7 +115,7 @@ export function ShellSelectionDialog({
         if (mounted.current && !signal?.aborted) setLoading(false);
       }
     },
-    [endpoint, token],
+    [endpoint, token, pane],
   );
 
   useEffect(() => {

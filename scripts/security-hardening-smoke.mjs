@@ -167,7 +167,7 @@ async function terminalManagerSecuritySmoke() {
   };
   const socketMessages = () => {
     const messages = [];
-    return { messages, socket: { send: (data) => messages.push(JSON.parse(data)) } };
+    return { messages, socket: { readyState: 1, send: (data) => messages.push(JSON.parse(data)) } };
   };
   const left = socketMessages(), right = socketMessages();
   await Promise.all([

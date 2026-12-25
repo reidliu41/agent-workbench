@@ -453,7 +453,7 @@ export function useTerminalSession({
         }
         // A background pane connecting or reconnecting must not steal keyboard input.
         if (
-          !container!.closest(
+          !container.closest(
             '.session-pane[data-active="false"], .shell-pane[data-active="false"], [hidden]',
           )
         )
