@@ -1,0 +1,83 @@
+# mad-fleet-view
+
+> `mad-fleet-view` (Mad Fleet View) is an independent, MIT-licensed,
+> security-hardened local web workspace for Mad Hermes and local
+> coding-agent sessions, evolved from `reidliu41/agent-workbench`
+> (`508f86ead4e6`), maintained separately by Madronis with zero upstream
+> affiliation or endorsement claimed.
+
+- **Repository:** `https://github.com/madronis/mad-fleet-view`
+- **Upstream sync baseline:** `reidliu41/agent-workbench` `main` at
+  `508f86ead4e642546324ab66b59d0b2cd2feeded` (`508f86ead4e6`; reviewed
+  range `6ed4395..508f86e`; upstream `v0.3.11` version bump intentionally
+  omitted)
+- **Package manifest:** `@agent-workbench/cli` pinned at version `0.3.4`
+  (`package.json`), MIT-licensed with regenerated dependency notices in
+  `THIRD_PARTY_NOTICES.txt`
+
+## Architecture and design system
+
+| Area | Details | Boundary |
+|---|---|---|
+| Monorepo workspaces | `6` npm workspaces: `apps/cli`, `apps/server`, `apps/web`, `packages/protocol`, `packages/core`, `packages/adapters` | Layout description, not a performance claim |
+| Runtime and compiler | Node.js `>=20.19.0`; TypeScript `5.8.3` | Source-build baseline |
+| Frontend stack | React `19.3.1`, React Compiler `1.0.0`, Vite `8.3.8`, Tailwind CSS `4.3.5`, xterm.js `6.0.0` | Browser UI never accesses local files or spawns processes directly |
+| Local gateway stack | Fastify `5.3.2`, `node-pty` `1.1.0`, `better-sqlite3` `12.9.0` | Coordinates orchestrator, lazy PTYs, Git client, store, and adapters |
+| Vendored design system | `13` active `@madronis/*` tarballs in `apps/web/vendor/` installed via `package.json` overrides, drawn from `16` entries in `apps/web/vendor/MANIFEST.json` (`manifestVersion: 1`, `SHA-256` and `SHA-512` metadata) | `npm run check:vendor` verifies `SHA-256` digests of all present tarballs offline; absent manifest entries are skipped |
+| Workspace surface | Session, Board (To do / Doing / Done Kanban), Dependency Graph, Projects, Handoffs, Captures, Notes, Settings, global Activity Center, per-session resizable Shell splits and tabs, Command Palette, and native Mad Hermes profile-scoped session discovery | Surface inventory, not upstream feature parity |
+| Supported agents | Mad Hermes, Codex CLI, OpenCode, and other local coding-agent CLIs supported by upstream Agent Workbench | Each CLI is installed and authenticated separately; none are bundled |
+
+## Security boundaries and explicit limits
+
+| Control | Enforcement |
+|---|---|
+| Network edge and auth | Loopback interface bound by default; constant-time Bearer token auth on HTTP and WebSocket routes using `SHA-256` digests compared with `timingSafeEqual` |
+| Rebinding, CSWSH, and headers | `isAllowedHost` and `isAllowedOrigin` checks on HTTP and WebSocket upgrades; `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, strict CSP (`script-src 'self'`, `frame-ancestors 'none'`), and `/assets/*` realpath containment |
+| Process, Git, and WebSocket | `256 KiB` WebSocket max payload with `perMessageDeflate: false`; `sanitizedChildEnv` strips the gateway token from spawned children; `GitClient` refuses option injection and redacts credentials; `isInsideDirectory` enforces realpath worktree containment |
+| Private state and live restart | Owner-only `0600` Activity Center journal opened with `O_NOFOLLOW`, capped at `1 MiB`, storing metadata only (titles, session IDs, profiles, timestamps, read/mute flags; never prompts, commands, or terminal output); owner-only `0700` argv-free live-restart rendezvous with PID validation and rollback; fail-closed browser preferences and shell layout caps (`12` panes, `8` tabs, depth `6`) |
+| Deliberate omissions | Upstream Go mobile proxy and P2P rooms (`fa333ad`); auto-approval bypass, voice approvals, and side-chat subshell spawning (`e725fc0`); whiteboard subshell lessons (`aad86c1`) |
+| Non-sandbox limit | Local code-execution surface; not a sandbox; not multi-user SaaS; no RBAC; never expose directly to the public internet; no independent third-party security audit completed |
+
+## Verification and packaging
+
+- **Smoke suite:** `20` smoke scripts (`smoke` plus `19` `smoke:*` scripts
+  in `package.json`), comprising `18` mock-CLI scripts using temporary
+  profiles and directories plus `2` opt-in real-CLI local scripts.
+- **Frontend unit and accessibility suite:** `12` Vitest test files / `96`
+  listed test cases under `apps/web/src/testing/`.
+- **Linting:** Biome `2.6.7` (`npm run lint:web`) checks `99` files with
+  `0` errors; `39` warnings and `9` infos introduced in the shell-splits
+  sync are disclosed rather than hidden.
+- **Packaging allowlist:** `24`-entry `package.json` `files` allowlist
+  (`22` fixed public paths plus `2` hashed Vite asset globs), enforced by
+  `prepack` / `npm run check:package` (`scripts/check-package-contents.mjs`)
+  and bundling `THIRD_PARTY_NOTICES.txt`. There is no `preinstall` hook;
+  run `npm run check:vendor` explicitly.
+- **Continuous integration:** `.github/workflows/ci.yml` is configured
+  with SHA-pinned official actions, read-only job permissions, and
+  deterministic offline/mock-CLI verification (`check:vendor`, `typecheck`,
+  `lint:web`, `test:web`, `build:package`, `check:package`, `smoke:hermes`,
+  `smoke:shell-commands`, `smoke:questions`, `smoke:links`,
+  `smoke:directories`, and `smoke:clipboard`).
+
+## Honest release and scope boundary
+
+- No signed `v0.1.0` tag, no GitHub release, no container image, and no
+  separate npm distribution exist today.
+- Public npm `@agent-workbench/cli` tracks upstream
+  `reidliu41/agent-workbench`, not this fork; install and build from
+  source (`npm install && npm run build:package`).
+- Three legacy backend entries are hidden in the default Agent Picker
+  while their adapters and saved data remain intact.
+- Sibling repositories `madronis/mad-hermes` and
+  `madronis/mad-hermes-agent-self-evolution` are independent projects.
+
+## Canonical repository links
+
+- [README.md](https://github.com/madronis/mad-fleet-view/blob/main/README.md)
+- [UPSTREAM.md](https://github.com/madronis/mad-fleet-view/blob/main/UPSTREAM.md)
+- [docs/security.md](https://github.com/madronis/mad-fleet-view/blob/main/docs/security.md)
+- [THIRD_PARTY_NOTICES.txt](https://github.com/madronis/mad-fleet-view/blob/main/THIRD_PARTY_NOTICES.txt)
+- [LICENSE](https://github.com/madronis/mad-fleet-view/blob/main/LICENSE)
+- [CITATION.cff](https://github.com/madronis/mad-fleet-view/blob/main/CITATION.cff)
+- [codemeta.json](https://github.com/madronis/mad-fleet-view/blob/main/codemeta.json)

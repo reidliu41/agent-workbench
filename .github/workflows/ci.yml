@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    name: Verify workspace and package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verify vendored design-system digests
+        run: npm run check:vendor
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck workspaces
+        run: npm run typecheck
+
+      - name: Lint web workspace
+        run: npm run lint:web
+
+      - name: Test web workspace
+        run: npm run test:web
+
+      - name: Build package artifacts
+        run: npm run build:package
+
+      - name: Verify package allowlist
+        run: npm run check:package
+
+      - name: Run offline mock-CLI smoke checks
+        run: |
+          npm run smoke:hermes
+          npm run smoke:shell-commands
+          npm run smoke:questions
+          npm run smoke:links
+          npm run smoke:directories
+          npm run smoke:clipboard

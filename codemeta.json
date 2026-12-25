@@ -1,0 +1,34 @@
+{
+  "@context": "https://doi.org/10.5063/schema/codemeta-2.0",
+  "@type": "SoftwareSourceCode",
+  "name": "mad-fleet-view",
+  "description": "Security-hardened local web workspace for Mad Hermes and local coding-agent sessions, maintained independently by Madronis as an MIT-licensed fork of Agent Workbench.",
+  "version": "0.3.4",
+  "codeRepository": "https://github.com/madronis/mad-fleet-view",
+  "url": "https://github.com/madronis/mad-fleet-view",
+  "license": "https://spdx.org/licenses/MIT",
+  "programmingLanguage": [
+    "TypeScript",
+    "JavaScript"
+  ],
+  "runtimePlatform": "Node.js >=20.19.0",
+  "keywords": [
+    "typescript",
+    "react",
+    "fastify",
+    "ai-agent",
+    "coding-agent",
+    "hermes-agent",
+    "developer-tools",
+    "terminal",
+    "security"
+  ],
+  "author": [
+    {
+      "@type": "Organization",
+      "name": "Madronis",
+      "url": "https://github.com/madronis"
+    }
+  ],
+  "isBasedOn": "https://github.com/reidliu41/agent-workbench"
+}
