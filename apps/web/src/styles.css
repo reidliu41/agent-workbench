@@ -388,6 +388,28 @@ button.session-actions-button > svg { height: 18px; width: 18px; }
   z-index: 200;
 }
 
+.session-actions-menu[data-surface="sidebar"] {
+  max-height: min(356px, calc(100dvh - 16px));
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  width: 224px;
+}
+
+/* Give desktop overlay scrollbars a visible track inside the menu. */
+@supports selector(::-webkit-scrollbar) {
+  .session-actions-menu[data-surface="sidebar"] { scrollbar-width: auto; scrollbar-color: auto; }
+  .session-actions-menu[data-surface="sidebar"]::-webkit-scrollbar { width: 8px; }
+  .session-actions-menu[data-surface="sidebar"]::-webkit-scrollbar-track { margin-block: 8px; background: var(--aw-background); border-radius: 4px; }
+  .session-actions-menu[data-surface="sidebar"]::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--aw-border); }
+  .session-actions-menu[data-surface="sidebar"]::-webkit-scrollbar-thumb:hover { background: var(--aw-border-hover); }
+}
+
+.session-actions-menu .session-board-caret { margin-left: auto; width: 14px; }
+.session-actions-menu [aria-expanded="true"] .session-board-caret { transform: rotate(180deg); }
+.session-actions-menu .session-board-choices { margin: 2px 4px 5px; }
+.session-actions-menu .session-board-choices button.secondary { flex: 1; min-height: 32px; padding: 3px; }
+
 .session-actions-menu > button,
 .session-actions-menu > a {
   align-items: center;
@@ -455,7 +477,7 @@ button.session-actions-button > svg { height: 18px; width: 18px; }
 .network-buttons { display: flex; gap: 3px; background: var(--aw-background); padding: 3px; border: 1px solid var(--aw-divider); border-radius: 8px; }
 .network-buttons button.secondary { min-height: 24px; padding: 3px 10px; background: transparent; border-color: transparent; color: var(--aw-muted); font-size: 12px; }
 .network-buttons button.secondary:hover { color: var(--aw-text); background: var(--aw-hover); }
-.network-buttons button.secondary[aria-pressed=true] { border-color: #83a16d; background: #2b3c30; color: var(--aw-accent); }
+.network-buttons button.secondary:is([aria-pressed=true], [aria-checked=true]) { border-color: #83a16d; background: #2b3c30; color: var(--aw-accent); }
 .session-launch { display: grid; flex: none; gap: 9px; min-width: 0; padding: 10px 12px; background: var(--aw-panel); border: 1px solid var(--aw-divider); border-radius: 8px; color: var(--aw-secondary); font-size: 12px; }
 .session-network { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .session-network > span { width: 98px; }

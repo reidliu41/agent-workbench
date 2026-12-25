@@ -8,8 +8,8 @@ import { SessionCardDetailsButton, type SessionCardDetails } from "./SessionCard
 import { SessionTimestamp } from "./SessionTimestamp";
 import type { BoardViewport } from "./useWorkspaceNavigation";
 import { mobile } from "./mobile";
+import { boardLabels as labels, watchBoardMoves } from "./boardMoves";
 
-const labels = { todo: "To do", doing: "Doing", done: "Done" };
 const emptyBoard = (): SessionBoardState => ({ todo: [], doing: [], done: [] });
 
 export function SessionBoard({ backendId, backendName, sessions, loading, onOpen, onLoad, onMove, onSessionMenu, tags, sessionTags, selectedTags, tagsLoaded, onTagsChange, onManageTags, stacks, onViewStack, viewport, restoreKey, onViewportChange, cardDetails }: {
@@ -41,6 +41,13 @@ export function SessionBoard({ backendId, backendName, sessions, loading, onOpen
   const revision = useRef(0);
   const signature = useMemo(() => JSON.stringify(sessions.map((session) => session.id)), [sessions]);
   const restored = useRef<string | undefined>(undefined);
+
+  useEffect(() => watchBoardMoves(backendId, board => {
+    revision.current++;
+    setSaved(board);
+    setLoaded(true);
+    setError(undefined);
+  }), [backendId]);
 
   useEffect(() => {
     const root = boardRef.current!;

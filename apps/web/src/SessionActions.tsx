@@ -1,8 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { VoiceMenuItem } from "./VoiceApproval";
-import { SESSION_ICONS } from "@agent-workbench/protocol";
-import type { NativeCliSession, SessionCustomization } from "@agent-workbench/protocol";
+import { SESSION_BOARD_COLUMNS, SESSION_ICONS } from "@agent-workbench/protocol";
+import type { MoveSessionBoardRequest, NativeCliSession, SessionBoardColumn, SessionBoardState, SessionCustomization } from "@agent-workbench/protocol";
+import { boardLabels } from "./boardMoves";
 import { useLaunchFields, type LoadLaunchOptions } from "./SessionLaunchFields";
 import { CardDetailsIcon, type SessionCardSurface } from "./SessionCardDetails";
 
@@ -39,12 +40,14 @@ export function SessionActionButton({ session, onMenu, surface }: { session: Nat
   </button>;
 }
 
-export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabUrl, onSplit, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
+export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabUrl, onSplit, loadBoard, onMove, onSave, onDelete, onClose, onAddToStack, onEditTags, detailsExpanded, onToggleDetails }: {
   loadLaunchOptions: LoadLaunchOptions;
   session: NativeCliSession;
   anchor: SessionMenuAnchor;
   newTabUrl: string;
   onSplit?: () => void;
+  loadBoard: (backendId: string, signal: AbortSignal) => Promise<SessionBoardState>;
+  onMove: (move: MoveSessionBoardRequest) => Promise<void>;
   onSave: (session: NativeCliSession, patch: SessionCustomization & { saveDefault?: boolean }) => Promise<void>;
   onDelete: (session: NativeCliSession) => Promise<void>;
   onClose: () => void;
@@ -58,6 +61,8 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
   const [icon, setIcon] = useState(session.customization?.icon ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [showBoard, setShowBoard] = useState(false);
+  const [column, setColumn] = useState<SessionBoardColumn>();
   const launchLabel = session.backendId === "claude" ? "Connection" : "Connection & model";
   const launch = useLaunchFields(loadLaunchOptions, mode === "launch" ? session.backendId : undefined, busy, session.id);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -82,8 +87,28 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
       left: Math.max(8, Math.min(anchor.x - (anchor.alignEnd ? width : 0), window.innerWidth - width - 8)),
       top: Math.max(8, Math.min(anchor.y, window.innerHeight - height - 8)),
     });
-    menuRef.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [mode, anchor, showBoard, error]);
+
+  useLayoutEffect(() => {
+    if (mode === "menu") menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [mode, anchor]);
+
+  useEffect(() => {
+    if (!showBoard || mode !== "menu") return;
+    const controller = new AbortController();
+    void loadBoard(session.backendId, controller.signal).then(board => {
+      if (!controller.signal.aborted) setColumn(SESSION_BOARD_COLUMNS.find(id => board[id].includes(session.id)) ?? "todo");
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("Could not load Board. Collapse and reopen to retry.");
+    });
+    return () => controller.abort();
+  }, [showBoard, mode, session.backendId, session.id, loadBoard]);
+
+  useLayoutEffect(() => {
+    if (mode !== "menu" || (!showBoard && !error)) return;
+    const selector = error ? '[role="alert"]' : '.session-board-choices';
+    menuRef.current?.querySelector(selector)?.scrollIntoView({ block: "nearest" });
+  }, [showBoard, error, mode]);
 
   useEffect(() => {
     if (mode !== "menu") return;
@@ -99,18 +124,22 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
     };
   }, [mode, anchor]);
 
-  async function save(patch: SessionCustomization & { saveDefault?: boolean }): Promise<void> {
+  async function apply(action: () => Promise<void>): Promise<void> {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
-      await onSave(session, patch);
+      await action();
       busyRef.current = false;
       close();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally { busyRef.current = false; setBusy(false); }
+  }
+
+  function save(patch: SessionCustomization & { saveDefault?: boolean }) {
+    return apply(() => onSave(session, patch));
   }
 
   async function deleteSession(): Promise<void> {
@@ -137,13 +166,14 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
   }
 
   return createPortal(mode === "menu" ? (
-    <div aria-label="Session actions" className="session-actions-menu" onContextMenu={(event) => event.preventDefault()} ref={menuRef} role="menu" style={position}
+    <div aria-label="Session actions" className="session-actions-menu" data-surface={anchor.surface} onContextMenu={(event) => event.preventDefault()} ref={menuRef} role="menu" style={position}
       onKeyDown={(event) => {
-        const items = [...menuRef.current!.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]:not(:disabled)')];
+        const across = (event.key === "ArrowLeft" || event.key === "ArrowRight") && document.activeElement?.getAttribute("role") === "menuitemradio";
+        const items = [...menuRef.current!.querySelectorAll<HTMLElement>(across ? '[role="menuitemradio"]' : '[role^="menuitem"]:not(:disabled)')];
         const index = items.indexOf(document.activeElement as HTMLElement);
-        if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+        if (across || ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
           event.preventDefault();
-          const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+          const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1) + items.length) % items.length;
           items[next]?.focus();
         } else if (event.key === "Escape") { event.preventDefault(); close(); }
         else if (event.key === "Tab") close(false);
@@ -154,6 +184,22 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
       </button>}
       <button disabled={busy} onClick={() => void save({ pinned: !session.customization?.pinned })} role="menuitem"
         title={session.customization?.pinned ? "Unpin this session" : "Pin to the top of Sessions and its Board column"} type="button"><PinIcon />{session.customization?.pinned ? "Unpin" : "Pin"}</button>
+      {anchor.surface === "sidebar" && <>
+        <button type="button" role="menuitem" disabled={busy} aria-expanded={showBoard} onClick={() => {
+          setError(undefined); setColumn(undefined); setShowBoard(!showBoard);
+        }}>
+          <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M15 4v16M3 9h18" /></svg>
+          Move on Board
+          <svg className="session-board-caret" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg>
+        </button>
+        {showBoard && <div className="network-buttons session-board-choices" role="group" aria-label="Board column" aria-busy={busy || (!column && !error)}>
+          {SESSION_BOARD_COLUMNS.map(id => <button key={id} type="button" className="secondary" role="menuitemradio"
+            aria-checked={column === id} disabled={busy || !column} onClick={() => {
+              if (column !== id) void apply(() => onMove({ backendId: session.backendId, sessionId: session.id, column: id }));
+            }}>{boardLabels[id]}</button>)}
+        </div>}
+        {showBoard && error && <p className="session-action-error" role="alert">{error}</p>}
+      </>}
       <VoiceMenuItem session={session} close={close} />
       <button disabled={busy} onClick={() => setMode("rename")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l1-6L16 3l5 5-11 11Z" /></svg>Rename</button>
       <button disabled={busy} onClick={() => setMode("icon")} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M8 14s1 3 4 3 4-3 4-3M8 8v3m8-3v3" /></svg>Edit Icon</button>
@@ -164,7 +210,7 @@ export function SessionActionsMenu({ loadLaunchOptions, session, anchor, newTabU
       {onEditTags ? <button disabled={busy} onClick={() => onEditTags(session)} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 3h8l10 10-8 8L3 11Z" /><circle cx="7" cy="7" r="1" /></svg>Edit tags…</button> : null}
       {onToggleDetails ? <button disabled={busy} onClick={() => { onToggleDetails(); close(); }} role="menuitem" type="button"><CardDetailsIcon expanded={Boolean(detailsExpanded)} />{detailsExpanded ? "Collapse card" : "Expand card"}</button> : null}
       {["codex", "claude", "opencode", "brainstorm-mix"].includes(session.backendId) ? <button className="session-delete-action" disabled={busy} onClick={() => { setError(undefined); setMode("delete"); }} role="menuitem" type="button"><svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>Delete</button> : null}
-      {error ? <p className="session-action-error" role="alert">{error}</p> : null}
+      {!showBoard && error ? <p className="session-action-error" role="alert">{error}</p> : null}
     </div>
   ) : (
     <div className="modal-backdrop session-action-backdrop" onMouseDown={() => close()}>

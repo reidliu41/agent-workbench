@@ -17,6 +17,7 @@ import type {
   DirectoryBrowserResponse,
 } from "@agent-workbench/protocol";
 import { SessionBoard } from "./SessionBoard";
+import { notifyBoardMove } from "./boardMoves";
 import { useGatewayFeatures } from "./useGatewayFeatures";
 import { RichMessage } from "./RichMessage";
 import { AgentSelector, isVisibleAgent } from "./AgentSelector";
@@ -169,8 +170,12 @@ function errorMessageFromResponse(text: string, fallback: string): string {
   return text;
 }
 
-const loadSessionBoard = (backendId: string) => api<SessionBoardState>(`/api/session-board?backendId=${encodeURIComponent(backendId)}`);
+const loadSessionBoard = (backendId: string, signal?: AbortSignal) => api<SessionBoardState>(`/api/session-board?backendId=${encodeURIComponent(backendId)}`, { signal });
 const moveSessionBoard = (move: MoveSessionBoardRequest) => api<SessionBoardState>("/api/session-board", { method: "PATCH", body: JSON.stringify(move) });
+async function placeSession(move: MoveSessionBoardRequest) {
+  const board = await moveSessionBoard(move);
+  notifyBoardMove(move.backendId, board);
+}
 function browseSessionDirectories(path?: string, signal?: AbortSignal, allowMissing = false) {
   const query = path ? `?path=${encodeURIComponent(path)}${allowMissing ? "&allowMissing=1" : ""}` : "";
   return api<DirectoryBrowserResponse>(`/api/filesystem/directories${query}`, { signal });
@@ -316,7 +321,7 @@ function App(): React.JSX.Element {
       // To do is implicit. Only explicit placements need a board write.
       if (column !== "todo") {
         try {
-          await moveSessionBoard({ backendId: task.backendId, sessionId: id, column });
+          await placeSession({ backendId: task.backendId, sessionId: id, column });
         } catch {
           // The session already exists. Retrying creation would duplicate it.
           warnings.push("Session created, but its column could not be confirmed. Check Board to move it.");
@@ -545,6 +550,7 @@ function App(): React.JSX.Element {
       {mobile && !(view === "session" && sessionId) && <MobileNavigation view={view}
         onChange={next => next === "session" ? navigation.navigate({ view: next, sessionId: undefined, returnView: undefined }) : setView(next)} />}
       {sessionMenu && menuSession ? <SessionActionsMenu loadLaunchOptions={loadLaunchOptions} anchor={sessionMenu} key={`${sessionMenu.backendId}:${sessionMenu.sessionId}:${sessionMenu.surface ?? "graph"}`} newTabUrl={sessionPageUrl(menuSession)}
+        loadBoard={loadSessionBoard} onMove={placeSession}
         onSplit={canSplit && sessionMenu.surface === "sidebar" && !panes.some(p => sessionKey(p.session) === sessionKey(menuSession))
           ? () => openSession(menuSession, true) : undefined}
         detailsExpanded={detailsSurface ? (detailsSurface === "sidebar" ? sidebarCards : boardCards).isExpanded(menuSession.id) : undefined}

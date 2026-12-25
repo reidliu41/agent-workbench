@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { watchBoardMoves } from "./boardMoves";
 import { matchesSessionTags, supportsSessionHandoffs } from "@agent-workbench/protocol";
 import type { HandoffSummary, NativeCliSession, SessionBoardState, SessionGraphOperation, SessionGraphState } from "@agent-workbench/protocol";
 import { GraphCanvas } from "./GraphCanvas";
@@ -16,6 +17,11 @@ export default function SessionGraph({ backendId, backendName, token, sessions, 
 }): React.JSX.Element {
   const { graph, loaded, busy } = organization;
   const [board, setBoard] = useState<SessionBoardState>({ todo: [], doing: [], done: [] });
+  const boardRevision = useRef(0);
+  useEffect(() => watchBoardMoves(backendId, saved => {
+    boardRevision.current++;
+    setBoard(saved);
+  }), [backendId]);
   const selectedId = stackId ?? "";
   function setSelectedId(id: string, replace = false): void { onStackChange(id || undefined, replace); }
   const [editor, setEditor] = useState<StackEditorIntent>();
@@ -33,11 +39,12 @@ export default function SessionGraph({ backendId, backendName, token, sessions, 
   const allIds = graph.stacks.flatMap((stack) => stack.sessionIds);
 
   async function reload(signal?: AbortSignal): Promise<void> {
+    const revision = boardRevision.current;
     const query = `backendId=${encodeURIComponent(backendId)}&token=${encodeURIComponent(token)}`;
     const response = await fetch(`/api/session-board?${query}`, { signal });
     if (!response.ok) throw new Error("Could not load Board status. Use Refresh to try again.");
     const nextBoard = await response.json() as SessionBoardState;
-    if (!signal?.aborted) setBoard(nextBoard);
+    if (!signal?.aborted && revision === boardRevision.current) setBoard(nextBoard);
   }
   useEffect(() => {
     const controller = new AbortController();

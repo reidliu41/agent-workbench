@@ -87,6 +87,21 @@ try {
   assert.equal(await page.locator(".project-group").count(), 2, await page.locator(".project-list").innerText());
   await toggle(project);
   assert.equal(await group(project).locator(".project-session").count(), 4, await page.locator(".project-list").innerText());
+  // Codex and Claude share an ID here. A sidebar move must use the row's agent.
+  await row("claude").locator(".session-actions-button").click();
+  await page.getByRole("menuitem", { name: "Move on Board" }).click();
+  const doing = page.getByRole("menuitemradio", { name: "Doing" });
+  await page.route("**/api/session-board?token=*", route =>
+    route.fulfill({ status: 503, json: { message: "Board unavailable" } }), { times: 1 });
+  await doing.click();
+  await page.getByRole("menu").getByRole("alert").waitFor();
+  assert.equal(await page.getByRole("menuitemradio", { name: "To do" }).getAttribute("aria-checked"), "true");
+  await doing.click();
+  await page.getByRole("menu").waitFor({ state: "hidden" });
+  const board = async agent => (await server.app.inject({ url: `/api/session-board?backendId=${agent}&token=${token}` })).json();
+  assert.ok((await board("claude")).doing.includes(id));
+  assert.ok((await board("codex")).todo.includes(id));
+  assert.equal(opens.length, 0);
   alert.send(JSON.stringify({ type: "prompt", prompt: { id: "sample", thread: id, mode: "popup", command: "sample" } }));
   await group(project).locator(".project-heading .project-waiting").waitFor();
   await row("codex").locator(".project-waiting").waitFor();

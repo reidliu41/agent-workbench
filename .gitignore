@@ -284,6 +284,11 @@ codex-clipboard-*
 /agent-workbench-*.png
 /aw-*.png
 /aw-*.webp
+# Session UI test screenshots can include titles and working directories.
+aw-sidebar-board-*.png
+aw-card-details-*.png
+aw-new-session-name-*.png
+aw-session-name-failure-*.png
 # Keep raw mobile captures and local exports separate from docs/assets/mobile-*.webp.
 mobile-screenshots/
 aw-phone-*.png

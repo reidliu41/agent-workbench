@@ -74,7 +74,7 @@ async function fill(selector, text) {
 async function click(selector, text) {
   await page.$$eval(selector, (buttons, text) => buttons.find((button) => button.textContent.trim() === text)?.click(), text);
 }
-async function open() {
+async function open({ tab = false, right = false } = {}) {
   await page.click('[aria-label="New session"]');
   await page.waitForFunction(() => document.querySelector('[aria-label="Folder path"]')?.disabled === false);
   assert.equal(await value('[aria-label="Folder path"]'), project);
@@ -85,7 +85,8 @@ async function open() {
   assert.equal(await page.$eval('.new-session-board[aria-expanded="false"] span', el => el.textContent), "To do");
   assert.equal(await page.$('.new-session-options .network-buttons'), null);
   assert.equal(await page.$eval(tabOption, el => el.textContent.trim()), "Open in new tab");
-  assert.equal(await page.$(".new-session-targets input:checked"), null);
+  assert.equal(await page.$eval(tabOption + " input", el => el.checked), tab);
+  assert.equal(!!(await page.$(splitOption + " input:checked")), right);
 }
 async function title(id, text) {
   await page.waitForFunction(({ id, text }) => document.querySelector('.native-session-heading code')?.textContent === id &&
@@ -200,11 +201,10 @@ try {
 
   phase = "split appends panes, clearing the option replaces only the active pane";
   const expected = [[failedId, "true"]];
-  for (const append of [true, true, false]) {
-    await open();
+  for (const [previous, append] of [[false, true], [true, true], [true, false]]) {
+    await open({ right: previous });
     assert.equal(await page.$eval(splitOption, el => el.textContent.trim()), "Open to the right");
-    await page.click(splitOption);
-    if (!append) await page.click(splitOption);
+    if (previous !== append) await page.click(splitOption);
     const task = await create(undefined, true);
     if (append) expected.at(-1)[1] = "false";
     else expected.pop();
@@ -241,8 +241,8 @@ try {
   assert.equal((await catalog()).sessions.length, final.length + 4);
 
   phase = "both options share one new session, terminal and output";
-  await open(); await fill(nameInput, "Shared session");
-  await page.click(splitOption); await page.click(tabOption);
+  await open({ tab: true }); await fill(nameInput, "Shared session");
+  await page.click(splitOption);
   assert.equal((await page.$$(".new-session-targets input:checked")).length, 2);
   const shared = await createInTab("Shared session");
   await shared.child.focus(".native-session-output .xterm-helper-textarea");
@@ -256,6 +256,23 @@ try {
   const events = (await readFile(logPath ?? `${statePath}.log`, "utf8")).trim().split("\n").map(JSON.parse);
   assert.equal(events.filter(e => e.id === shared.id && e.kind === (statePath ? "tty.start" : "start")).length, 1);
   await shared.child.close();
+  phase = "remember both destinations across reloads and ignore hidden split";
+  await page.reload({ waitUntil: "networkidle0" });
+  await page.waitForSelector('.session-pane[data-active="true"]');
+  await open({ tab: true, right: true });
+  await page.click(`${dialog} [aria-label="Close"]`);
+  await page.click('[aria-label="Board"]');
+  await page.waitForSelector('.session-board-card');
+  await open({ tab: true });
+  assert.equal(await page.$(splitOption), null);
+  await page.click(tabOption);
+  await page.click(`${dialog} [aria-label="Close"]`);
+  await page.click('[aria-label="Board"]');
+  await page.waitForSelector('.session-pane[data-active="true"]', { visible: true });
+  await open({ right: true });
+  await page.click(splitOption);
+  await page.click(`${dialog} [aria-label="Close"]`);
+  await page.reload({ waitUntil: "networkidle0" });
   await open();
   await page.click(`${dialog} [aria-label="Close"]`);
   assert.deepEqual(errors, []);

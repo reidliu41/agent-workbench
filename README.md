@@ -332,6 +332,8 @@ Sidebar and Board cards start collapsed to their titles. The compact button besi
 
 Use **Pin / Unpin** in a session card's three-dot or right-click menu in either Sessions or Board. A pinned session appears at the top of the sidebar and at the top of its current Board column, with a pin marker. The two views share this private Workbench preference and retain it after reload. Pinning does not change the Board column, its saved card order, or the native CLI session; unpinning restores the normal order.
 
+In the sidebar, open **… → Move on Board** and choose **To do**, **Doing** or **Done** without leaving the current session. The highlighted column is the current one. Moving to Done follows the same handoff settings as dragging the card on Board.
+
 When Codex or Claude is working, its icon pulses in the sidebar and in the open Board or Graph. Hover over the icon for **AI working**. Board uses the card icon. Graph shows it beside the step number. Leaving either view removes its activity indicators. Returning shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. For listed Codex conversations resumed outside Workbench, the same indicators can also use the local turn index described under Activity. Workbench uses each Codex terminal’s native activity signals when available, so opening Status or reading earlier messages keeps the indicator in sync. Older Codex versions and Claude use the visible working line. Only state changes trigger updates. Activity never scans conversation text, polls processes or calls a model. Custom icons are preserved. Reduced-motion preferences show a static marker.
 
 </details>
@@ -378,7 +380,7 @@ To start in a new folder, type its path and click **Create session** or **Create
 
 You can edit **Session name** before creating a session, or use **Rename** afterward. Leaving the default name or clearing the field keeps the original naming behavior. Custom names stay in Workbench's private local store; sessions created from the CLI are still discovered automatically with their native names, and their original records are never renamed.
 
-By default, **Create session** opens the new session in the current pane. Choose **Open in new tab** to leave the current tab unchanged. With a session open on desktop, **Open to the right** adds a pane beside the existing ones. Check both to view the same new session in the right pane and a separate browser tab. Both options start unchecked each time you open the dialog.
+By default, **Create session** opens the new session in the current pane. Choose **Open in new tab** to leave the current tab unchanged. With a session open on desktop, **Open to the right** adds a pane beside the existing ones. Check both to view the same new session in the right pane and a separate browser tab. Both options start unchecked. This browser remembers each checkbox across agents and reloads. Uncheck either option to turn it off. When splitting is unavailable, the saved split preference is preserved for later.
 
 </details>
 

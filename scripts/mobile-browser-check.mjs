@@ -258,6 +258,20 @@ try {
   await phone.tap(".agent-select");
   await fits(".agent-selector-options");
   await phone.tap('[data-backend-id="codex"]');
+  step = "sidebar menu handles touch scrolling within its own bounds";
+  await viewport(320, 568);
+  await phone.tap(".native-session-row .session-actions-button");
+  const menu = '.session-actions-menu[data-surface="sidebar"]';
+  await fits(menu);
+  await phone.tap(menu + ' [aria-expanded="false"]');
+  await fits(menu + ' [role="menuitemradio"][aria-checked="true"]');
+  const top = await phone.$eval(".native-session-list", el => el.scrollTop);
+  const box = await (await phone.$(menu)).boundingBox();
+  await swipe(box.x + 60, box.y + box.height - 36, 0, -154);
+  await phone.waitForFunction(selector => document.querySelector(selector)?.scrollTop > 0, {}, menu);
+  assert.equal(await phone.$eval(".native-session-list", el => el.scrollTop), top);
+  await phone.keyboard.press("Escape");
+  await phone.waitForSelector(menu, { hidden: true });
   step = "mobile folder picker and connection settings";
   await viewport(375, 640);
   await phone.tap('[aria-label="New session"]');
@@ -315,6 +329,14 @@ try {
   }
   await phone.tap('.new-native-session-dialog [aria-label="Close"]');
   await phone.waitForSelector(".new-native-session-dialog", { hidden: true });
+  step = "remember the tab option without showing the desktop split option";
+  await phone.tap('[aria-label="New session"]');
+  await phone.tap(".new-session-targets input");
+  await phone.tap('.new-native-session-dialog [aria-label="Close"]');
+  await phone.tap('[aria-label="New session"]');
+  assert.deepEqual(await phone.$$eval(".new-session-targets input", items => items.map(el => el.checked)), [true]);
+  await phone.tap(".new-session-targets input");
+  await phone.tap('.new-native-session-dialog [aria-label="Close"]');
   await viewport(390, 760);
   for (const [index, name] of [[2,"session-board"],[3,"session-graph"],[4,"settings-workspace"]]) {
     step = name;

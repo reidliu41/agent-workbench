@@ -5,9 +5,20 @@ import { directorySearch, matchingDirectories, sameDirectoryPath } from "./direc
 import { useLaunchFields, type LaunchPatch, type LoadLaunchOptions } from "./SessionLaunchFields";
 import { FavoriteFolders } from "./FavoriteFolders";
 import { mobile } from "./mobile";
+import { boardLabels } from "./boardMoves";
 
 const MixMembers = React.lazy(() => import("./MixMembers").then(module => ({ default: module.MixMembers })));
-const boardLabels = { todo: "To do", doing: "Doing", done: "Done" };
+
+function useOpenTarget(target: "tab" | "right") {
+  const key = `agent-workbench.new-session.${target}`;
+  const [checked, setChecked] = useState(() => {
+    try { return localStorage.getItem(key) === "true"; } catch { return false; }
+  });
+  return [checked, (next: boolean) => {
+    setChecked(next);
+    try { localStorage.setItem(key, String(next)); } catch { /* Keep the dialog usable without storage. */ }
+  }] as const;
+}
 
 function OptionToggle({ name, label, value, expanded, disabled, toggle }: {
   name: string; label: string; value: string; expanded: boolean; disabled: boolean; toggle: () => void;
@@ -52,8 +63,8 @@ export function NewSessionDialog({ initialPath, backendId, loadLaunchOptions, lo
   const [options, setOptions] = useState<MixMemberOptions>();
   const [path, setPath] = useState("");
   const [name, setName] = useState(mix ? "New Mix" : "New session");
-  const [openInNewTab, setOpenInNewTab] = useState(false);
-  const [openToRight, setOpenToRight] = useState(false);
+  const [openInNewTab, setOpenInNewTab] = useOpenTarget("tab");
+  const [openToRight, setOpenToRight] = useOpenTarget("right");
   const [settings, setSettings] = useState<MixSettings>();
   const [choosingMembers, setChoosingMembers] = useState(false);
   const [loading, setLoading] = useState(true);

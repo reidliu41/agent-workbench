@@ -18,17 +18,24 @@ const [first, second] = sessions;
 let graph = await api(`/api/session-graph?backendId=${backend}`);
 graph = await api("/api/session-graph", { backendId: backend, revision: graph.revision, operation: { type: "stack.create", name: "Card display sample", sessionIds: [first.id, second.id] } });
 const stack = graph.stacks.at(-1);
+await api("/api/session-board", { backendId: backend, sessionId: second.id, column: "todo" });
 await api("/api/session-board", { backendId: backend, sessionId: first.id, column: "todo" });
 const nativeBefore = statePath ? await readFile(statePath, "utf8") : undefined;
 const events = async () => (await readFile(statePath ? `${statePath}.log` : logPath, "utf8")).trim().split("\n").filter(Boolean).map(JSON.parse);
 const starts = async () => (await events()).filter((event) => event.kind === (statePath ? "tty.start" : "start")).length;
 const startsBefore = await starts();
 const browser = await puppeteer.launch({ executablePath: process.env.AGENT_WORKBENCH_CHROME_PATH, headless: true,
+  ignoreDefaultArgs: ["--hide-scrollbars"],
   defaultViewport: { width: 1600, height: 960 }, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const page = await browser.newPage(); page.setDefaultTimeout(10000);
 const errors = [], opens = [], writes = [];
+const boardReads = [], boardMoves = [];
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("request", (request) => {
+  if (new URL(request.url()).pathname === "/api/session-board") {
+    if (request.method() === "GET") boardReads.push(request.url());
+    if (request.method() === "PATCH") boardMoves.push(JSON.parse(request.postData()));
+  }
   if (request.method() === "POST" && request.url().includes("/api/native-sessions/open")) opens.push(request.postData());
   if (["POST", "PATCH", "DELETE"].includes(request.method()) && request.url().includes("/api/")) writes.push(new URL(request.url()).pathname);
 });
@@ -60,6 +67,41 @@ async function checkTime(selector, session) {
   const expected = await page.evaluate((date) => new Intl.DateTimeFormat(undefined, { day: "2-digit", hour: "2-digit", minute: "2-digit", month: "short" }).format(Date.parse(date)), session.lastUpdated);
   assert.equal(actual.text, expected);
 }
+async function moveFromSidebar(from, to, inspect = false) {
+  const reads = boardReads.length, moves = boardMoves.length, before = page.url();
+  const menu = '.session-actions-menu[data-surface="sidebar"]';
+  const choices = menu + ' .session-board-choices';
+  await page.click(row(second.id) + ' .session-actions-button');
+  await page.waitForSelector(menu);
+  if (inspect) {
+    assert.ok(await page.$eval(menu, el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth));
+    const sidebarTop = await page.$eval('.native-session-list', el => el.scrollTop);
+    await page.hover(menu);
+    await page.mouse.wheel({ deltaY: 600 });
+    await page.waitForFunction(menu => document.querySelector(menu)?.scrollTop > 0, {}, menu);
+    assert.equal(await page.$eval('.native-session-list', el => el.scrollTop), sidebarTop);
+    await page.keyboard.press("End");
+    await page.waitForFunction(menu => document.querySelector(menu)?.scrollTop > 0, {}, menu);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), "Delete");
+    await page.keyboard.press("Home");
+    assert.equal(boardReads.length, reads, "opening and scrolling the menu do not load Board");
+  }
+  await page.click(menu + ' [aria-expanded="false"]');
+  await page.waitForSelector(choices + ' [aria-checked="true"]');
+  assert.equal(await page.$eval(choices + ' [aria-checked="true"]', el => el.textContent), from);
+  await page.click(choices + ' [aria-checked="true"]');
+  assert.equal(boardMoves.length, moves, "clicking the current column must not reorder it");
+  const labels = ["To do", "Doing", "Done"];
+  if (inspect) {
+    await page.screenshot({ path: `/tmp/aw-sidebar-board-${backend}.png` });
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), to);
+    await page.keyboard.press("Enter");
+  } else await page.click(choices + ` button:nth-child(${labels.indexOf(to) + 1})`);
+  await page.waitForSelector(menu, { hidden: true });
+  assert.equal(page.url(), before);
+  assert.deepEqual(boardMoves.slice(moves), [{ backendId: backend, sessionId: second.id, column: ["todo", "doing", "done"][labels.indexOf(to)] }]);
+}
 let phase = "default collapsed cards";
 try {
   await page.goto(url(), { waitUntil: "networkidle0" }); await page.waitForSelector(card(first.id));
@@ -89,6 +131,15 @@ try {
   assert.deepEqual(opens, [], 'card display controls do not open a session');
   assert.equal(await starts(), startsBefore);
   assert.equal(await page.evaluate(() => history.length), historyBefore, 'density changes do not add navigation entries');
+
+  phase = "scrollable sidebar actions and immediate Board placement";
+  await moveFromSidebar("To do", "Doing", true);
+  await page.waitForSelector('[data-column="doing"] ' + card(second.id), { timeout: 1500 });
+  await moveFromSidebar("Doing", "Done");
+  await page.waitForSelector('[data-column="done"] ' + card(second.id), { timeout: 1500 });
+  assert.ok((await api(`/api/session-board?backendId=${backend}`)).done.includes(second.id));
+  assert.deepEqual(opens, []);
+  assert.equal(await starts(), startsBefore);
 
   phase = "refresh, mixed state and bulk commands reset individual overrides";
   await single(card(second.id), true); await single(row(first.id), false);
@@ -133,6 +184,11 @@ try {
   await page.keyboard.press('Escape'); await page.screenshot({ path: `/tmp/aw-card-details-graph-${backend}.png` });
   assert.deepEqual(opens, []); assert.equal(await starts(), startsBefore);
 
+  phase = "sidebar moves immediately update Graph";
+  await page.waitForSelector(`[data-graph-node="${second.id}"] .graph-node-status.done`);
+  await moveFromSidebar("Done", "To do");
+  await page.waitForSelector(`[data-graph-node="${second.id}"] .graph-node-status.todo`, { timeout: 1500 });
+
   phase = "collapsed cards still drag between columns";
   await page.goto(url(), { waitUntil: 'networkidle0' }); await page.waitForSelector(card(first.id));
   const bounds = await (await page.$(`${card(first.id)} strong`)).boundingBox();
@@ -158,6 +214,8 @@ try {
   const terminal = await page.$('.native-terminal-surface .xterm-helper-textarea');
   assert.ok(terminal);
   const startsWhileOpen = await starts();
+  phase = "move another session without disturbing the active terminal";
+  await moveFromSidebar("To do", "Doing");
   await page.click('[aria-label="Expand all sidebar cards"]'); await allCollapsed('.native-session-row', false);
   await page.click('[aria-label="Collapse all sidebar cards"]'); await allCollapsed('.native-session-row', true);
   assert.equal(await terminal.evaluate((element) => element === document.querySelector('.native-terminal-surface .xterm-helper-textarea')), true, 'density controls preserve the current terminal DOM and input');
