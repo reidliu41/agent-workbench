@@ -80,7 +80,7 @@ export function PullInput({
   }, [session, api]);
   const ref = parsePull(text, target);
   return (
-    <Dialog title={session ? "Link PR" : "Open PR"} close={close}>
+    <Dialog title={session ? "Link PR" : "Find PR"} close={close}>
       {session && <p>{session.displayName}</p>}
       {repos.length > 0 && (
         <label>
@@ -126,7 +126,7 @@ export function PullInput({
           <button className="secondary" type="button" onClick={close}>
             Cancel
           </button>
-          <button disabled={!ref || busy}>{busy ? "Loading…" : session ? "Link PR" : "Open"}</button>
+          <button disabled={!ref || busy}>{busy ? "Loading…" : session ? "Link PR" : "Find PR"}</button>
         </footer>
       </form>
     </Dialog>

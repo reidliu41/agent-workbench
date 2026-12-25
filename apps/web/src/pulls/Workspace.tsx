@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { repositoryName, type PullRepository, type PullPage, type PullRow, type PullRef } from "@agent-workbench/protocol";
 import { Divider } from "./Divider";
+import { PullZoom } from "./PullZoom";
 import { Detail, type Actions } from "./Detail";
 import { Dialog, Labels, PullInput } from "./Dialogs";
 import { type Api, linkChanged, messageOf, query, refOf } from "./api";
@@ -36,6 +37,7 @@ export default function Workspace({ api, ...actions }: Actions & { api: Api }) {
       tip = tooltip.current;
     if (!label || !tip || label.scrollWidth <= label.clientWidth) return;
     const box = button.getBoundingClientRect();
+    tip.style.setProperty("--pr-scale", getComputedStyle(button).getPropertyValue("--pr-scale"));
     tip.textContent = label.textContent;
     tip.hidden = false;
     const beside = box.right + tip.offsetWidth + 24 <= window.innerWidth;
@@ -210,7 +212,8 @@ export default function Workspace({ api, ...actions }: Actions & { api: Api }) {
           + Repo
         </button>
         <span className="pr-spacer" />
-        <button onClick={() => setDialog("open")}>+ Open PR</button>
+        <PullZoom />
+        <button title="Find an existing PR by number or URL" onClick={() => setDialog("open")}>Find PR</button>
         <button
           className="secondary"
           title="Refresh list"
@@ -288,7 +291,7 @@ export default function Workspace({ api, ...actions }: Actions & { api: Api }) {
           {ready && !repo && (
             <div className="pr-empty">
               <strong>Start with a public repository</strong>
-              <p>Paste a GitHub URL or open a PR directly. No sign-in needed.</p>
+              <p>Add a repository or use Find PR to look up a PR by URL. No sign-in needed.</p>
               <button onClick={() => setDialog("repo")}>Add repository</button>
             </div>
           )}

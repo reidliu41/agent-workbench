@@ -15,16 +15,17 @@ export function useTerminalZoom(storageKey: string, defaultZoom = 120) {
   return [zoom, setZoom] as const;
 }
 
-export function TerminalZoomControls({ zoom, setZoom, shell = false }: {
+export function TerminalZoomControls({ zoom, setZoom, target = "Terminal" }: {
   zoom: number;
   setZoom: React.Dispatch<React.SetStateAction<number>>;
-  shell?: boolean;
+  target?: "Terminal" | "Shell" | "PR";
 }): React.JSX.Element {
-  return <div aria-label={shell ? "Shell zoom" : "Terminal zoom"} className="terminal-zoom-controls">
-    <button aria-label={shell ? "Shell zoom out" : "Zoom out"} disabled={zoom <= minZoom}
+  const label = target === "Terminal" ? "Zoom" : target + " zoom";
+  return <div role="group" aria-label={target + " zoom"} className="terminal-zoom-controls">
+    <button aria-label={label + " out"} disabled={zoom <= minZoom}
       onClick={() => setZoom((current) => Math.max(minZoom, current - zoomStep))} title="Zoom out" type="button">−</button>
-    <output aria-label={shell ? "Shell zoom percentage" : "Terminal zoom percentage"} aria-live="polite">{zoom}%</output>
-    <button aria-label={shell ? "Shell zoom in" : "Zoom in"} disabled={zoom >= maxZoom}
+    <output aria-label={target + " zoom percentage"} aria-live="polite">{zoom}%</output>
+    <button aria-label={label + " in"} disabled={zoom >= maxZoom}
       onClick={() => setZoom((current) => Math.min(maxZoom, current + zoomStep))} title="Zoom in" type="button">+</button>
   </div>;
 }

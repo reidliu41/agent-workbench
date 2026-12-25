@@ -332,7 +332,7 @@ export function Detail({
     <section ref={detailRef} className="pr-detail" aria-label="Pull request details">
       <header className="pr-top">
         <Source href={pullUrl(target)}>
-          {repo} #{number} ↗
+          <span>{repo}</span> #{number} ↗
         </Source>
         {pull && (
           <span className="pr-state" data-status={pull.state}>

@@ -198,7 +198,7 @@ function ProjectShellSession({ task, token, pane, enabled, onLayout, busy, chang
 }): React.JSX.Element {
   const [editing, setEditing] = useState(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? shellZoomKey + ".mobile" : shellZoomKey, 100);
-  const zoomControls = <TerminalZoomControls zoom={zoom} setZoom={setZoom} shell />;
+  const zoomControls = <TerminalZoomControls zoom={zoom} setZoom={setZoom} target="Shell" />;
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
   const { containerRef, connectionRef, status, cwd, error, isAtBottom, clipboardState } = useTerminalSession({
     task, token, channel: "shell", paneId: enabled ? pane.id : undefined, onLayout, fontSize: 13 * zoom / 100, linkHandler,

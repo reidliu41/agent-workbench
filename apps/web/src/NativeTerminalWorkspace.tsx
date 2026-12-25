@@ -25,6 +25,7 @@ import { agentCommands } from "./terminalShortcuts";
 import { supportsModelPreview, type AgentMenu, type MenuAction, type ModelMenu } from "./terminalMenus";
 
 import { takePrompt, useLinkedPulls } from "./pulls/session";
+import { PullZoom } from "./pulls/PullZoom";
 import { linkPull, type Api } from "./pulls/api";
 const PullDetail = React.lazy(() => import("./pulls/Detail").then(m=>({default:m.Detail})));
 const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
@@ -467,6 +468,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
       {panel === "PR" && pull && <aside aria-label="PR" className="native-project-terminal pr-side">
         <div className="pr-side-tools">
           <button className="secondary compact-button" onClick={toggleSide}>‹ Agent CLI</button>
+          <PullZoom />
           <button className="secondary compact-button" onClick={async ()=>{
             try {
               await linkPull(api,{repo:pull.repo,number:pull.number,backendId:task.backendId,sessionId:task.agentSessionId ?? task.id,unlink:true});

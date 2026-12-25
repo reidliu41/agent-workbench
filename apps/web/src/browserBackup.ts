@@ -3,7 +3,7 @@ import { openLibrary } from "./learn/libraryDb";
 // Explicitly exclude login tokens, unsent terminal input and unrelated sites' data.
 const preferences = new Set([
   "agent-workbench.new-session.tab", "agent-workbench.new-session.right",
-  "agent-workbench.favorite-folders.v1", "agent-workbench.terminal-zoom", "agent-workbench.shell-zoom",
+  "agent-workbench.favorite-folders.v1", "agent-workbench.terminal-zoom", "agent-workbench.shell-zoom", "agent-workbench.pr-zoom",
   "agent-workbench.session-summary-expanded", "agent-workbench.project-terminal-width",
   "agent-workbench-native-backend", "agent-workbench.approvals.codex.v2", "agent-workbench.voice.codex.v1",
 ]);

@@ -198,11 +198,12 @@ try {
   console.log("Cached 100 visible incl. leaving and reopening PR (ms)", elapsed(time));
   assert.equal(calls.length, before);
   async function lookup(value) {
-    await click("+ Open PR");
-    await page.locator("dialog input").fill(value);
+    await click("Find PR");
+    const dialog = page.getByRole("dialog", { name: "Find PR" });
+    await dialog.getByLabel("PR number or URL").fill(value);
     const start = performance.now();
     const response = page.waitForResponse((r) => r.url().includes("/api/pr/lookup?"));
-    await click("Open");
+    await dialog.getByRole("button", { name: "Find PR" }).click();
     const row = await (await response).json();
     assert.deepEqual(Object.keys(row).sort(), ["number", "repo", "title"]);
     await page.locator("dialog").waitFor({ state: "hidden" });
@@ -228,6 +229,8 @@ try {
     console.log("PR body / revalidation (ms)", body, elapsed(start));
   };
   const width = (loc) => page.locator(loc).evaluate((el) => el.getBoundingClientRect().width);
+  const font = (loc) => page.locator(loc).first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const zoom = page.getByLabel("PR zoom percentage");
   assert.equal(await width(".pr-index"), await width(".pr-body"));
   await show();
   assert.equal(calls.length - lookups, 1);
@@ -243,6 +246,14 @@ try {
   assert.equal(await width(".pr-index"), startWidth);
   if (!live) {
     const detail = page.locator(".pr-detail");
+    const reading = [".pr-list span", ".pr-list code", ".pr-summary h2", ".pr-summary small", ".pr-content .notes-preview"];
+    const sizes = await Promise.all(reading.map(font));
+    assert.equal(await zoom.textContent(), "100%");
+    await click("PR zoom in");
+    assert.equal(await zoom.textContent(), "110%");
+    for (const [i, selector] of reading.entries()) assert.ok((await font(selector)) > sizes[i], selector);
+    assert.equal(await width(".pr-index"), startWidth);
+    assert.equal(calls.length - lookups, 1, "text zoom does not refetch the PR");
     const bounds = await detail.boundingBox();
     await page.mouse.move(bounds.x + 90, bounds.y + bounds.height - 75);
     await page.mouse.wheel(0, 500);
@@ -290,6 +301,11 @@ try {
     await click("Unified");
     assert.equal(await lines.count(), 5);
     await click("Split");
+    const codeSize = await font(".pr-line span:last-child");
+    await click("PR zoom in");
+    assert.equal(await zoom.textContent(), "120%");
+    assert.ok((await font(".pr-line span:last-child")) > codeSize);
+    assert.equal(await lines.count(), 4, "zoom preserves the open split diff");
   }
   assert.equal(calls.length, stable);
   if (process.env.AW_PR_PREVIEW)
@@ -316,6 +332,12 @@ try {
     await page.locator(".pr-session-links button").click();
     await page.locator(".pr-side .pr-summary").waitFor();
     await page.locator(".pr-progress").waitFor({ state: "hidden" });
+    assert.equal(await zoom.textContent(), "120%");
+    const terminalZoom = page.getByLabel("Terminal zoom percentage");
+    const initialTerminalZoom = await terminalZoom.textContent();
+    await click("PR zoom out");
+    assert.equal(await zoom.textContent(), "110%");
+    assert.equal(await terminalZoom.textContent(), initialTerminalZoom);
     await click("Unlink PR");
     await page.locator(".pr-session-links button").waitFor({ state: "hidden" });
     await page.locator(".session-actions-button").first().click();
@@ -326,6 +348,7 @@ try {
     const beforeRefresh = calls.length;
     await click("PR");
     await rows.nth(99).waitFor();
+    assert.equal(await zoom.textContent(), "110%", "side pane and workspace share a saved PR zoom");
     assert.equal(calls.length, beforeRefresh);
     await lookup(String(number));
     version++;
@@ -377,11 +400,32 @@ try {
     const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await phone.goto(base + "/mobile/?token=" + token + "&view=prs");
     await phone.locator(".pr-list>div").first().waitFor();
+    await phone.getByRole("button", { name: "PR zoom in" }).tap();
+    await phone.reload();
+    await phone.getByText("110%", { exact: true }).waitFor();
     await phone.locator(".pr-list>div button").nth(1).click();
     await phone.locator(".pr-summary h2").waitFor();
     await phone.locator(".pr-progress").waitFor({ state: "hidden" });
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     if (process.env.AW_PR_PREVIEW) await phone.screenshot({ path: join(tmpdir(), "aw-pr-mobile.png") });
+    await phone.setViewportSize({ width: 320, height: 640 });
+    const enlarge = phone.getByRole("button", { name: "PR zoom in" });
+    const reduce = phone.getByRole("button", { name: "PR zoom out" });
+    const beforeZoom = calls.length;
+    for (let i = 0; i < 9; i++) await enlarge.tap();
+    assert.equal(await enlarge.isDisabled(), true);
+    assert.equal(await phone.getByLabel("PR zoom percentage").textContent(), "200%");
+    assert.equal(calls.length, beforeZoom);
+    await phone.getByRole("button", { name: "Files", exact: true }).tap();
+    await phone.locator(".pr-file summary").first().tap();
+    await phone.getByRole("button", { name: "Split", exact: true }).tap();
+    await phone.locator('.pr-patch[data-split="true"]').waitFor();
+    assert.ok(await phone.locator(".pr-detail").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert.ok(await phone.locator(".pr-patch").evaluate((el) => el.scrollWidth > el.clientWidth));
+    assert.ok(await phone.locator(".pr-top").evaluate((el) => el.clientHeight < 60), "keep the sticky header compact");
+    for (let i = 0; i < 12; i++) await reduce.tap();
+    assert.equal(await reduce.isDisabled(), true);
+    assert.equal(await phone.getByLabel("PR zoom percentage").textContent(), "80%");
     await phone.close();
     offline = true;
     const limited = await api("/api/pr/detail?live=1&repo=" + repo + "&number=" + number);
