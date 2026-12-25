@@ -11,7 +11,7 @@ Use this skill only for visual evidence the user requested. Follow the user's ta
 
 - Confirm the intended local development URL from the project or user. Ask if ambiguous. Use a safe fixture and sample data. Never capture a real private session, login screen, credentials, tokens, unrelated tabs or a desktop.
 - The viewer uses a fresh browser. Use a local preview on localhost, 127.0.0.1 or [::1]. Do not expose a public port, bypass authentication, change security settings or restart the user's service.
-- Run in the current AW terminal environment. Keep the inherited session identity. If the CLI cannot access the browser or storage, explain the error. Do not silently fall back to a different tool or upload results.
+- Run in the current AW terminal environment. Keep the inherited session identity and profile. If the CLI cannot access the browser or storage, explain the error. Do not silently fall back to a different tool or upload results.
 
 ## Produce evidence
 

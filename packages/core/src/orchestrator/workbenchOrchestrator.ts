@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { access, appendFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { constants } from "node:fs";
+import { access, appendFile, lstat, mkdir, open, readFile, readdir, realpath, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import { defaultMixSettings, populateSessionBoard } from "@agent-workbench/protocol";
+import { populateSessionBoard } from "@agent-workbench/protocol";
+import { prepareSessionDirectory } from "../security/sessionDirectory.js";
+import { sanitizedChildEnv } from "../security/token.js";
 import type {
   AgentContextStatus,
   AgentEvent,
@@ -13,7 +17,9 @@ import type {
   ApplyPreflight,
   ApprovalDecision,
   BackendStatus,
+  BrainstormParticipant,
   BrainstormParticipantId,
+  BrainstormSessionConfig,
   CommitProjectRequest,
   CreateBranchRequest,
   CreateBranchResponse,
@@ -35,9 +41,7 @@ import type {
   DeleteNativeCliSessionResponse,
   NativeCliSession,
   SessionCustomization,
-  LaunchOptions,
   UpdateSessionCustomizationRequest,
-  MixSettings,
   MoveSessionBoardRequest,
   SessionBoardState,
   OpenNativeCliSessionRequest,
@@ -70,7 +74,6 @@ import type {
   UploadSessionImageRequest,
   UploadSessionImageResponse,
 } from "@agent-workbench/protocol";
-import { MixRooms } from "../mix/mixRooms.js";
 import { EventBus } from "../events/eventBus.js";
 import { GitClient } from "../git/gitClient.js";
 import {
@@ -87,11 +90,9 @@ import {
   listCodexProjectSessions,
 } from "../integrations/codexSessions.js";
 import { deleteNativeCodexThread, listNativeCodexThreads, readNativeCodexThread, startNativeCodexThread } from "../integrations/codexRpc.js";
-import { prepareLaunch } from "../integrations/sessionLaunch.js";
-import { codexModels } from "../mix/mixModels.js";
-import { hasProxy } from "../mix/mixNetwork.js";
 import { listNativeCodexQuestions } from "../integrations/codexQuestions.js";
-import { deleteOpenCodeSession, findOpenCodeSession, listOpenCodeSessions, listOpenCodeSessionQuestions } from "../integrations/opencodeSessions.js";
+import { deleteHermesSession, findHermesSession, HERMES_SESSION_ID, listHermesSessions, validateHermesProfile } from "../integrations/hermesSessions.js";
+import { deleteOpenCodeSession, findOpenCodeSession, listOpenCodeSessions, listOpenCodeSessionQuestions, OPENCODE_SESSION_ID } from "../integrations/opencodeSessions.js";
 import {
   bridgeGeminiSessionToWorktree,
   listGeminiProjectSessionCandidates,
@@ -102,6 +103,31 @@ import {
   listQwenProjectSessions,
 } from "../integrations/qwenSessions.js";
 import type { WorkbenchStore } from "../storage/localStore.js";
+
+const NATIVE_SESSION_UUID = /^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
+const UUID_SESSION_BACKENDS = new Set(["codex", "claude", "gemini", "gemini-acp", "qwen", "copilot"]);
+
+export function validateAgentSessionId(backendId: string | undefined, agentSessionId: unknown): void {
+  if (agentSessionId === undefined) return;
+  const backend = backendId ?? "gemini-acp";
+  const valid = typeof agentSessionId === "string" &&
+    agentSessionId.trim().length > 0 &&
+    !agentSessionId.startsWith("-") &&
+    (backend === "opencode" ? OPENCODE_SESSION_ID.test(agentSessionId) :
+      backend === "hermes" ? HERMES_SESSION_ID.test(agentSessionId) :
+        UUID_SESSION_BACKENDS.has(backend) ? NATIVE_SESSION_UUID.test(agentSessionId) : !/[\s\x00-\x1f\x7f]/.test(agentSessionId));
+  if (!valid) {
+    throw Object.assign(new Error("Invalid agentSessionId."), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  }
+}
+
+function validateBoardSessionId(backendId: string | undefined, agentSessionId: unknown): void {
+  if (typeof agentSessionId !== "string" || /[\\/]/.test(agentSessionId) || agentSessionId === "." || agentSessionId === "..") {
+    throw Object.assign(new Error("Invalid agentSessionId."), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" });
+  }
+  if (NATIVE_SESSION_UUID.test(agentSessionId)) return;
+  validateAgentSessionId(backendId, agentSessionId);
+}
 
 export interface AgentBackend {
   id: string;
@@ -146,16 +172,21 @@ export interface WorkbenchOptions {
   git: GitClient;
   eventBus: EventBus;
   backends: AgentBackend[];
-  mixProxy?: NodeJS.ProcessEnv;
   worktreeRoot?: string;
 }
 
 interface QueuedTurn {
+  brainstormParticipants?: BrainstormParticipantId[];
   prompt: string;
   queuedAt: string;
 }
 
-const MIX_BACKEND_ID = "brainstorm-mix";
+const BRAINSTORM_BACKEND_ID = "brainstorm-mix";
+const BRAINSTORM_TIMEOUT_MS = Number.parseInt(process.env.AGENT_WORKBENCH_BRAINSTORM_TIMEOUT_MS ?? "180000", 10);
+const MAX_SESSION_FILE_BYTES = 5 * 1024 * 1024;
+const SESSION_FILE_READ_CHUNK_BYTES = 64 * 1024;
+const SESSION_FILE_TEXT_PREFIX_BYTES = 8 * 1024;
+
 export class WorkbenchOrchestrator {
   private readonly activeTurns = new Map<string, string>();
   private readonly activeTerminals = new Map<string, { command: string; cwd: string; startedAt: string }>();
@@ -165,10 +196,7 @@ export class WorkbenchOrchestrator {
   private readonly nativeOpenings = new Map<string, Promise<Task>>();
   private readonly worktreeRoot: string;
 
-  readonly mix: MixRooms;
-
   constructor(private readonly options: WorkbenchOptions) {
-    this.mix = new MixRooms(options.store, options.mixProxy);
     for (const backend of options.backends) {
       this.backends.set(backend.id, backend);
     }
@@ -297,6 +325,57 @@ export class WorkbenchOrchestrator {
         }).map(decorate),
       };
     }
+    if (backendId === "hermes") {
+      const native = await listHermesSessions();
+      const key = (id: string, profile?: string) => `${profile ?? ""}:${id}`;
+      const byId = new Map(tasks
+        .filter((task) => task.backendId === backendId && task.agentSessionId)
+        .map((task) => [key(task.agentSessionId!, task.agentSessionProfile), task]));
+      for (const session of native) {
+        const task = byId.get(key(session.id, session.profile));
+        if (task?.agentSessionResumeMode === "new") {
+          const updated = await this.updateTask({ ...task, agentSessionResumeMode: "resume", agentContextStatus: "resumed" });
+          byId.set(key(session.id, session.profile), updated);
+        }
+      }
+      const sessions: NativeCliSession[] = native.map((session) => ({
+        backendId,
+        backendName: "Mad Hermes",
+        id: session.id,
+        cwd: session.cwd,
+        displayName: session.displayName,
+        firstUserMessage: session.firstUserMessage,
+        startTime: session.startTime,
+        lastUpdated: session.lastUpdated,
+        messageCount: session.messageCount,
+        profile: session.profile,
+        taskId: byId.get(key(session.id, session.profile))?.id,
+      }));
+      const present = new Set(sessions.map((session) => key(session.id, session.profile)));
+      for (const task of tasks) {
+        const id = task.agentSessionId ?? task.id;
+        if (task.backendId === backendId && !present.has(key(id, task.agentSessionProfile)) &&
+          (task.workspaceKind !== "native" || task.agentSessionResumeMode === "new")) {
+          sessions.push({
+            backendId,
+            backendName: "Mad Hermes",
+            id,
+            cwd: task.worktreePath ?? process.cwd(),
+            displayName: task.title,
+            firstUserMessage: task.prompt,
+            startTime: task.createdAt,
+            lastUpdated: task.updatedAt,
+            messageCount: 0,
+            profile: task.agentSessionProfile,
+            taskId: task.id,
+          });
+        }
+      }
+      return {
+        defaultCwd: process.cwd(),
+        sessions: sessions.sort((left, right) => Date.parse(right.lastUpdated) - Date.parse(left.lastUpdated)).map(decorate),
+      };
+    }
     if (backendId === "claude" || backendId === "opencode") {
       const backendName = backendId === "opencode" ? "OpenCode" : "Claude Code";
       const native = backendId === "opencode" ? await listOpenCodeSessions(refresh) : await listClaudeSessions(refresh);
@@ -322,66 +401,41 @@ export class WorkbenchOrchestrator {
       }
       return { defaultCwd: process.cwd(), sessions: sessions.sort((a, b) => Date.parse(b.lastUpdated) - Date.parse(a.lastUpdated)).map(decorate) };
     }
-    const groups = backendId === MIX_BACKEND_ID && tasks.some(task => task.backendId === backendId) ? this.mix.catalog() : undefined;
-    const projects = groups ? new Map((await this.options.store.listProjects()).map(p => [p.id, p.path])) : undefined;
-    const sessions = tasks.filter((task) => task.backendId === backendId).map((task): NativeCliSession => ({
-      backendId: task.backendId as NativeCliSession["backendId"],
-      backendName: this.backends.get(task.backendId)?.name ?? "Mix",
-      id: task.agentSessionId ?? task.id,
-      cwd: task.worktreePath ?? projects?.get(task.projectId) ?? process.cwd(),
-      displayName: task.title,
-      firstUserMessage: task.prompt,
-      startTime: task.createdAt,
-      lastUpdated: groups?.get(task.id)?.updated ?? task.updatedAt,
-      messageCount: groups?.get(task.id)?.count ?? 0,
-      taskId: task.id,
-    })).map(decorate);
-    if (groups) sessions.sort((a, b) => Date.parse(b.lastUpdated) - Date.parse(a.lastUpdated));
-    return { defaultCwd: process.cwd(), sessions };
-  }
-
-  private async launchSettings(backend: string, id?: string): Promise<Pick<LaunchOptions, "launch" | "fromMix"> & { name?: string }> {
-    const customization = id ? (await this.options.store.getSessionCustomizations(backend))[id] : undefined;
-    const name = customization?.name;
-    const saved = id ? customization?.launch
-      : await this.options.store.getLaunchDefault(backend);
-    // Older Claude preferences may include a provider-specific override.
-    if (saved) return { name, launch: backend === "claude" ? { network: saved.network } : saved };
-    if (id && (backend === "codex" || backend === "claude")) {
-      const member = this.mix.sessionMember(backend, id);
-      if (member) return { name, fromMix: true, launch: { network: member.network ?? "auto", model: member.codexModel } };
-    }
-    return { name, launch: { network: "auto" } };
-  }
-
-  async launchOptions(backend: string, id?: string): Promise<LaunchOptions> {
-    const { name: _name, ...settings } = await this.launchSettings(backend, id);
     return {
-      ...settings,
-      proxyAvailable: hasProxy(process.env) || hasProxy(this.options.mixProxy ?? {}),
-      codexModels: backend === "codex" ? await codexModels() : [],
+      defaultCwd: process.cwd(),
+      sessions: tasks.filter((task) => task.backendId === backendId).map((task): NativeCliSession => ({
+        backendId: task.backendId as NativeCliBackendId,
+        backendName: this.backends.get(task.backendId)?.name ?? "Brainstorm Mix",
+        id: task.agentSessionId ?? task.id,
+        cwd: task.worktreePath ?? process.cwd(),
+        displayName: task.title,
+        firstUserMessage: task.prompt,
+        startTime: task.createdAt,
+        lastUpdated: task.updatedAt,
+        messageCount: 0,
+        taskId: task.id,
+      })).map(decorate),
     };
   }
 
-  async nativeLaunch(backend: string, id: string) {
-    const { launch, name } = await this.launchSettings(backend, id);
-    return { ...prepareLaunch(backend, launch, this.options.mixProxy), name };
-  }
-
   async openNativeSession(input: OpenNativeCliSessionRequest): Promise<Task> {
-    if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") throw new Error("Invalid session folder creation flag.");
-    if (input.createCwd && (input.sessionId !== undefined || input.taskId !== undefined || !input.cwd || !isAbsolute(input.cwd))) {
-      throw new Error("Invalid session folder creation request.");
+    if (input.profile !== undefined && input.backendId !== "hermes") {
+      throw Object.assign(new Error("Native profiles are only supported for Mad Hermes sessions."), { statusCode: 400 });
     }
-    if (input.saveDefault !== undefined && (typeof input.saveDefault !== "boolean" || !input.launch)) throw new Error("Invalid session default.");
-    if (input.launch !== undefined && (input.sessionId || input.taskId || input.backendId === MIX_BACKEND_ID)) throw new Error("Invalid launch options for an existing session or Mix.");
+    if (input.backendId === "hermes") validateHermesProfile(input.profile);
+    if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") {
+      throw Object.assign(new Error("Invalid session folder creation flag."), { code: "INVALID_PATH", statusCode: 400 });
+    }
+    if (input.createCwd && (input.sessionId !== undefined || input.taskId !== undefined || !input.cwd)) {
+      throw Object.assign(new Error("Folder creation is only available for a new session with an absolute path."), { code: "INVALID_PATH", statusCode: 400 });
+    }
     if (input.taskId) {
       const task = await this.options.store.getTask(input.taskId);
       if (!task || task.backendId !== input.backendId) throw new Error("Session not found.");
       return task;
     }
     if (!input.sessionId) return this.openNativeSessionWorkspace(input);
-    const key = `${input.backendId}:${input.sessionId}`;
+    const key = `${input.backendId}:${input.profile ?? ""}:${input.sessionId}`;
     const existing = this.nativeOpenings.get(key);
     if (existing) return existing;
     const opening = this.openNativeSessionWorkspace(input).finally(() => this.nativeOpenings.delete(key));
@@ -391,58 +445,48 @@ export class WorkbenchOrchestrator {
 
   private async openNativeSessionWorkspace(input: OpenNativeCliSessionRequest): Promise<Task> {
     const backendId = input.backendId;
-    if (backendId !== MIX_BACKEND_ID && !this.backends.has(backendId)) throw new Error("Backend not found.");
-    const settings = !input.sessionId && ["codex", "claude", "opencode"].includes(backendId)
-      ? prepareLaunch(backendId, input.launch === undefined ? (await this.launchSettings(backendId)).launch : input.launch, this.options.mixProxy)
-      : undefined;
+    if (backendId !== BRAINSTORM_BACKEND_ID && !this.backends.has(backendId)) throw new Error("Backend not found.");
+    validateAgentSessionId(backendId, input.sessionId);
+    const saved = input.sessionId ? (await this.options.store.listTasks()).find((task) =>
+      task.backendId === backendId && task.agentSessionId === input.sessionId &&
+      (backendId !== "hermes" || task.agentSessionProfile === input.profile)) : undefined;
     const native = backendId === "codex" && input.sessionId ? await readNativeCodexThread(input.sessionId) : undefined;
     const claude = backendId === "claude" && input.sessionId ? await findClaudeSession(input.sessionId) : undefined;
     const opencode = backendId === "opencode" && input.sessionId ? findOpenCodeSession(input.sessionId) : undefined;
-    const saved = input.sessionId ? (await this.options.store.listTasks()).find((task) => task.backendId === backendId && task.agentSessionId === input.sessionId) : undefined;
+    const hermes = backendId === "hermes" && input.sessionId ? findHermesSession(input.sessionId, input.profile) : undefined;
     if (backendId === "claude" && input.sessionId && !claude && saved?.agentSessionResumeMode !== "new") throw new Error("Claude session not found. Refresh the session list.");
     if (backendId === "opencode" && input.sessionId && !opencode && saved?.agentSessionResumeMode !== "new") throw new Error("OpenCode session not found. Refresh the session list.");
-    const cwd = resolve(native?.cwd ?? claude?.cwd ?? opencode?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
-    if (input.createCwd) {
-      try {
-        await mkdir(cwd, { recursive: true });
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        const denied = code === "EACCES" || code === "EPERM" || code === "EROFS";
-        const reason = denied ? "Choose a writable location." : code === "EEXIST" || code === "ENOTDIR"
-          ? "A file is in the way. Choose a different folder." : "Check the folder path.";
-        throw Object.assign(new Error(`Cannot create folder ${cwd}. ${reason}`), {
-          code: "SESSION_FOLDER_ERROR", statusCode: denied ? 403 : 400,
-        });
-      }
-    }
+    if (backendId === "hermes" && input.sessionId && !hermes && saved?.agentSessionResumeMode !== "new") throw new Error("Mad Hermes session not found. Refresh the session list.");
+    const cwd = input.createCwd
+      ? await prepareSessionDirectory(input.cwd, true)
+      : resolve(native?.cwd ?? claude?.cwd ?? opencode?.cwd ?? hermes?.cwd ?? saved?.worktreePath ?? input.cwd ?? process.cwd());
     if (!(await stat(cwd)).isDirectory()) throw new Error(`Session directory is not a directory: ${cwd}`);
     const projects = await this.options.store.listProjects();
     const now = new Date().toISOString();
     const project = projects.find((item) => resolve(item.path) === cwd) ?? await this.options.store.upsertProject({
       id: randomUUID(), name: basename(cwd) || cwd, path: cwd, createdAt: now, updatedAt: now,
     });
-    if (backendId === MIX_BACKEND_ID) {
-      return this.createMix(project, { backendId, projectId: project.id, title: input.title }, input.mix);
+    if (backendId === BRAINSTORM_BACKEND_ID) {
+      return this.createBrainstormSession(project, { backendId, projectId: project.id, title: "New discussion" });
     }
-    const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd, settings?.env, settings?.launch.model) : undefined;
+    const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd) : undefined;
     const existing = saved ?? (thread ? (await this.options.store.listTasks()).find((task) => task.backendId === "codex" && task.agentSessionId === thread.id) : undefined);
-    const agentSessionId = thread?.id ?? claude?.id ?? opencode?.id ?? existing?.agentSessionId ?? (backendId === "opencode" ? `ses_${randomUUID().replaceAll("-", "")}` : usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
-    if (settings && agentSessionId && (input.saveDefault || settings.launch.network !== "auto" || settings.launch.model)) {
-      await this.options.store.updateSessionCustomization({ backendId, sessionId: agentSessionId, launch: settings.launch, saveDefault: input.saveDefault });
-    }
+    const agentSessionId = thread?.id ?? claude?.id ?? opencode?.id ?? hermes?.id ?? existing?.agentSessionId ??
+      (backendId === "opencode" ? `ses_${randomUUID().replaceAll("-", "")}` : backendId === "hermes" || usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
     return this.updateTask({
       ...existing,
       id: existing?.id ?? randomUUID(),
       projectId: project.id,
       backendId,
-      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || claude?.displayName || opencode?.displayName || existing?.title || "New session",
+      title: thread?.name?.trim() || thread?.preview.trim().slice(0, 180) || claude?.displayName || opencode?.displayName || hermes?.displayName || existing?.title || "New session",
       prompt: existing?.prompt ?? "",
       status: existing?.status === "running" && this.activeTerminals.has(existing.id) ? "running" : "created",
       agentSessionId,
+      agentSessionProfile: backendId === "hermes" ? hermes?.profile ?? existing?.agentSessionProfile ?? input.profile : undefined,
       agentSessionKind: agentSessionId ? "native-cli" : undefined,
       agentSessionOrigin: existing?.agentSessionOrigin ?? (input.sessionId ? "imported" : "new"),
-      agentSessionResumeMode: thread || claude || opencode ? "resume" : existing?.agentSessionResumeMode ?? "new",
-      agentContextStatus: thread || claude || opencode ? "resumed" : "new_process",
+      agentSessionResumeMode: thread || claude || opencode || hermes ? "resume" : existing?.agentSessionResumeMode ?? "new",
+      agentContextStatus: thread || claude || opencode || hermes ? "resumed" : "new_process",
       workspaceKind: "native",
       worktreePath: cwd,
       baseBranch: undefined,
@@ -658,7 +702,13 @@ export class WorkbenchOrchestrator {
     const now = new Date().toISOString();
     const id = randomUUID();
     const worktreeBranch = `agent-workbench/${id}`;
-    const worktreePath = join(this.worktreeRoot, project.name, id);
+    const worktreePath = join(this.worktreeRoot, sanitizePathSegment(project.name), id);
+    if (!isInsideDirectory(resolve(this.worktreeRoot), resolve(worktreePath))) {
+      throw Object.assign(new Error("Worktree path escapes the configured worktree root."), {
+        statusCode: 403,
+        code: "PATH_ESCAPE",
+      });
+    }
 
     const baseBranch = input.baseBranch ?? (await this.options.git.currentBranch(project.path).catch(() => project.defaultBranch));
     await this.options.git.createWorktree(project.path, worktreePath, worktreeBranch, baseBranch ?? project.defaultBranch);
@@ -695,8 +745,9 @@ export class WorkbenchOrchestrator {
     }
 
     const backendId = input.backendId ?? "gemini-acp";
-    if (backendId === MIX_BACKEND_ID) {
-      return this.createMix(project, input);
+    validateAgentSessionId(backendId, input.agentSessionId);
+    if (backendId === BRAINSTORM_BACKEND_ID) {
+      return this.createBrainstormSession(project, input);
     }
     const backend = this.backends.get(backendId);
     if (!backend) {
@@ -720,7 +771,13 @@ export class WorkbenchOrchestrator {
 
     const now = new Date().toISOString();
     const id = randomUUID();
-    const worktreePath = join(this.worktreeRoot, project.name, id);
+    const worktreePath = join(this.worktreeRoot, sanitizePathSegment(project.name), id);
+    if (!isInsideDirectory(resolve(this.worktreeRoot), resolve(worktreePath))) {
+      throw Object.assign(new Error("Worktree path escapes the configured worktree root."), {
+        statusCode: 403,
+        code: "PATH_ESCAPE",
+      });
+    }
     const workingBranch = normalizeBranchName(input.workingBranch) || defaultSessionBranchName(id);
     if (await this.options.git.branchExists(project.path, workingBranch)) {
       throw new Error(`Branch already exists: ${workingBranch}. Choose a new session branch name.`);
@@ -769,22 +826,59 @@ export class WorkbenchOrchestrator {
     return running;
   }
 
-  private async createMix(project: Project, input: CreateSessionRequest, settings?: MixSettings): Promise<Task> {
+  private async createBrainstormSession(project: Project, input: CreateSessionRequest): Promise<Task> {
     const now = new Date().toISOString();
-    const task: Task = {
-      id: randomUUID(), projectId: project.id, backendId: MIX_BACKEND_ID,
-      title: input.title?.trim().slice(0, 200) || "New Mix", prompt: "", status: "created",
-      createdAt: now, updatedAt: now,
+    const id = randomUUID();
+    const transcriptDir = join(homedir(), ".agent-workbench", "brainstorm", id);
+    const transcriptPath = join(transcriptDir, "transcript.md");
+    await mkdir(transcriptDir, { recursive: true });
+    await writeFile(
+      transcriptPath,
+      [
+        `# ${input.title?.trim() || "Brainstorm Mix"}`,
+        "",
+        `- Session ID: \`${id}\``,
+        `- Project: ${project.name}`,
+        `- Project path: \`${project.path}\``,
+        `- Created: ${now}`,
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    let task: Task = {
+      id,
+      projectId: project.id,
+      backendId: BRAINSTORM_BACKEND_ID,
+      title: input.title?.trim() || "Brainstorm Mix",
+      prompt: "",
+      status: "created",
+      agentContextStatus: "live",
+      brainstorm: {
+        contextPolicy: "project_overview",
+        participants: createBrainstormParticipants(input.brainstormParticipants),
+        roundCount: 0,
+        topic: input.brainstormTopic?.trim() || undefined,
+        transcriptPath,
+      },
+      createdAt: now,
+      updatedAt: now,
     };
-    if (!settings && input.brainstormParticipants?.length) {
-      settings = defaultMixSettings();
-      settings.members = settings.members.filter(member => input.brainstormParticipants!.includes(member.backend));
-    }
-    const topic = input.brainstormTopic?.trim();
-    this.mix.create(task, project.path, settings, topic ? [
-      { type: "user.message", taskId: task.id, timestamp: now, text: topic },
-    ] : []);
-    return this.updateTask(task);
+
+    task = await this.options.store.upsertTask(task);
+    this.options.eventBus.publishTask(task);
+    await this.emitAction(
+      task.id,
+      "context",
+      "completed",
+      "Brainstorm Mix session ready.",
+      "This session reads project context and asks selected CLI agents for opinions. It does not write files, run delivery, or apply changes.",
+      {
+        participantIds: task.brainstorm?.participants.filter((participant) => participant.enabled).map((participant) => participant.id) ?? [],
+        transcriptPath,
+      },
+    );
+    return task;
   }
 
   async listProjectGeminiSessions(projectId: string): Promise<GeminiProjectSession[]> {
@@ -819,9 +913,11 @@ export class WorkbenchOrchestrator {
     if (!project) {
       throw new Error("Project not found.");
     }
-    const backendIds: NativeCliBackendId[] = backendId ? [backendId] : ["gemini-acp", "codex", "claude", "opencode", "qwen", "copilot"];
+    const backendIds: NativeCliBackendId[] = backendId ? [backendId] : ["gemini-acp", "codex", "claude", "opencode", "hermes", "qwen", "copilot"];
     const groups = await Promise.all(
       backendIds.map(async (id) => {
+        if (id === "hermes") return (await listHermesSessions()).filter((session) => resolve(session.cwd) === resolve(project.path))
+          .map((session): NativeCliProjectSession => ({ ...session, backendId: "hermes", backendName: "Mad Hermes" }));
         if (id === "opencode") return (await listOpenCodeSessions()).filter((session) => resolve(session.cwd) === resolve(project.path))
           .map((session): NativeCliProjectSession => ({ ...session, backendId: "opencode", backendName: "OpenCode" }));
         if (id === "gemini-acp") {
@@ -896,6 +992,7 @@ export class WorkbenchOrchestrator {
       throw new Error(`${nativeCliBackendName(backendId)} session not found: ${sessionId}`);
     }
     if (backendId === "opencode") return this.openNativeSession({ backendId, sessionId });
+    if (backendId === "hermes") return this.openNativeSession({ backendId, sessionId, profile: nativeSession.profile });
     return this.createSession({
       agentSessionId: nativeSession.id,
       backendId,
@@ -915,10 +1012,8 @@ export class WorkbenchOrchestrator {
     if (!task) {
       throw new Error("Task not found.");
     }
-    if (task.backendId === MIX_BACKEND_ID) {
-      await this.mix.open(task.id);
-      this.mix.action(task.id, { type: "message", text: trimmed, targets: options.brainstormParticipants });
-      return task;
+    if (task.backendId === BRAINSTORM_BACKEND_ID) {
+      return this.sendBrainstormMessage(task, trimmed, options.brainstormParticipants);
     }
     if (!task.worktreePath) {
       throw new Error("Task has no worktree.");
@@ -964,6 +1059,227 @@ export class WorkbenchOrchestrator {
     }
 
     return this.startPromptTurn(sessionBackend, task, project, task.worktreePath, trimmed, true);
+  }
+
+  private async sendBrainstormMessage(task: Task, prompt: string, brainstormParticipants?: BrainstormParticipantId[]): Promise<Task> {
+    const projects = await this.options.store.listProjects();
+    const project = projects.find((item) => item.id === task.projectId);
+    if (!project) {
+      throw new Error("Project not found.");
+    }
+
+    if (this.activeTurns.has(task.id)) {
+      const queuedAt = new Date().toISOString();
+      const queue = this.queuedTurns.get(task.id) ?? [];
+      queue.push({ brainstormParticipants, prompt, queuedAt });
+      this.queuedTurns.set(task.id, queue);
+      const updated = await this.updateTask({
+        ...task,
+        completedAt: undefined,
+        prompt,
+        status: "running",
+        updatedAt: queuedAt,
+      });
+      await this.emit({ type: "user.message", taskId: task.id, text: prompt, timestamp: queuedAt });
+      await this.emitAction(
+        task.id,
+        "enqueue",
+        "completed",
+        "Queued brainstorm prompt.",
+        `${queue.length} pending prompt${queue.length === 1 ? "" : "s"} will run after the current round.`,
+        {
+          pending: queue.length,
+          queuedAt,
+        },
+      );
+      return updated;
+    }
+
+    return this.startBrainstormRound(task, project, prompt, true, brainstormParticipants);
+  }
+
+  private async startBrainstormRound(task: Task, project: Project, prompt: string, emitUserMessage: boolean, brainstormParticipants?: BrainstormParticipantId[]): Promise<Task> {
+    const turnId = randomUUID();
+    this.activeTurns.set(task.id, turnId);
+    const running = await this.updateTask({
+      ...task,
+      completedAt: undefined,
+      prompt,
+      status: "running",
+      updatedAt: new Date().toISOString(),
+    });
+    if (emitUserMessage) {
+      await this.emit({ type: "user.message", taskId: task.id, text: prompt, timestamp: new Date().toISOString() });
+    }
+    void this.processBrainstormRound(running, project, prompt, turnId, brainstormParticipants).catch(() => undefined);
+    return running;
+  }
+
+  private async processBrainstormRound(task: Task, project: Project, prompt: string, turnId: string, participantIds?: BrainstormParticipantId[]): Promise<void> {
+    try {
+      const roundId = randomUUID();
+      const participants = selectBrainstormParticipants(task.brainstorm?.participants, participantIds);
+      if (participants.length === 0) {
+        throw new Error("Brainstorm Mix needs at least one participant.");
+      }
+      const context = await this.buildBrainstormProjectContext(project);
+      if (!this.isActiveTurn(task.id, turnId)) {
+        return;
+      }
+      const contextSummary = context.split("\n").slice(0, 12).join("\n");
+      const startedAt = new Date().toISOString();
+      await this.emit({
+        type: "brainstorm.round.started",
+        taskId: task.id,
+        roundId,
+        prompt,
+        participants,
+        contextSummary,
+        timestamp: startedAt,
+      });
+
+      const responses: Array<{ content?: string; error?: string; participant: BrainstormParticipant; status: "completed" | "failed" }> = [];
+      for (const participant of participants.sort((left, right) => left.order - right.order)) {
+        if (!this.isActiveTurn(task.id, turnId)) {
+          return;
+        }
+        await this.emit({
+          type: "brainstorm.agent.started",
+          taskId: task.id,
+          roundId,
+          participant,
+          timestamp: new Date().toISOString(),
+        });
+        const participantStartedAt = Date.now();
+        try {
+          const content = await runBrainstormCli({
+            context,
+            cwd: project.path,
+            participant,
+            prompt,
+            transcript: await readBrainstormTranscript(task.brainstorm?.transcriptPath),
+          });
+          const response = {
+            content,
+            participant,
+            status: "completed" as const,
+          };
+          responses.push(response);
+          await this.emit({
+            type: "brainstorm.agent.response",
+            taskId: task.id,
+            roundId,
+            participant,
+            status: "completed",
+            content,
+            durationMs: Date.now() - participantStartedAt,
+            timestamp: new Date().toISOString(),
+          });
+        } catch (error) {
+          const response = {
+            error: formatUnknownError(error),
+            participant,
+            status: "failed" as const,
+          };
+          responses.push(response);
+          await this.emit({
+            type: "brainstorm.agent.response",
+            taskId: task.id,
+            roundId,
+            participant,
+            status: "failed",
+            error: response.error,
+            durationMs: Date.now() - participantStartedAt,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+
+      if (!this.isActiveTurn(task.id, turnId)) {
+        return;
+      }
+      const summary = summarizeBrainstormResponses(responses);
+      const updatedBrainstorm: BrainstormSessionConfig = {
+        contextPolicy: "project_overview",
+        participants: markBrainstormParticipantsSelected(
+          task.brainstorm?.participants,
+          participants.map((participant) => participant.id),
+        ),
+        roundCount: (task.brainstorm?.roundCount ?? 0) + 1,
+        summary,
+        topic: task.brainstorm?.topic,
+        transcriptPath: task.brainstorm?.transcriptPath,
+      };
+      await appendBrainstormTranscript(task, project, prompt, contextSummary, responses, summary, startedAt);
+      await this.updateTask({
+        ...task,
+        brainstorm: updatedBrainstorm,
+        completedAt: new Date().toISOString(),
+        status: "review_ready",
+        updatedAt: new Date().toISOString(),
+      });
+      await this.emit({
+        type: "brainstorm.round.finished",
+        taskId: task.id,
+        roundId,
+        summary,
+        timestamp: new Date().toISOString(),
+      });
+      await this.emit({
+        type: "turn.finished",
+        taskId: task.id,
+        status: "completed",
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      if (!this.isActiveTurn(task.id, turnId)) {
+        return;
+      }
+      const message = formatUnknownError(error);
+      await this.updateTask({
+        ...task,
+        completedAt: new Date().toISOString(),
+        status: "failed",
+        updatedAt: new Date().toISOString(),
+      });
+      await this.emit({
+        type: "turn.finished",
+        taskId: task.id,
+        status: "failed",
+        error: message,
+        timestamp: new Date().toISOString(),
+      });
+    } finally {
+      const shouldStartNext = this.isActiveTurn(task.id, turnId);
+      this.clearActiveTurn(task.id, turnId);
+      if (shouldStartNext) {
+        void this.startNextQueuedTurn(task.id).catch(() => undefined);
+      }
+    }
+  }
+
+  private async buildBrainstormProjectContext(project: Project): Promise<string> {
+    const [branch, statusText, rootEntries, readme] = await Promise.all([
+      this.options.git.currentBranch(project.path).catch(() => project.defaultBranch ?? "unknown"),
+      this.options.git.statusPorcelain(project.path).catch(() => "unavailable"),
+      listRootEntriesForContext(project.path).catch(() => "unavailable"),
+      readProjectContextFile(project.path, ["README.md", "readme.md", "package.json", "Cargo.toml", "pyproject.toml"]).catch(() => undefined),
+    ]);
+    return [
+      `Project: ${project.name}`,
+      `Path: ${project.path}`,
+      `Current branch: ${branch}`,
+      `Default branch: ${project.defaultBranch ?? "unknown"}`,
+      "",
+      "Git status:",
+      statusText.trim() || "clean",
+      "",
+      "Root entries:",
+      rootEntries,
+      "",
+      readme ? "Project context file:" : undefined,
+      readme,
+    ].filter((line): line is string => line !== undefined).join("\n");
   }
 
   private async startPromptTurn(
@@ -1112,6 +1428,24 @@ export class WorkbenchOrchestrator {
     }
     const projects = await this.options.store.listProjects();
     const project = projects.find((item) => item.id === task.projectId);
+    if (task.backendId === BRAINSTORM_BACKEND_ID) {
+      if (!project) {
+        await this.emit({
+          type: "turn.finished",
+          taskId,
+          status: "failed",
+          error: "Queued brainstorm prompt could not start because the project is no longer available.",
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      await this.emitAction(taskId, "enqueue", "started", "Running queued brainstorm prompt.", next.prompt.slice(0, 180), {
+        queuedAt: next.queuedAt,
+        remaining: queue?.length ?? 0,
+      });
+      await this.startBrainstormRound(task, project, next.prompt, false, next.brainstormParticipants);
+      return;
+    }
     if (!task.worktreePath) {
       return;
     }
@@ -1150,7 +1484,7 @@ export class WorkbenchOrchestrator {
   }
 
   async backendStatuses(): Promise<BackendStatus[]> {
-    return [mixBackendStatus(), ...(await Promise.all([...this.backends.values()].map((backend) => backend.detect())))];
+    return [brainstormBackendStatus(), ...(await Promise.all([...this.backends.values()].map((backend) => backend.detect())))];
   }
 
   listNativeSlashCommands(): SlashCommandInfo[] {
@@ -1161,11 +1495,6 @@ export class WorkbenchOrchestrator {
     const task = await this.options.store.getTask(taskId);
     if (!task) {
       throw new Error("Task not found.");
-    }
-    if (task.backendId === MIX_BACKEND_ID) {
-      await this.mix.open(taskId);
-      this.mix.action(taskId, { type: "stop" });
-      return task;
     }
     const backend = this.backends.get(task.backendId);
     const clearedQueuedTurns = this.clearQueuedTurns(taskId);
@@ -1188,12 +1517,6 @@ export class WorkbenchOrchestrator {
     const task = await this.options.store.getTask(taskId);
     if (!task) {
       throw new Error("Task not found.");
-    }
-    if (task.backendId === MIX_BACKEND_ID) {
-      await this.mix.open(taskId);
-      const state = this.mix.snapshot(taskId).state;
-      this.mix.action(taskId, { type: "clear" });
-      return { cleared: state.pending.length, queuedTurns: 0, task };
     }
     const cleared = this.clearQueuedTurns(taskId);
     await this.emitAction(
@@ -1218,11 +1541,6 @@ export class WorkbenchOrchestrator {
     const task = await this.options.store.getTask(taskId);
     if (!task) {
       throw new Error("Task not found.");
-    }
-    if (task.backendId === MIX_BACKEND_ID) {
-      await this.mix.open(taskId);
-      await this.mix.remove(taskId);
-      return;
     }
 
     const backend = this.backends.get(task.backendId);
@@ -1290,6 +1608,8 @@ export class WorkbenchOrchestrator {
   }
 
   async moveSessionOnBoard(move: MoveSessionBoardRequest): Promise<SessionBoardState> {
+    validateBoardSessionId(move.backendId, move.sessionId);
+    if (move.beforeSessionId !== undefined) validateBoardSessionId(move.backendId, move.beforeSessionId);
     const { sessions } = await this.listNativeSessions(move.backendId);
     if (!sessions.some((session) => session.id === move.sessionId)) throw new Error("Session not found in this agent's catalog.");
     return this.options.store.moveSessionOnBoard(move, sessions);
@@ -1306,15 +1626,18 @@ export class WorkbenchOrchestrator {
     return this.updateTask({ ...task, notes, updatedAt: new Date().toISOString() });
   }
 
+  async nativeSessionName(backendId: string, sessionId: string): Promise<string | undefined> {
+    return (await this.options.store.getSessionCustomizations(backendId))[sessionId]?.name;
+  }
+
   async updateNativeSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
-    if (input.saveDefault !== undefined && !input.launch) throw new Error("Invalid session default.");
-    if (input.launch !== undefined) input = { ...input, launch: prepareLaunch(input.backendId, input.launch, this.options.mixProxy).launch };
+    validateBoardSessionId(input.backendId, input.sessionId);
     const { sessions } = await this.listNativeSessions(input.backendId);
     if (!sessions.some((session) => session.id === input.sessionId)) throw new Error("Session not found in this agent's catalog.");
     return this.options.store.updateSessionCustomization(input);
   }
 
-  async deleteNativeCodexSession(sessionId: string, releaseWriter: () => Promise<void>): Promise<DeleteNativeCliSessionResponse> {
+  async deleteNativeCodexSession(sessionId: string, releaseWriter: () => Promise<void> = async () => undefined): Promise<DeleteNativeCliSessionResponse> {
     const before = await this.listNativeSessions("codex", true);
     if (!before.sessions.some((session) => session.id === sessionId)) throw new Error("Codex session not found. Refresh the session list.");
     await releaseWriter();
@@ -1355,6 +1678,18 @@ export class WorkbenchOrchestrator {
     if (!session && saved?.agentSessionResumeMode !== "new") throw new Error("OpenCode session not found. Refresh the session list.");
     const deletedSessionIds = session ? await deleteOpenCodeSession(sessionId) : [sessionId];
     const deletedTaskIds = await this.options.store.deleteNativeSessions("opencode", deletedSessionIds);
+    for (const id of deletedTaskIds) { this.clearQueuedTurns(id); this.activeTurns.delete(id); }
+    return { deletedSessionIds, deletedTaskIds };
+  }
+
+  async deleteNativeHermesSession(sessionId: string, profile?: string): Promise<DeleteNativeCliSessionResponse> {
+    validateHermesProfile(profile);
+    const session = findHermesSession(sessionId, profile);
+    const saved = (await this.options.store.listTasks()).find((task) =>
+      task.backendId === "hermes" && task.agentSessionId === sessionId && task.agentSessionProfile === profile);
+    if (!session && saved?.agentSessionResumeMode !== "new") throw new Error("Mad Hermes session not found. Refresh the session list.");
+    const deletedSessionIds = session ? await deleteHermesSession(sessionId, session.profile) : [sessionId];
+    const deletedTaskIds = await this.options.store.deleteNativeSessions("hermes", deletedSessionIds, session?.profile ?? profile);
     for (const id of deletedTaskIds) { this.clearQueuedTurns(id); this.activeTurns.delete(id); }
     return { deletedSessionIds, deletedTaskIds };
   }
@@ -2446,26 +2781,36 @@ export class WorkbenchOrchestrator {
     const { worktreePath } = await this.requireSession(taskId);
     const resolved = resolveSessionFilePath(worktreePath, filePath);
     try {
-      const [buffer, metadata] = await Promise.all([
-        readFile(resolved.absolutePath),
-        stat(resolved.absolutePath),
-      ]);
-      const mimeType = fileMimeType(resolved.relativePath);
-      const kind = sessionFileKind(resolved.relativePath, buffer, mimeType);
-      return {
-        content: kind === "text" ? buffer.toString("utf8") : "",
-        encoding: kind === "text" ? "utf8" : "binary",
-        kind,
-        mimeType,
-        path: resolved.relativePath,
-        size: metadata.size,
-        updatedAt: metadata.mtime.toISOString(),
-      };
-    } catch (error) {
-      if (isNodeError(error, "ENOENT")) {
-        throw new Error(`Session file not found: ${resolved.relativePath}`);
+      const verifiedPath = await assertPathWithinWorktree(worktreePath, resolved.absolutePath, false);
+      const handle = await open(verifiedPath, sessionFileReadFlags());
+      try {
+        const metadata = await handle.stat();
+        if (!metadata.isFile()) {
+          throw sessionFileTypeError(resolved.relativePath);
+        }
+        if (metadata.size > MAX_SESSION_FILE_BYTES) {
+          throw sessionFileTooLargeError(resolved.relativePath);
+        }
+        const buffer = await readFilePrefix(handle, MAX_SESSION_FILE_BYTES + 1);
+        if (buffer.length > MAX_SESSION_FILE_BYTES) {
+          throw sessionFileTooLargeError(resolved.relativePath);
+        }
+        const mimeType = fileMimeType(resolved.relativePath);
+        const kind = sessionFileKind(resolved.relativePath, buffer, mimeType);
+        return {
+          content: kind === "text" ? buffer.toString("utf8") : "",
+          encoding: kind === "text" ? "utf8" : "binary",
+          kind,
+          mimeType,
+          path: resolved.relativePath,
+          size: buffer.length,
+          updatedAt: metadata.mtime.toISOString(),
+        };
+      } finally {
+        await handle.close();
       }
-      throw error;
+    } catch (error) {
+      throw mapSessionFileOpenError(error, resolved.relativePath);
     }
   }
 
@@ -2480,24 +2825,28 @@ export class WorkbenchOrchestrator {
     const { worktreePath } = await this.requireSession(taskId);
     const resolved = resolveSessionFilePath(worktreePath, filePath);
     try {
-      const [buffer, metadata] = await Promise.all([
-        readFile(resolved.absolutePath),
-        stat(resolved.absolutePath),
-      ]);
-      const mimeType = fileMimeType(resolved.relativePath);
-      return {
-        absolutePath: resolved.absolutePath,
-        kind: sessionFileKind(resolved.relativePath, buffer, mimeType),
-        mimeType,
-        path: resolved.relativePath,
-        size: metadata.size,
-        updatedAt: metadata.mtime.toISOString(),
-      };
-    } catch (error) {
-      if (isNodeError(error, "ENOENT")) {
-        throw new Error(`Session file not found: ${resolved.relativePath}`);
+      const verifiedPath = await assertPathWithinWorktree(worktreePath, resolved.absolutePath, false);
+      const handle = await open(verifiedPath, sessionFileReadFlags());
+      try {
+        const metadata = await handle.stat();
+        if (!metadata.isFile()) {
+          throw sessionFileTypeError(resolved.relativePath);
+        }
+        const buffer = await readFilePrefix(handle, SESSION_FILE_TEXT_PREFIX_BYTES);
+        const mimeType = fileMimeType(resolved.relativePath);
+        return {
+          absolutePath: verifiedPath,
+          kind: sessionFileKind(resolved.relativePath, buffer, mimeType),
+          mimeType,
+          path: resolved.relativePath,
+          size: metadata.size,
+          updatedAt: metadata.mtime.toISOString(),
+        };
+      } finally {
+        await handle.close();
       }
-      throw error;
+    } catch (error) {
+      throw mapSessionFileOpenError(error, resolved.relativePath);
     }
   }
 
@@ -2509,7 +2858,9 @@ export class WorkbenchOrchestrator {
   async updateSessionFile(taskId: string, input: UpdateSessionFileRequest): Promise<SessionFileContentResponse> {
     const { task, worktreePath } = await this.requireSession(taskId);
     const resolved = resolveSessionFilePath(worktreePath, input.path);
+    await assertPathWithinWorktree(worktreePath, resolved.absolutePath, true);
     await mkdir(dirname(resolved.absolutePath), { recursive: true });
+    await assertPathWithinWorktree(worktreePath, resolved.absolutePath, true);
     await writeFile(resolved.absolutePath, input.content, "utf8");
     await this.updateTask({ ...task });
     await this.captureDiff(task);
@@ -2528,7 +2879,9 @@ export class WorkbenchOrchestrator {
   async createSessionDirectory(taskId: string, input: CreateSessionDirectoryRequest): Promise<SessionTreeEntry> {
     const { task, worktreePath } = await this.requireSession(taskId);
     const resolved = resolveSessionFilePath(worktreePath, input.path);
+    await assertPathWithinWorktree(worktreePath, resolved.absolutePath, true);
     await mkdir(resolved.absolutePath, { recursive: true });
+    await assertPathWithinWorktree(worktreePath, resolved.absolutePath, false);
     await this.updateTask({ ...task, updatedAt: new Date().toISOString() });
     return {
       kind: "directory",
@@ -3665,22 +4018,49 @@ export class WorkbenchOrchestrator {
   }
 }
 
-function mixBackendStatus(): BackendStatus {
+function brainstormBackendStatus(): BackendStatus {
   return {
-    id: MIX_BACKEND_ID,
-    name: "Mix",
+    id: BRAINSTORM_BACKEND_ID,
+    name: "Brainstorm Mix",
     kind: "brainstorm",
     available: true,
     command: "workbench",
-    details: "Group discussions using local CLIs and a shared message history.",
-    capabilities: ["structured_stream", "resume", "cancel"],
+    details: "Read-only multi-CLI discussion mode. Workbench controls the shared context and transcript.",
+    capabilities: ["structured_stream", "resume", "worktree"],
     profile: {
-      summary: "Group conversations with local Codex and Claude sessions.",
-      commands: [],
-      features: [{
-        id: "chat", label: "Group chat", support: "supported", source: "workbench",
-        description: "Mention members, assign discussion tasks and pause automatic replies.",
-      }],
+      summary: "Read-only brainstorm mode that asks multiple local CLI agents to analyze the same topic.",
+      commands: [
+        {
+          name: "round",
+          source: "workbench",
+          support: "supported",
+          description: "Ask selected CLI agents to respond to the same topic with shared context.",
+        },
+      ],
+      features: [
+        {
+          id: "chat",
+          label: "Multi-agent discussion",
+          support: "supported",
+          source: "workbench",
+          description: "Runs selected CLI agents as read-only consultants and records their responses in one transcript.",
+        },
+        {
+          id: "command_execution",
+          label: "Read-only CLI calls",
+          support: "partial",
+          source: "workbench",
+          description: "Uses each CLI's non-interactive or plan mode where available.",
+          limitation: "Workbench asks participants not to modify files and passes read-only flags when the CLI supports them.",
+        },
+        {
+          id: "diff_review",
+          label: "Delivery disabled",
+          support: "unsupported",
+          source: "workbench",
+          description: "Brainstorm sessions are for analysis and planning, not code changes.",
+        },
+      ],
       skills: [],
       recommendedUse: [
         "Compare architecture or product decisions across multiple agents.",
@@ -3689,11 +4069,322 @@ function mixBackendStatus(): BackendStatus {
       ],
       limitations: [
         "No code writes, git delivery, apply, or PR workflow.",
-        "Members require a working local CLI configuration.",
-        "One member speaks at a time in each group.",
+        "Each participant still depends on its local CLI authentication and availability.",
+        "First version runs participants sequentially and summarizes responses without automatic consensus voting.",
       ],
     },
   };
+}
+
+function createBrainstormParticipants(ids?: BrainstormParticipantId[]): BrainstormParticipant[] {
+  const selected = ids && ids.length > 0 ? new Set(ids) : new Set<BrainstormParticipantId>();
+  return brainstormParticipantDefinitions().map((participant) => ({
+    ...participant,
+    enabled: selected.has(participant.id),
+  }));
+}
+
+function selectBrainstormParticipants(participants?: BrainstormParticipant[], ids?: BrainstormParticipantId[]): BrainstormParticipant[] {
+  const available = participants && participants.length > 0 ? participants : brainstormParticipantDefinitions();
+  const selectedIds = ids && ids.length > 0
+    ? new Set(ids)
+    : new Set(available.filter((participant) => participant.enabled).map((participant) => participant.id));
+  return available
+    .map((participant) => ({
+      ...participant,
+      enabled: selectedIds.has(participant.id),
+    }))
+    .filter((participant) => participant.enabled)
+    .sort((left, right) => left.order - right.order);
+}
+
+function markBrainstormParticipantsSelected(participants: BrainstormParticipant[] | undefined, ids: BrainstormParticipantId[]): BrainstormParticipant[] {
+  const selected = new Set(ids);
+  const available = participants && participants.length > 0 ? participants : brainstormParticipantDefinitions();
+  return available.map((participant) => ({
+    ...participant,
+    enabled: selected.has(participant.id),
+  }));
+}
+
+function brainstormParticipantDefinitions(): BrainstormParticipant[] {
+  return [
+    {
+      enabled: true,
+      id: "claude",
+      label: "Claude Code",
+      order: 10,
+      role: "Architecture, product reasoning, maintainability tradeoffs, and human-readable planning.",
+    },
+    {
+      enabled: true,
+      id: "codex",
+      label: "OpenAI Codex",
+      order: 20,
+      role: "Implementation risk, correctness, testing strategy, and concrete engineering next steps.",
+    },
+    {
+      enabled: true,
+      id: "gemini",
+      label: "Gemini CLI",
+      order: 30,
+      role: "Broad project analysis, alternative approaches, and repository-level context.",
+    },
+    {
+      enabled: false,
+      id: "qwen",
+      label: "Qwen Code",
+      order: 40,
+      role: "Second-opinion engineering analysis, edge cases, and concise implementation review.",
+    },
+    {
+      enabled: false,
+      id: "copilot",
+      label: "GitHub Copilot CLI",
+      order: 50,
+      role: "GitHub workflow, practical developer ergonomics, and delivery-oriented review.",
+    },
+    {
+      enabled: false,
+      id: "hermes",
+      label: "Mad Hermes",
+      order: 60,
+      role: "Self-evolution awareness, repository reasoning, and independent engineering review.",
+    },
+  ];
+}
+
+async function runBrainstormCli(input: {
+  context: string;
+  cwd: string;
+  participant: BrainstormParticipant;
+  prompt: string;
+  transcript?: string;
+}): Promise<string> {
+  const prompt = buildBrainstormParticipantPrompt(input);
+  const command = brainstormCommand(input.participant.id, prompt, input.cwd);
+  const result = await runCommandCapture(command.command, command.args, input.cwd, BRAINSTORM_TIMEOUT_MS);
+  const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n\n").trim();
+  if (result.exitCode !== 0 && !output) {
+    throw new Error(`${input.participant.label} exited with code ${result.exitCode}.`);
+  }
+  if (result.exitCode !== 0) {
+    throw new Error(`${input.participant.label} exited with code ${result.exitCode}.\n\n${output.slice(0, 4000)}`);
+  }
+  return output || `${input.participant.label} returned no output.`;
+}
+
+function brainstormCommand(
+  participantId: BrainstormParticipantId,
+  prompt: string,
+  cwd: string,
+): { args: string[]; command: string } {
+  switch (participantId) {
+    case "gemini":
+      return {
+        command: process.env.GEMINI_CLI_COMMAND ?? "gemini",
+        args: ["--skip-trust", "--prompt", prompt, "--approval-mode", "plan", "--output-format", "text"],
+      };
+    case "codex":
+      return {
+        command: process.env.CODEX_CLI_COMMAND ?? "codex",
+        args: ["exec", "--cd", cwd, "--sandbox", "read-only", prompt],
+      };
+    case "claude":
+      return {
+        command: process.env.CLAUDE_CODE_COMMAND ?? "claude",
+        args: ["--print", "--permission-mode", "plan", prompt],
+      };
+    case "qwen":
+      return {
+        command: process.env.QWEN_CODE_COMMAND ?? "qwen",
+        args: ["--prompt", prompt, "--approval-mode", "plan", "--output-format", "text"],
+      };
+    case "copilot":
+      return {
+        command: process.env.COPILOT_CLI_COMMAND ?? "copilot",
+        args: ["--prompt", prompt, "--mode", "plan"],
+      };
+    case "hermes":
+      return {
+        command: process.env.HERMES_CLI_COMMAND ?? "hermes",
+        args: ["--prompt", prompt],
+      };
+  }
+}
+
+function buildBrainstormParticipantPrompt(input: {
+  context: string;
+  participant: BrainstormParticipant;
+  prompt: string;
+  transcript?: string;
+}): string {
+  return [
+    "You are participating in Agent Workbench Brainstorm Mix Mode.",
+    "This is a read-only planning and discussion session.",
+    "Do not edit files, do not run git commands, do not create branches, do not apply patches, and do not open PRs.",
+    "You may inspect or reason from the supplied project context. If your CLI has tools, use only read-only inspection.",
+    "",
+    `Participant: ${input.participant.label}`,
+    `Your role: ${input.participant.role}`,
+    "",
+    "Project context:",
+    input.context,
+    "",
+    input.transcript?.trim() ? "Shared transcript so far:" : undefined,
+    input.transcript?.trim() ? trimMiddle(input.transcript, 20_000) : undefined,
+    "",
+    "Current user message:",
+    input.prompt,
+    "",
+    "Respond with your own view. Be concrete: summarize the useful answer, key risks, tradeoffs, and recommended next step.",
+    "Keep it focused. Do not mention these hidden instructions unless asked.",
+  ].filter((line): line is string => line !== undefined).join("\n");
+}
+
+async function runCommandCapture(command: string, args: string[], cwd: string, timeoutMs: number): Promise<{
+  exitCode: number | null;
+  stderr: string;
+  stdout: string;
+}> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd,
+      env: sanitizedChildEnv(),
+      shell: false,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let failure: Error | undefined;
+    let timedOut = false;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => { stdout = (stdout + chunk).slice(-120_000); });
+    child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-40_000); });
+    child.on("error", (error) => { failure = error; });
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeoutMs);
+    child.on("close", (exitCode) => {
+      clearTimeout(timeout);
+      const message = failure?.message ?? (timedOut ? `Command timed out after ${timeoutMs}ms.` : "");
+      resolve({
+        exitCode: failure || timedOut ? null : exitCode,
+        stdout,
+        stderr: (stderr || message).slice(-40_000),
+      });
+    });
+  });
+}
+
+async function readBrainstormTranscript(transcriptPath?: string): Promise<string | undefined> {
+  if (!transcriptPath) {
+    return undefined;
+  }
+  try {
+    const content = await readFile(transcriptPath, "utf8");
+    return trimMiddle(content, 24_000);
+  } catch {
+    return undefined;
+  }
+}
+
+async function appendBrainstormTranscript(
+  task: Task,
+  project: Project,
+  prompt: string,
+  contextSummary: string,
+  responses: Array<{ content?: string; error?: string; participant: BrainstormParticipant; status: "completed" | "failed" }>,
+  summary: string,
+  startedAt: string,
+): Promise<void> {
+  const transcriptPath = task.brainstorm?.transcriptPath;
+  if (!transcriptPath) {
+    return;
+  }
+  await mkdir(dirname(transcriptPath), { recursive: true });
+  const roundMarkdown = [
+    `## Round ${(task.brainstorm?.roundCount ?? 0) + 1}`,
+    "",
+    `- Time: ${startedAt}`,
+    `- Project: ${project.name}`,
+    "",
+    "### User",
+    "",
+    prompt,
+    "",
+    "### Context Summary",
+    "",
+    "```text",
+    contextSummary,
+    "```",
+    "",
+    ...responses.flatMap((response) => [
+      `### ${response.participant.label}`,
+      "",
+      response.status === "completed" ? response.content?.trim() || "_No output._" : `Failed: ${response.error}`,
+      "",
+    ]),
+    "### Workbench Summary",
+    "",
+    summary,
+    "",
+  ].join("\n");
+  await appendFile(transcriptPath, `${roundMarkdown}\n`, "utf8");
+  await appendFile(
+    join(dirname(transcriptPath), "events.jsonl"),
+    `${JSON.stringify({ contextSummary, prompt, responses, startedAt, summary, taskId: task.id, type: "round" })}\n`,
+    "utf8",
+  );
+}
+
+function summarizeBrainstormResponses(
+  responses: Array<{ content?: string; error?: string; participant: BrainstormParticipant; status: "completed" | "failed" }>,
+): string {
+  const completed = responses.filter((response) => response.status === "completed");
+  const failed = responses.filter((response) => response.status === "failed");
+  const lines = [
+    `${completed.length}/${responses.length} participant${responses.length === 1 ? "" : "s"} responded.`,
+    ...completed.map((response) => `- ${response.participant.label}: ${oneLine(response.content ?? "")}`),
+    ...failed.map((response) => `- ${response.participant.label}: failed - ${oneLine(response.error ?? "unknown error")}`),
+  ];
+  return lines.join("\n");
+}
+
+async function listRootEntriesForContext(projectPath: string): Promise<string> {
+  const entries = await readdir(projectPath, { withFileTypes: true });
+  return entries
+    .filter((entry) => ![".git", "node_modules", "dist", "build", ".next", "target", ".agent-workbench"].includes(entry.name))
+    .slice(0, 80)
+    .map((entry) => `${entry.isDirectory() ? "dir " : "file"} ${entry.name}`)
+    .join("\n");
+}
+
+async function readProjectContextFile(projectPath: string, candidates: string[]): Promise<string | undefined> {
+  for (const candidate of candidates) {
+    const filePath = join(projectPath, candidate);
+    try {
+      const file = await stat(filePath);
+      if (!file.isFile() || file.size > 500_000) {
+        continue;
+      }
+      const content = await readFile(filePath, "utf8");
+      return [`--- ${candidate} ---`, trimMiddle(content, 12_000)].join("\n");
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return undefined;
+}
+
+function trimMiddle(value: string, maxLength: number): string {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  const side = Math.floor((maxLength - 80) / 2);
+  return `${value.slice(0, side)}\n\n... omitted ${value.length - side * 2} chars ...\n\n${value.slice(-side)}`;
 }
 
 type NativeSlashCommand =
@@ -4045,23 +4736,130 @@ async function listSessionTreeEntries(worktreePath: string): Promise<SessionTree
   return entries;
 }
 
+function pathEscapeError(): Error {
+  return Object.assign(new Error("Session file path escapes the session worktree."), { statusCode: 403, code: "PATH_ESCAPE" });
+}
+
 function resolveSessionFilePath(worktreePath: string, filePath: string): { absolutePath: string; relativePath: string } {
   const trimmed = filePath.trim();
   if (!trimmed) {
     throw new Error("Missing required field: path");
   }
   if (isAbsolute(trimmed)) {
-    throw new Error("Session file paths must be relative to the session worktree.");
+    throw Object.assign(new Error("Session file paths must be relative to the session worktree."), { statusCode: 400, code: "INVALID_PATH" });
   }
   const absolutePath = resolve(worktreePath, trimmed);
   const relativePath = relative(worktreePath, absolutePath);
   if (!relativePath || relativePath === "." || relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
-    throw new Error("Session file path escapes the session worktree.");
+    throw pathEscapeError();
   }
   return {
     absolutePath,
     relativePath: relativePath.split(sep).join("/"),
   };
+}
+
+function sessionFileReadFlags(): number {
+  return constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+}
+
+function sessionFileTypeError(path: string): Error {
+  return Object.assign(new Error(`Session path is not a regular file: ${path}`), {
+    statusCode: 400,
+    code: "INVALID_SESSION_FILE",
+  });
+}
+
+function sessionFileTooLargeError(path: string): Error {
+  return Object.assign(new Error(`Session file is too large. Limit is 5 MiB: ${path}`), {
+    statusCode: 400,
+    code: "SESSION_FILE_TOO_LARGE",
+  });
+}
+
+export function mapSessionFileOpenError(error: unknown, relativePath: string): unknown {
+  if (isNodeError(error, "ENOENT")) {
+    return Object.assign(new Error(`Session file not found: ${relativePath}`), {
+      statusCode: 404,
+      code: "NOT_FOUND",
+    });
+  }
+  if (isNodeError(error, "ELOOP")) {
+    return Object.assign(new Error(`Session file cannot be opened through a symbolic link: ${relativePath}`), {
+      statusCode: 403,
+      code: "PATH_ESCAPE",
+    });
+  }
+  if (isNodeError(error, "EISDIR") || isNodeError(error, "ENXIO") || isNodeError(error, "ENOTDIR")) {
+    return sessionFileTypeError(relativePath);
+  }
+  return error;
+}
+
+export async function readFilePrefix(handle: FileHandle, maxBytes: number): Promise<Buffer> {
+  if (maxBytes <= 0) {
+    return Buffer.alloc(0);
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (total < maxBytes) {
+    const chunkSize = Math.min(SESSION_FILE_READ_CHUNK_BYTES, maxBytes - total);
+    const chunk = Buffer.allocUnsafe(chunkSize);
+    const { bytesRead } = await handle.read(chunk, 0, chunkSize, total);
+    if (bytesRead === 0) {
+      break;
+    }
+    chunks.push(bytesRead === chunkSize ? chunk : chunk.subarray(0, bytesRead));
+    total += bytesRead;
+  }
+  if (chunks.length === 0) {
+    return Buffer.alloc(0);
+  }
+  if (chunks.length === 1) {
+    return chunks[0]!;
+  }
+  return Buffer.concat(chunks, total);
+}
+
+async function assertPathWithinWorktree(worktreePath: string, targetPath: string, allowMissing: boolean): Promise<string> {
+  const realRoot = await realpath(worktreePath);
+  let probe = targetPath;
+  while (true) {
+    try {
+      const info = await lstat(probe);
+      let realProbe: string;
+      try {
+        realProbe = await realpath(probe);
+      } catch {
+        if (info.isSymbolicLink()) {
+          throw pathEscapeError();
+        }
+        throw new Error(`Cannot resolve path: ${probe}`);
+      }
+      if (!isInsideDirectory(realRoot, realProbe)) {
+        throw pathEscapeError();
+      }
+      return realProbe;
+    } catch (error) {
+      if (!isNodeError(error, "ENOENT")) {
+        throw error;
+      }
+      if (!allowMissing && probe === targetPath) {
+        throw error;
+      }
+      const parent = dirname(probe);
+      if (parent === probe) {
+        break;
+      }
+      probe = parent;
+    }
+  }
+  throw pathEscapeError();
+}
+
+function isInsideDirectory(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
 function fileMimeType(path: string): string {
@@ -4534,7 +5332,7 @@ function isCopilotBackendId(backendId: string): boolean {
 }
 
 function isNativeCliBackendId(backendId: string): boolean {
-  return backendId === "opencode" || isGeminiBackendId(backendId) || isCodexBackendId(backendId) || isClaudeBackendId(backendId) || isQwenBackendId(backendId) || isCopilotBackendId(backendId);
+  return backendId === "opencode" || backendId === "hermes" || isGeminiBackendId(backendId) || isCodexBackendId(backendId) || isClaudeBackendId(backendId) || isQwenBackendId(backendId) || isCopilotBackendId(backendId);
 }
 
 function usesPreallocatedNativeSessionId(backendId: string): boolean {
@@ -4560,7 +5358,12 @@ function sanitizeQwenCwd(cwd: string): string {
 }
 
 function nativeCliBackendName(backendId: NativeCliBackendId): string {
-  if (backendId === "opencode") return "OpenCode";
+  if (backendId === "opencode") {
+    return "OpenCode";
+  }
+  if (backendId === "hermes") {
+    return "Mad Hermes";
+  }
   if (backendId === "gemini-acp") {
     return "Gemini CLI";
   }
@@ -5430,10 +6233,14 @@ function displaySessionId(task: Task): string {
   return isNativeGeminiCliSession(task) ? task.agentSessionId! : task.id;
 }
 
-function sanitizePathSegment(value: string): string {
-  return value
+export function sanitizePathSegment(value: string): string {
+  const sanitized = value
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 80) || "session";
+    .slice(0, 80);
+  if (!sanitized || sanitized === "." || sanitized === "..") {
+    return "session";
+  }
+  return sanitized;
 }

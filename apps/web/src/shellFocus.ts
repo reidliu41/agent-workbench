@@ -2,7 +2,11 @@
 const recent = new Map<string, string>();
 export function lastShell(taskId: string): string | undefined {
   if (recent.has(taskId)) return recent.get(taskId);
-  try { return sessionStorage.getItem("aw.shell.focus." + taskId) ?? undefined; } catch { return undefined; }
+  try {
+    return sessionStorage.getItem("aw.shell.focus." + taskId) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function rememberShell(taskId: string, id?: string): void {
@@ -12,5 +16,7 @@ export function rememberShell(taskId: string, id?: string): void {
   try {
     if (id) sessionStorage.setItem("aw.shell.focus." + taskId, id);
     else sessionStorage.removeItem("aw.shell.focus." + taskId);
-  } catch { /* In-memory focus still works when storage is disabled. */ }
+  } catch {
+    /* In-memory focus still works when storage is disabled. */
+  }
 }

@@ -1,7 +1,7 @@
-import { selectAgent } from "./browser-agent.mjs";
 // Run through native-smoke.mjs with temporary native sessions and store data.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { selectAgent } from "./browser-agent.mjs";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
 const { base, token, statePath } = JSON.parse(process.argv[2]);
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -42,8 +42,7 @@ async function back() { await page.goBack(); }
 async function forward() { await page.goForward(); }
 try {
   await page.goto(`${base}/?token=${token}&view=board&tags=${tag}`, { waitUntil: "networkidle0" });
-  // Match both "original project" and the newly created "new project" so all three columns scroll.
-  await waitBoard(); await page.type('[aria-label="Search sessions"]', "project");
+  await waitBoard(); await page.type('[aria-label="Search sessions"]', "original");
   // Scroll restoration is exercised with the user-selected expanded density.
   await page.click('[aria-label="Expand all Board cards"]');
   await page.evaluate(() => { window.__navigationProbe = "same-document"; });
@@ -61,7 +60,7 @@ try {
   assert.equal(await page.evaluate(() => history.length), historyBefore + 1);
   await back(); await waitBoard(); await expectScroll(positions);
   assert.equal(page.url(), sourceUrl); assert.equal(await page.evaluate(() => window.__navigationProbe), "same-document");
-  assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), "project");
+  assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), "original");
   assert.equal(new URL(page.url()).searchParams.get('tags'), tag);
   const opensAfterFirst = opens.length;
 
@@ -80,7 +79,7 @@ try {
   const countBeforeReload = opens.length;
   await page.reload({ waitUntil: 'networkidle0' }); await waitBoard(); await expectScroll(positions);
   assert.equal(view(), 'board'); assert.equal(opens.length, countBeforeReload);
-  assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), 'project');
+  assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), 'original');
   await back(); await waitSession(2); await forward(); await waitBoard(); await expectScroll(positions);
 
   phase = "Graph group and node navigation";

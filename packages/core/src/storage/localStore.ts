@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -11,10 +11,8 @@ import type {
   Project,
   SessionSnapshot,
   SessionBoardState,
-  BoardSession,
   MoveSessionBoardRequest,
   SessionCustomization,
-  SessionLaunch,
   UpdateSessionCustomizationRequest,
   Task,
   SavedPrompt,
@@ -28,7 +26,6 @@ import type {
 export interface StoreData {
   handoffs: SessionHandoff[];
   projects: Project[];
-  projectPins: string[];
   tasks: Task[];
   events: Record<string, AgentEvent[]>;
   approvals: ApprovalRequest[];
@@ -36,7 +33,6 @@ export interface StoreData {
   snapshots: SessionSnapshot[];
   sessionBoards: Record<string, SessionBoardState>;
   sessionCustomizations: Record<string, Record<string, SessionCustomization>>;
-  launchDefaults: Record<string, SessionLaunch>;
   prompts: SavedPrompt[];
   shellCommands: SavedShellCommand[];
   sessionGraphs: Record<string, SessionGraphState>;
@@ -71,8 +67,6 @@ export interface WorkbenchStore {
   updateShellCommand(id: string, input: Partial<SaveShellCommandRequest> & { pinned?: boolean }): Promise<SavedShellCommand | undefined>;
   deleteShellCommand(id: string): Promise<boolean>;
   listProjects(): Promise<Project[]>;
-  listProjectPins(): Promise<string[]>;
-  setProjectPin(path: string, pinned: boolean): Promise<string[]>;
   upsertProject(project: Project): Promise<Project>;
   deleteProject(projectId: string): Promise<void>;
   listTasks(): Promise<Task[]>;
@@ -80,11 +74,10 @@ export interface WorkbenchStore {
   upsertTask(task: Task): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
   getSessionBoard(backendId: string): Promise<SessionBoardState>;
-  moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly BoardSession[]): Promise<SessionBoardState>;
+  moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly import("@agent-workbench/protocol").BoardSession[]): Promise<SessionBoardState>;
   getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>>;
-  getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined>;
   updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization>;
-  deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]>;
+  deleteNativeSessions(backendId: string, sessionIds: string[], profile?: string): Promise<string[]>;
   appendEvent(taskId: string, event: AgentEvent): Promise<void>;
   listEvents(taskId: string): Promise<AgentEvent[]>;
   appendDiff(snapshot: DiffSnapshot): Promise<void>;
@@ -97,11 +90,18 @@ export interface WorkbenchStore {
   health(): Promise<LocalStoreHealth>;
 }
 
+function ownValue<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function setOwnValue<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, { configurable: true, enumerable: true, value, writable: true });
+}
+
 export function emptyStore(): StoreData {
   return {
     handoffs: [],
     projects: [],
-    projectPins: [],
     tasks: [],
     events: {},
     approvals: [],
@@ -109,7 +109,6 @@ export function emptyStore(): StoreData {
     snapshots: [],
     sessionBoards: {},
     sessionCustomizations: {},
-    launchDefaults: {},
     prompts: [],
     shellCommands: [],
     sessionGraphs: {},
@@ -138,7 +137,7 @@ export class LocalStore implements WorkbenchStore {
   }
 
   async init(): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true });
+    await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
     try {
       const raw = await readFile(this.path, "utf8");
       parseStore(raw);
@@ -152,13 +151,13 @@ export class LocalStore implements WorkbenchStore {
 
   async getSessionGraph(backendId: string): Promise<SessionGraphState> {
     await this.writeQueue;
-    return normalizeSessionGraph((await this.read()).sessionGraphs[backendId] ?? emptySessionGraph());
+    return normalizeSessionGraph(ownValue((await this.read()).sessionGraphs, backendId) ?? emptySessionGraph());
   }
 
   async updateSessionGraph(backendId: string, operation: SessionGraphOperation, sessionIds: string[], revision: number): Promise<SessionGraphState> {
     return this.mutate((data) => {
-      const graph = updateSessionGraph(data.sessionGraphs[backendId] ?? emptySessionGraph(), operation, sessionIds, revision, { id: randomUUID(), now: new Date().toISOString() });
-      data.sessionGraphs[backendId] = graph;
+      const graph = updateSessionGraph(ownValue(data.sessionGraphs, backendId) ?? emptySessionGraph(), operation, sessionIds, revision, { id: randomUUID(), now: new Date().toISOString() });
+      setOwnValue(data.sessionGraphs, backendId, graph);
       return graph;
     });
   }
@@ -233,20 +232,6 @@ export class LocalStore implements WorkbenchStore {
     return (await this.read()).projects;
   }
 
-  async listProjectPins(): Promise<string[]> {
-    await this.writeQueue;
-    return (await this.read()).projectPins;
-  }
-
-  async setProjectPin(path: string, pinned: boolean): Promise<string[]> {
-    return this.mutate(data => {
-      const pins = new Set(data.projectPins);
-      if (pinned) pins.add(path); else pins.delete(path);
-      data.projectPins = [...pins];
-      return data.projectPins;
-    });
-  }
-
   async upsertProject(project: Project): Promise<Project> {
     return this.mutate((data) => {
       const index = data.projects.findIndex((item) => item.id === project.id || item.path === project.path);
@@ -277,13 +262,13 @@ export class LocalStore implements WorkbenchStore {
 
   async getSessionBoard(backendId: string): Promise<SessionBoardState> {
     await this.writeQueue;
-    return (await this.read()).sessionBoards[backendId] ?? { todo: [], doing: [], done: [] };
+    return ownValue((await this.read()).sessionBoards, backendId) ?? { todo: [], doing: [], done: [] };
   }
 
-  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly BoardSession[]): Promise<SessionBoardState> {
+  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly import("@agent-workbench/protocol").BoardSession[]): Promise<SessionBoardState> {
     return this.mutate((data) => {
-      const board = moveSessionOnBoard(data.sessionBoards[move.backendId] ?? { todo: [], doing: [], done: [] }, sessions, move);
-      data.sessionBoards[move.backendId] = board;
+      const board = moveSessionOnBoard(ownValue(data.sessionBoards, move.backendId) ?? { todo: [], doing: [], done: [] }, sessions, move);
+      setOwnValue(data.sessionBoards, move.backendId, board);
       return board;
     });
   }
@@ -302,20 +287,15 @@ export class LocalStore implements WorkbenchStore {
 
   async getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>> {
     await this.writeQueue;
-    return (await this.read()).sessionCustomizations[backendId] ?? {};
-  }
-
-  async getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined> {
-    await this.writeQueue;
-    return (await this.read()).launchDefaults[backendId];
+    return ownValue((await this.read()).sessionCustomizations, backendId) ?? {};
   }
 
   async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
     return this.mutate((data) => {
-      if (input.launch && input.saveDefault) data.launchDefaults[input.backendId] = input.launch;
-      const entries = data.sessionCustomizations[input.backendId] ??= {};
-      const next = mergeSessionCustomization(entries[input.sessionId] ?? {}, input);
-      if (Object.keys(next).length) entries[input.sessionId] = next;
+      const entries = ownValue(data.sessionCustomizations, input.backendId) ?? {};
+      setOwnValue(data.sessionCustomizations, input.backendId, entries);
+      const next = mergeSessionCustomization(ownValue(entries, input.sessionId) ?? {}, input);
+      if (Object.keys(next).length) setOwnValue(entries, input.sessionId, next);
       else delete entries[input.sessionId];
       return next;
     });
@@ -331,36 +311,38 @@ export class LocalStore implements WorkbenchStore {
     });
   }
 
-  async deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]> {
+  async deleteNativeSessions(backendId: string, sessionIds: string[], profile?: string): Promise<string[]> {
     return this.mutate((data) => {
       const ids = new Set(sessionIds);
       data.handoffs = data.handoffs.filter((item) => item.backendId !== backendId || !ids.has(item.source) && !ids.has(item.target));
-      const taskIds = new Set(data.tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id)).map((task) => task.id));
+      const taskIds = new Set(data.tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id) &&
+        (backendId !== "hermes" || task.agentSessionProfile === profile)).map((task) => task.id));
       data.tasks = data.tasks.filter((task) => !taskIds.has(task.id));
       for (const id of taskIds) delete data.events[id];
       data.diffs = data.diffs.filter((item) => !taskIds.has(item.taskId));
       data.approvals = data.approvals.filter((item) => !taskIds.has(item.taskId));
       data.snapshots = data.snapshots.filter((item) => !taskIds.has(item.taskId));
-      const board = data.sessionBoards[backendId];
+      const board = ownValue(data.sessionBoards, backendId);
       if (board) for (const column of ["todo", "doing", "done"] as const) board[column] = board[column].filter((id) => !ids.has(id));
-      const preferences = data.sessionCustomizations[backendId];
+      const preferences = ownValue(data.sessionCustomizations, backendId);
       if (preferences) for (const id of ids) delete preferences[id];
-      const graph = data.sessionGraphs[backendId];
-      if (graph) data.sessionGraphs[backendId] = removeGraphSessions(graph, ids);
+      const graph = ownValue(data.sessionGraphs, backendId);
+      if (graph) setOwnValue(data.sessionGraphs, backendId, removeGraphSessions(graph, ids));
       return [...taskIds];
     });
   }
 
   async appendEvent(taskId: string, event: AgentEvent): Promise<void> {
     await this.mutate((data) => {
-      data.events[taskId] ??= [];
-      data.events[taskId].push(event);
+      const events = ownValue(data.events, taskId) ?? [];
+      events.push(event);
+      setOwnValue(data.events, taskId, events);
     });
   }
 
   async listEvents(taskId: string): Promise<AgentEvent[]> {
     await this.writeQueue;
-    return (await this.read()).events[taskId] ?? [];
+    return ownValue((await this.read()).events, taskId) ?? [];
   }
 
   async appendDiff(snapshot: DiffSnapshot): Promise<void> {
@@ -431,6 +413,29 @@ export class LocalStore implements WorkbenchStore {
   }
 
   private async read(): Promise<StoreData> {
+    const result = await this.readOnly();
+    if (result.needsRepair) {
+      return this.enqueue(async () => (await this.readAndRepair()).data);
+    }
+    return result.data;
+  }
+
+  private async readOnly(): Promise<{ data: StoreData; needsRepair: boolean }> {
+    await this.initIfNeeded();
+    const raw = await readFile(this.path, "utf8");
+    try {
+      const parsed = parseStore(raw);
+      return { data: parsed.data, needsRepair: parsed.recovered };
+    } catch (error) {
+      const backup = await this.readBackup();
+      if (backup) {
+        return { data: backup, needsRepair: true };
+      }
+      throw error;
+    }
+  }
+
+  private async readAndRepair(): Promise<{ data: StoreData }> {
     await this.initIfNeeded();
     const raw = await readFile(this.path, "utf8");
     try {
@@ -439,26 +444,44 @@ export class LocalStore implements WorkbenchStore {
         this.lastRecovery = { at: new Date().toISOString(), source: "primary_trailing_data" };
         await this.write(parsed.data, { backupExisting: false });
       }
-      return parsed.data;
+      return { data: parsed.data };
     } catch (error) {
       const backup = await this.readBackup();
       if (backup) {
         this.lastRecovery = { at: new Date().toISOString(), source: "backup" };
         await this.write(backup, { backupExisting: false });
-        return backup;
+        return { data: backup };
       }
       throw error;
     }
   }
 
-  private async write(data: StoreData, options: { backupExisting?: boolean } = {}): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true });
-    const tempPath = `${this.path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(tempPath, `${JSON.stringify(normalizeStore(data), null, 2)}\n`, "utf8");
-    if (options.backupExisting !== false) {
-      await copyFile(this.path, this.backupPath).catch(() => undefined);
+  private async atomicWritePrivate(targetPath: string, content: string): Promise<void> {
+    await mkdir(dirname(targetPath), { recursive: true, mode: 0o700 });
+    const tempPath = `${targetPath}.${randomUUID()}.tmp`;
+    try {
+      const handle = await open(tempPath, "wx", 0o600);
+      try {
+        await handle.writeFile(content, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await chmod(tempPath, 0o600).catch(() => undefined);
+      await rename(tempPath, targetPath);
+    } finally {
+      await unlink(tempPath).catch(() => undefined);
     }
-    await rename(tempPath, this.path);
+  }
+
+  private async write(data: StoreData, options: { backupExisting?: boolean } = {}): Promise<void> {
+    if (options.backupExisting !== false) {
+      const existing = await readFile(this.path, "utf8").catch(() => undefined);
+      if (existing !== undefined) {
+        await this.atomicWritePrivate(this.backupPath, existing).catch(() => undefined);
+      }
+    }
+    await this.atomicWritePrivate(this.path, `${JSON.stringify(normalizeStore(data), null, 2)}\n`);
   }
 
   private async readBackup(): Promise<StoreData | undefined> {
@@ -475,7 +498,10 @@ export class LocalStore implements WorkbenchStore {
     if (backup.exists) {
       return;
     }
-    await copyFile(this.path, this.backupPath).catch(() => undefined);
+    const existing = await readFile(this.path, "utf8").catch(() => undefined);
+    if (existing !== undefined) {
+      await this.atomicWritePrivate(this.backupPath, existing).catch(() => undefined);
+    }
   }
 
   private async initIfNeeded(): Promise<void> {
@@ -486,18 +512,22 @@ export class LocalStore implements WorkbenchStore {
     }
   }
 
-  private async mutate<T>(mutator: (data: StoreData) => T | Promise<T>): Promise<T> {
-    const operation = this.writeQueue.then(async () => {
-      const data = await this.read();
-      const result = await mutator(data);
-      await this.write(data);
-      return result;
-    });
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const operation = this.writeQueue.then(task);
     this.writeQueue = operation.then(
       () => undefined,
       () => undefined,
     );
     return operation;
+  }
+
+  private async mutate<T>(mutator: (data: StoreData) => T | Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      const { data } = await this.readAndRepair();
+      const result = await mutator(data);
+      await this.write(data);
+      return result;
+    });
   }
 }
 
@@ -532,12 +562,10 @@ export function normalizeStore(data: Partial<StoreData>): StoreData {
     diffs: Array.isArray(data.diffs) ? data.diffs : [],
     events: data.events && typeof data.events === "object" && !Array.isArray(data.events) ? data.events : {},
     projects: Array.isArray(data.projects) ? data.projects : [],
-    projectPins: Array.isArray(data.projectPins) ? data.projectPins.filter(path => typeof path === "string") : [],
     snapshots: Array.isArray(data.snapshots) ? data.snapshots : [],
     tasks: Array.isArray(data.tasks) ? data.tasks : [],
     sessionBoards: data.sessionBoards && typeof data.sessionBoards === "object" && !Array.isArray(data.sessionBoards) ? data.sessionBoards : {},
     sessionCustomizations: data.sessionCustomizations && typeof data.sessionCustomizations === "object" && !Array.isArray(data.sessionCustomizations) ? data.sessionCustomizations : {},
-    launchDefaults: data.launchDefaults && typeof data.launchDefaults === "object" && !Array.isArray(data.launchDefaults) ? data.launchDefaults : {},
     prompts: Array.isArray(data.prompts) ? data.prompts : [],
     shellCommands: Array.isArray(data.shellCommands) ? data.shellCommands : [],
     sessionGraphs: data.sessionGraphs && typeof data.sessionGraphs === "object" && !Array.isArray(data.sessionGraphs) ? data.sessionGraphs : {},

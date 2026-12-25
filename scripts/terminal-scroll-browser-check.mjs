@@ -16,26 +16,6 @@ const browser = await puppeteer.launch({ browser: firefox ? "firefox" : "chrome"
   defaultViewport: { width: 1680, height: 1050 }, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const page = await browser.newPage(); page.setDefaultTimeout(10000);
 const errors = []; page.on("pageerror", (error) => errors.push(error.message));
-const bar = '.native-session-output .terminal-history-track';
-const percent = () => page.$eval(bar, el => Number(el.getAttribute("aria-valuenow")));
-let questionReads = 0;
-page.on("request", req => { if (new URL(req.url()).pathname.endsWith("/questions")) questionReads++; });
-async function dragThumb(fraction) {
-  const track = await (await page.$(bar)).boundingBox();
-  const thumb = await (await page.$(bar + " > div")).boundingBox();
-  const screen = await (await page.$(".native-session-output .xterm-screen")).boundingBox();
-  assert.ok(track.x >= screen.x + screen.width - 1, "scrollbar must not overlap any terminal cell");
-  assert.ok(thumb.width <= 8 && thumb.height >= 23, "thin thumb with a usable minimum height");
-  const x = Math.round(track.x + track.width / 2);
-  const from = Math.round(thumb.y + thumb.height / 2);
-  const to = track.y + fraction * track.height;
-  await page.mouse.move(x, from);
-  await page.mouse.down();
-  // Firefox's WebDriver requires integer coordinates even between steps.
-  for (let step = 1; step <= 5; step++) await page.mouse.move(x, Math.round(from + (to - from) * step / 5));
-  await page.mouse.up();
-  await delay(200);
-}
 const socket = new WebSocket(`${base.replace("http", "ws")}/ws?token=${token}`);
 await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
 const send = (data) => socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data }));
@@ -108,8 +88,6 @@ try {
   });
   await page.goto(`${base}/?token=${token}&backend=codex&session=${sessionId}`, { waitUntil: "networkidle0" });
   await page.waitForSelector(".native-session-output .xterm-rows");
-  assert.equal(questionReads, 0, "opening a session should not read the transcript");
-  if (!baseline) assert.equal(await page.$eval(bar, el => el.hidden), true, "no history, no scrollbar");
   const results = {};
   const cases = [
     ["smallPixel", [-20]], ["mouseNotch", [-120]], ["fastSwipe", [-600]],
@@ -160,16 +138,6 @@ try {
     await page.focus(".native-session-output .xterm-helper-textarea"); await page.keyboard.type("unsent draft");
     await page.waitForFunction(() => document.querySelector(".native-session-output .xterm-rows")?.textContent.includes("› unsent draft"));
 
-    phase = "fullscreen history drag preserves draft and CLI focus";
-    await page.evaluate(() => { window.__scrollInputs = []; });
-    await dragThumb(0);
-    assert.ok(await page.$eval(".native-session-output .xterm-rows", el => el.textContent.includes("› unsent draft")));
-    assert.ok(await page.evaluate(() => document.activeElement.matches(".xterm-helper-textarea")));
-    const dragInput = await page.evaluate(() => window.__scrollInputs.map(i => i.data).join(""));
-    assert.match(dragInput, /^(?:\x1b\[<64;\d+;\d+M)+$/, "a native drag only sends upward wheel events");
-    assert.ok(questionReads <= 1, "scrolling must not repeatedly fetch the question index");
-    assert.ok(!(await page.$eval(bar, el => el.getAttribute("aria-valuetext"))).includes("%"), "no percentage without an index");
-
     phase = "prompt insertion cancels queued scrolling";
     const promptContent = "A reusable test prompt.";
     const promptResponse = await fetch(`${base}/api/prompts?token=${token}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Scroll test", content: promptContent }) });
@@ -189,17 +157,14 @@ try {
     assert.equal(promptInputs.some((data) => /\x1b\[<6[45];/.test(data)), false, "stale wheel motion must not run after inserting a prompt");
     await fetch(`${base}/api/prompts/${promptId}?token=${token}`, { method: "DELETE" }); promptId = undefined;
 
-    phase = "native Escape returns to the latest response without an AW overlay";
+    phase = "queued wheel followed by back-to-bottom";
     await reset();
-    assert.equal(await page.$('.native-session-output [aria-label="Back to bottom"]'), null);
-    await page.focus(".native-session-output .xterm-helper-textarea");
     await page.evaluate(() => {
       const screen = document.querySelector(".native-session-output .xterm-screen"), box = screen.getBoundingClientRect();
       screen.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -600, clientX: box.x + 100, clientY: box.y + 100 }));
+      document.querySelector('.native-session-output [aria-label="Back to bottom"]')?.click();
     });
-    await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.querySelector(".native-session-output .xterm-rows")?.textContent.includes("SCROLL_OFFSET=9000"));
-    assert.equal(await page.evaluate(() => window.__scrollInputs.at(-1)?.data), "\x1b", "Escape must follow all native wheel events");
     await delay(100);
     assert.ok(await page.$eval(".native-session-output .xterm-rows", (el) => el.textContent.includes("SCROLL_OFFSET=9000")));
 
@@ -222,23 +187,9 @@ try {
     const ordinary = await gesture([-300], { trusted: true });
     assert.equal(ordinary.packets, 0, "normal scrollback must not send native input");
     assert.notEqual(await page.$eval('.native-session-output .xterm-rows > div:first-child', (el) => el.textContent), before);
-    assert.equal(await page.$('.native-session-output [aria-label="Back to bottom"]'), null);
-    await page.focus(".native-session-output .xterm-helper-textarea");
-    await page.keyboard.press("Escape");
+    await page.waitForSelector('.native-session-output [aria-label="Back to bottom"]');
+    await page.click('.native-session-output [aria-label="Back to bottom"]');
     await page.waitForFunction(() => document.querySelector('.native-session-output .xterm-rows')?.textContent.includes("HISTORY_299"));
-    phase = "local drag and track click";
-    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute("aria-valuenow") === "100", {}, bar);
-    await page.evaluate(() => { window.__scrollInputs = []; });
-    await dragThumb(.5);
-    assert.ok(Math.abs(await percent() - 50) <= 1);
-    assert.ok(!await page.$eval('.native-session-output .xterm-rows', el => el.textContent.includes("HISTORY_299")));
-    const track = await (await page.$(bar)).boundingBox();
-    await page.mouse.click(track.x + 7, track.y + 5);
-    await page.waitForFunction(selector => Number(document.querySelector(selector).getAttribute("aria-valuenow")) < 49, {}, bar);
-    await dragThumb(1);
-    assert.equal(await percent(), 100);
-    assert.ok(await page.evaluate(() => document.activeElement.matches(".xterm-helper-textarea")));
-    assert.equal(await page.evaluate(() => window.__scrollInputs.length), 0, "local history navigation sends no input");
 
     phase = "large local scrollback";
     send("AW_LONG_HISTORY\r");
@@ -248,10 +199,6 @@ try {
     assert.equal(results.largeScrollback.packets, 0);
     assert.ok(results.largeScrollback.maxFrameMs < 150, "large scrollback must remain responsive");
     assert.notEqual(await page.$eval('.native-session-output .xterm-rows > div:first-child', (el) => el.textContent), firstLine);
-    await dragThumb(0);
-    assert.equal(await percent(), 0);
-    await dragThumb(1);
-    assert.equal(await percent(), 100);
     assert.equal(await readFile(statePath, "utf8"), nativeBefore);
     assert.deepEqual(errors, []);
   }

@@ -3,7 +3,6 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { emptySessionGraph, updateSessionGraph, matchesSessionTags } from "../packages/protocol/src/sessionGraph.ts";
-import { populateSessionBoard, moveSessionOnBoard } from "../packages/protocol/src/sessionBoard.ts";
 import { LocalStore } from "../packages/core/src/storage/localStore.ts";
 import { SqliteStore } from "../packages/core/src/storage/sqliteStore.ts";
 import { createWorkbenchServer } from "../apps/server/src/index.ts";
@@ -17,20 +16,6 @@ const apply = (graph, operation) => updateSessionGraph(graph, operation, ids, gr
 let server;
 const environment = Object.fromEntries(["CODEX_HOME", "CODEX_CLI_COMMAND", "AGENT_WORKBENCH_TEST_CODEX_STATE"].map((key) => [key, process.env[key]]));
 try {
-  // Older saves captured the entire To do list whenever any card moved.
-  const legacy = { todo: ["old", "active"], doing: ["b", "a"], done: ["d", "c"] };
-  const recent = ["new", "active", "a", "b", "c", "d", "old"].map((id, index) =>
-    ({ id, lastUpdated: new Date(Date.parse(now) - index * 1000).toISOString() }));
-  const sorted = populateSessionBoard(legacy, recent);
-  assert.deepEqual(sorted, { ...legacy, todo: ["new", "active", "old"] });
-  const ordered = moveSessionOnBoard(legacy, recent, { sessionId: "old", column: "todo", beforeSessionId: "new" });
-  assert.deepEqual(populateSessionBoard(ordered, recent).todo, ["old", "new", "active"]);
-  const updated = { id: "active", lastUpdated: new Date(Date.parse(ordered.todoOrderedAt) + 1000).toISOString() };
-  const refreshed = populateSessionBoard(ordered, [updated, ...recent.filter(item => item.id !== updated.id)]);
-  assert.deepEqual(refreshed, { ...ordered, todo: ["active", "old", "new"] });
-  assert.deepEqual(populateSessionBoard(refreshed, [{ ...updated, id: "next" }]).todo, ["next", "active", "old", "new"]);
-  assert.deepEqual(legacy.todo, ["old", "active"], "display sorting never mutates stored data");
-
   let graph = apply(emptySessionGraph(), { type: "stack.create", name: " Backend ", sessionIds: ids.slice(0, 3) });
   const backend = graph.stacks[0].id;
   assert.equal(graph.stacks[0].name, "Backend");
@@ -83,19 +68,12 @@ try {
   assert.equal(concurrent.find((result) => result.status === "rejected").reason.statusCode, 409);
   stored = await store.getSessionGraph("codex");
   stored = await store.updateSessionGraph("codex", { type: "tags.assign", sessionIds: [ids[3]], tagIds: [stored.tags[0].id] }, ids, stored.revision);
-  const pinned = join(root, "saved project");
-  assert.deepEqual(await store.listProjectPins(), []);
-  await store.setProjectPin(pinned, true);
   const reloaded = new LocalStore(storePath); await reloaded.init(); assert.deepEqual(await reloaded.getSessionGraph("codex"), stored);
   assert.deepEqual(await reloaded.getSessionGraph("claude"), emptySessionGraph(), "relationships are scoped to the current CLI");
   assert.equal((await reloaded.listPrompts())[0].id, "existing");
-  assert.deepEqual(await reloaded.listProjectPins(), [pinned]);
   const boardBefore = await reloaded.getSessionBoard("codex");
   const sqlite = new SqliteStore(join(root, "graph.sqlite"), storePath); await sqlite.init();
   assert.deepEqual(await sqlite.getSessionGraph("codex"), stored, "legacy migration includes graph and tag data");
-  assert.deepEqual(await sqlite.listProjectPins(), [pinned]);
-  assert.deepEqual(await sqlite.setProjectPin(pinned, true), [pinned]);
-  assert.deepEqual(await sqlite.setProjectPin(pinned, false), []);
   await sqlite.deleteNativeSessions("codex", [ids[1], ids[3]]);
   const sqlCleaned = await sqlite.getSessionGraph("codex");
   assert.equal(sqlCleaned.stacks[0].sessionIds.includes(ids[1]), false);

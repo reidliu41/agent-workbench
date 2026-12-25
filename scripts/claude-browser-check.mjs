@@ -108,52 +108,6 @@ try {
   const newStart = (await events()).find((event) => event.kind === "start" && event.id === newId);
   assert.equal(newStart.cwd, second); assert.deepEqual(newStart.args, ['--session-id', newId]);
 
-  phase = "connection for an existing Claude session";
-  await page.click(`.native-session-row[data-session-id="${newId}"] .session-actions-button`);
-  await clickText('.session-actions-menu button', 'Connection');
-  await page.waitForSelector('.session-action-dialog .network-buttons');
-  assert.equal(await page.$('.session-action-dialog .session-model'), null);
-  await clickText('.network-buttons button', 'Direct');
-  await page.click('.session-network input[type=checkbox]');
-  await page.click('.session-action-dialog button[type=submit]');
-  await page.waitForSelector('.session-action-dialog', { hidden: true });
-  assert.equal((await events()).filter(e => e.kind === 'start' && e.id === newId).length, 1);
-  const launch = { network: 'direct' };
-  assert.deepEqual((await api('/api/native-sessions/launch-options?backendId=claude&sessionId=' + newId)).launch, launch);
-  await page.click('[aria-label="New session"]');
-  await page.waitForSelector('.new-session-connection[aria-expanded=false]');
-  assert.match(await page.$eval('.new-session-connection', e => e.textContent), /direct/i);
-  await page.click('.new-session-connection');
-  await page.waitForSelector('.new-native-session-dialog .network-buttons');
-  assert.equal(await page.$eval('.network-buttons [aria-pressed=true]', e => e.textContent), 'Direct');
-  assert.equal(await page.$('.new-native-session-dialog .session-model'), null);
-  await page.click('.new-native-session-dialog [aria-label="Close"]');
-
-  phase = "mobile Claude choice with application cursor keys and no keyboard focus";
-  const phone = await browser.newPage();
-  await phone.setViewport({ width: 367, height: 720, isMobile: true, hasTouch: true });
-  await phone.goto(`${base}/mobile/?token=${token}&backend=claude&session=${newId}`);
-  await phone.waitForSelector('.mobile-terminal-keys button:enabled');
-  await phone.evaluate(async ({ token, newId }) => {
-    const tasks = await (await fetch('/api/tasks?token=' + token)).json();
-    const taskId = tasks.find(task => task.agentSessionId === newId).id;
-    const socket = new WebSocket('ws://' + location.host + '/ws?token=' + token);
-    await new Promise(resolve => socket.addEventListener('open', resolve));
-    socket.send(JSON.stringify({ type: 'terminal.input', taskId, data: 'AW_CHOICE\r' }));
-    socket.close();
-  }, { token, newId });
-  const shows = text => phone.waitForFunction(text => document.querySelector('.xterm-rows')?.textContent.includes(text), { timeout: 4500 }, text);
-  await shows('> No');
-  assert.equal(await phone.evaluate(() => document.activeElement?.tagName === 'TEXTAREA'), false);
-  for (const [key, expected] of [['ArrowDown', '> Yes'], ['ArrowUp', '> No'], ['ArrowDown', '> Yes'], ['Enter', 'Confirmed Yes']]) {
-    await phone.tap('.mobile-terminal-keys [aria-label="' + key + '"]');
-    await shows(expected);
-  }
-  const input = (await events()).filter(e => e.kind === 'input' && e.id === newId).map(e => e.data);
-  assert.deepEqual(input.slice(input.lastIndexOf('AW_CHOICE\r') + 1), ['\x1bOB', '\x1bOA', '\x1bOB', '\r']);
-  await phone.close();
-  await page.bringToFront();
-
   phase = "Claude delete menu and confirmation";
   await page.click(`.native-session-row[data-session-id="${id(3)}"] .session-actions-button`); await page.click('.session-delete-action');
   assert.equal(await page.$eval('#session-action-title', (el) => el.textContent), 'Delete Claude session?');

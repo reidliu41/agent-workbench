@@ -10,14 +10,14 @@ const finishedLine = /^\s*[✻✶✽✢✳✺]\s+.{1,50} for \d[^\n]{0,30}· don
 const codexFinishedLine = /^\s*[▸•]\s+Worked for (?:\d+[hms]\s*){1,3}(?:[•·]\s*\d{1,2}:\d{2}(?: [AP]M)?)?\s*$/i;
 const questionLine = /^\s*(?:Enter to select · (?:Tab|Space) to |Tab to add notes · Enter to submit|Enter to submit · Esc to cancel)/i;
 
-function latestFinish(lines: string[]) {
+function latestFinish(lines: string[]): string | undefined {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
     if (finishedLine.test(line) || codexFinishedLine.test(line)) return line.trim();
   }
 }
 
-function screenState(lines: string[], nativeWorking?: () => boolean) {
+function screenState(lines: string[], nativeWorking?: () => boolean): ActivityState | "idle" {
   if (lines.some(line => approvalLine.test(line))) return "approval";
   if (nativeWorking ? nativeWorking() : lines.some(line => workingLine.test(line))) return "working";
   return "idle";
@@ -27,7 +27,7 @@ export function nativeAgentWorking(lines: string[]): boolean {
   return screenState(lines) === "working";
 }
 
-/** Output-driven and bounded to the existing screen (at most 80 × 240 cells).
+/** Output-driven and bounded to the existing screen (at most 80 by 240 cells).
  * There is no history scan, repeating timer, process probe or model request. */
 export class AgentActivity {
   private timer?: NodeJS.Timeout;
@@ -84,8 +84,11 @@ export class AgentActivity {
       }
       // Only interpret a new footer following a live turn. Old completion
       // markers remain visible when a later turn is interrupted.
-      if (lines.some(line => questionLine.test(line))) return this.update("input");
-      const finish = this.state === "working" && latestFinish(lines);
+      if (lines.some(line => questionLine.test(line))) {
+        this.update("input");
+        return;
+      }
+      const finish = this.state === "working" ? latestFinish(lines) : undefined;
       this.update(finish && finish !== this.previousFinish ? "finished" : "idle");
     }, 250);
     this.timer.unref();
@@ -104,7 +107,17 @@ export class AgentActivity {
     if (state === this.state) return;
     const wasWorking = this.state === "working";
     this.state = state;
-    if (wasWorking !== (state === "working")) this.changed(!wasWorking);
-    this.transition?.(state);
+    if (wasWorking !== (state === "working")) {
+      try {
+        this.changed(!wasWorking);
+      } catch {
+        // Do not allow an activity listener error inside a timer to crash the server.
+      }
+    }
+    try {
+      this.transition?.(state);
+    } catch {
+      // Activity Center failures must never affect the terminal lifecycle.
+    }
   }
 }

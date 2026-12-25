@@ -8,7 +8,7 @@ Default storage is a local JSON store:
 ~/.agent-workbench/store.json
 ```
 
-The shared catalog keeps task metadata and organization settings. Mix stores its message history separately.
+The JSON store keeps installation simple and avoids native database dependencies in the published npm package.
 
 ## Core Entities
 
@@ -44,10 +44,10 @@ Fields include:
 - worktreePath,
 - worktreeBranch,
 - branches,
-- legacy discussion configuration when present,
+- brainstorm config for Brainstorm Mix sessions,
 - timestamps.
 
-Mix groups reference a project directory without creating an implementation worktree.
+Implementation sessions have a worktree branch. Brainstorm Mix sessions normally do not; they keep participant config and transcript location instead.
 
 ### Event
 
@@ -58,17 +58,21 @@ Append-only record of session activity:
 - approvals,
 - terminal state,
 - diff updates,
-- legacy discussion rounds and participant responses,
+- brainstorm round/participant responses,
 - apply patch/snapshot/delivery actions,
 - errors.
 
-### Mix history
+### Brainstorm Transcript
 
-The backend ID `brainstorm-mix` remains stable for existing links, names, boards and graphs. On first open, Mix imports prior user messages, participant responses and round summaries from saved events. It leaves existing transcript files in place.
+Brainstorm Mix stores a markdown transcript and JSONL round log outside the project repository:
 
-The private database defaults to `~/.agent-workbench/store.json.mix.sqlite` and follows the configured store path. The rooms table holds the folder, roster, CLI session IDs, context cursors, queue, automatic reply budget, tasks and edit revision. The messages table is indexed by group and sequence. Message inserts and queue updates share a transaction. The catalog reads timestamps and counts without loading message bodies.
+```text
+~/.agent-workbench/brainstorm/<session-id>/
+```
 
-The selected group receives a snapshot and live updates through its own authenticated WebSocket. Earlier messages load on demand. Only finished replies advance a member's native session cursor. Interrupted turns stay paused until the user continues or stops them. Deleting a group clears its Workbench records and leaves native CLI histories in place.
+This keeps planning discussion separate from git diffs and implementation worktrees.
+
+The session stores available participants and the last selected participant set. Each brainstorm message can override participants for that round, which supports per-round selection and `@agent` targeting without changing the session definition.
 
 ### Diff Snapshot
 

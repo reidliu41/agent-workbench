@@ -2,44 +2,53 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import websocket from "@fastify/websocket";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { access, readFile, readdir } from "node:fs/promises";
+import { constants, createReadStream } from "node:fs";
+import { access, open, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { createRequire as createModuleRequire } from "node:module";
 import { homedir, networkInterfaces } from "node:os";
-import { dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as pty from "node-pty";
+import type { IPty } from "node-pty";
+
+type NodePtyModule = typeof import("node-pty");
+let cachedNodePty: NodePtyModule | undefined;
+
+function loadNodePty(): NodePtyModule {
+  if (cachedNodePty) return cachedNodePty;
+  const req = createModuleRequire(import.meta.url);
+  cachedNodePty = req("node-pty") as NodePtyModule;
+  return cachedNodePty;
+}
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { codexResumeArgs } from "./codexTerminal.js";
 import { CodexHistoryBridge } from "./codexHistoryBridge.js";
-import { VoiceApprovals } from "./voiceApprovals.js";
-import { connectSideChat } from "./sideChat.js";
 import { trackMouseEncoding } from "./terminalMouseEncoding.js";
-import { ShellLayouts } from "./shellLayouts.js";
-import { shellLeaves, type ShellChange, type ShellResult } from "@agent-workbench/protocol";
 import { ShellInputrc } from "./shellInputrc.js";
 import { inspectSelectionShell } from "./shellSelection.js";
 import { ShellPromptReadiness } from "./shellPrompt.js";
-import { SHELL_SELECTION_LIMIT, VOICE_WINDOW_MS, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
+import { ShellLayouts } from "./shellLayouts.js";
+import { shellLeaves, type ShellChange, type ShellResult } from "@agent-workbench/protocol";
+import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
-import { readLessonReply } from "./learnReplies.js";
-import { registerStudyNotes } from "./studyNotes.js";
-import { registerBackups, type BackupState } from "./backups.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
+import { registerBackups, type BackupState } from "./backups.js";
 import { registerCaptures } from "./captures.js";
+import { registerStudyNotes } from "./studyNotes.js";
 import { ActivityCenter } from "./activityCenter.js";
 import { AgentActivity } from "./agentActivity.js";
+import { attachBrainstormActivity } from "./brainstormActivity.js";
 import { SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, type DeleteSkillRequest, type SaveSkillRequest } from "@agent-workbench/protocol";
 import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { CodexTurnActivity, EventBus, GitClient, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, openCodeSessionWorking } from "@agent-workbench/core";
-import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, QwenTerminalBackend, OpenCodeTerminalBackend } from "@agent-workbench/adapters";
+import { CodexTurnActivity, EventBus, captureTaskScope, GitClient, HERMES_SESSION_ID, hermesSessionResumeArgs, OPENCODE_SESSION_ID, prepareSessionDirectory, validateHermesProfile, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
+import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, HermesTerminalBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
+  ActivityAction,
   ClientMessage,
-  MixAction,
   SavePromptRequest,
   SaveShellCommandRequest,
   UpdateSessionGraphRequest,
@@ -61,8 +70,8 @@ import type {
   ImportGeminiSessionRequest,
   ImportNativeCliSessionRequest,
   NativeCliBackendId,
-  NativeCliSession,
   NativeCliProjectSession,
+  NativeCliSession,
   MoveSessionBoardRequest,
   UpdateSessionCustomizationRequest,
   OpenNativeCliSessionRequest,
@@ -75,7 +84,6 @@ import type {
   SendSessionMessageRequest,
   ServerMessage,
   SessionActivity,
-  ActivityAction,
   SetSessionModeRequest,
   SlashCommandInfo,
   SystemDoctorResponse,
@@ -89,6 +97,7 @@ import type {
   UploadSessionImageRequest,
   UploadSessionImageResponse,
 } from "@agent-workbench/protocol";
+export { readStudyNote, writeStudyNote } from "./studyNotes.js";
 
 export interface ServerOptions {
   host?: string;
@@ -98,7 +107,6 @@ export interface ServerOptions {
   worktreeRoot?: string;
   logger?: boolean;
   skillHome?: string;
-  mixProxy?: NodeJS.ProcessEnv;
 }
 
 export interface StartedServer {
@@ -114,38 +122,82 @@ export interface StartedServer {
   };
 }
 
+export function redactTokenFromUrl(url: string): string {
+  return url.replace(/([?&]token=)[^&#]*/gi, "$1[REDACTED]");
+}
+
+export const workbenchLoggerOptions = {
+  redact: {
+    paths: [
+      "req.headers.authorization",
+      "req.headers.cookie",
+      "req.headers.referer",
+      'req.headers["proxy-authorization"]',
+      'res.headers["set-cookie"]',
+    ],
+    censor: "[REDACTED]",
+  },
+  serializers: {
+    req(request: FastifyRequest) {
+      return {
+        id: request.id,
+        method: request.method,
+        url: redactTokenFromUrl(request.url),
+        host: request.headers.host,
+        remoteAddress: request.ip,
+        remotePort: request.socket?.remotePort,
+      };
+    },
+  },
+};
+
 // Session state lives for the lifetime of the host. Only the HTTP routes and
 // handlers for newly connected sockets change during a managed restart.
-export async function createSessionHost(options: ServerOptions) {
-  const storePath = options.storePath ?? process.env.AGENT_WORKBENCH_STORE_PATH;
+export async function createSessionHost(options: ServerOptions = {}) {
   const worktreeRoot = options.worktreeRoot ?? process.env.AGENT_WORKBENCH_WORKTREE_ROOT ?? join(homedir(), ".agent-workbench", "worktrees");
   const eventBus = new EventBus();
-  const store = createWorkbenchStore(storePath);
+  const store = createWorkbenchStore(options.storePath ?? process.env.AGENT_WORKBENCH_STORE_PATH);
   const orchestrator = new WorkbenchOrchestrator({
-    mixProxy: options.mixProxy,
     store,
     git: new GitClient(),
     eventBus,
-    backends: [new GeminiAcpBackend(), new GeminiBackend(), new CodexTerminalBackend(), new ClaudeTerminalBackend(), new OpenCodeTerminalBackend(), new QwenTerminalBackend(), new CopilotTerminalBackend(), new GenericPtyBackend()],
+    backends: [new GeminiAcpBackend(), new GeminiBackend(), new CodexTerminalBackend(), new ClaudeTerminalBackend(), new OpenCodeTerminalBackend(), new HermesTerminalBackend(), new QwenTerminalBackend(), new CopilotTerminalBackend(), new GenericPtyBackend()],
     worktreeRoot,
   });
   await orchestrator.init();
   const skills = new NativeSkillLibrary(options.skillHome);
   const center = new ActivityCenter(store.path + ".activity.json");
-  orchestrator.mix.onActivity = (sessionId, title, state) => center.transition({ backendId: "brainstorm-mix", sessionId, title }, state);
   const terminals = new TerminalManager(orchestrator, center);
   const handoffs = new SessionHandoffs(store, orchestrator, (id) => terminals.ensureClaudeHandoffTarget(id));
   await Promise.all([handoffs.init(), center.init()]);
-
+  // Brainstorm Mix is the local multi-participant runner. Upstream MixRooms
+  // P2P lifecycle hooks are intentionally absent from this build.
+  const brainstormActivity = attachBrainstormActivity({
+    eventBus,
+    center,
+    listTasks: () => store.listTasks(),
+  });
+  await brainstormActivity.seed();
   const backups: BackupState = { busy: false };
   const handoffTimer = setInterval(() => { void handoffs.observeReplies().catch(() => undefined); }, 5000);
   handoffTimer.unref();
+  let closed = false;
   return {
-    worktreeRoot, eventBus, store, orchestrator, skills, center, terminals, handoffs, backups,
+    worktreeRoot,
+    eventBus,
+    store,
+    orchestrator,
+    skills,
+    center,
+    brainstormActivity,
+    terminals,
+    handoffs,
+    backups,
     async close() {
+      if (closed) return;
+      closed = true;
       clearInterval(handoffTimer);
-      await backups.ready?.dispose();
-      await orchestrator.mix.close();
+      brainstormActivity.stop();
       await terminals.close();
       await center.close();
     },
@@ -157,20 +209,27 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   const port = options.port ?? numberFromEnv("AGENT_WORKBENCH_PORT", 3030);
   const token = options.token ?? process.env.AGENT_WORKBENCH_TOKEN ?? createLocalToken();
   const sessions = await createSessionHost(options);
-  const { app, activate } = await prepareGateway(sessions, { ...options, host, port, token }, false);
-  app.addHook("onClose", () => sessions.close());
-  activate();
-  await app.listen({ host, port });
-  const urls = createAccessUrls(host, port, token);
-
-  return {
-    app,
-    host,
-    port,
-    token,
-    url: urls.network[0] ?? urls.local[0] ?? `http://${formatUrlHost(host)}:${port}/?token=${encodeURIComponent(token)}`,
-    urls,
-  };
+  let app: FastifyInstance | undefined;
+  try {
+    const prepared = await prepareGateway(sessions, { ...options, host, port, token }, false);
+    app = prepared.app;
+    app.addHook("onClose", () => sessions.close());
+    prepared.activate();
+    await app.listen({ host, port });
+    const urls = createAccessUrls(host, port, token);
+    return {
+      app,
+      host,
+      port,
+      token,
+      url: urls.network[0] ?? urls.local[0] ?? `http://${formatUrlHost(host)}:${port}/?token=${encodeURIComponent(token)}`,
+      urls,
+    };
+  } catch (error) {
+    await app?.close().catch(() => undefined);
+    await sessions.close().catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function prepareGateway(
@@ -179,52 +238,78 @@ export async function prepareGateway(
   managed: boolean,
 ) {
   const { host, port, token } = options;
-  const { worktreeRoot, eventBus, store, orchestrator, skills, center, terminals, handoffs, backups } = sessions;
-  const app = Fastify({ logger: options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1" });
-  // A retired router must never close established terminal and approval sockets.
-  await app.register(websocket, managed ? { options: { clientTracking: false } } : {});
+  const { worktreeRoot, eventBus, store, orchestrator, skills, center, brainstormActivity, terminals, handoffs, backups } = sessions;
+  const loggerEnabled = options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1";
+  // Fastify's default AJV `removeAdditional: true` silently strips unknown fields, defeating
+  // every `additionalProperties: false` schema; strict validation must fail closed with 400.
+  const app = Fastify({
+    logger: loggerEnabled ? workbenchLoggerOptions : false,
+    ajv: { customOptions: { removeAdditional: false } },
+  });
+  await app.register(websocket, {
+    options: {
+      maxPayload: 256 * 1024,
+      perMessageDeflate: false,
+      // A retired router must never close established terminal and approval sockets.
+      ...(managed ? { clientTracking: false } : {}),
+    },
+  });
 
-  app.setErrorHandler((error, _request, reply) => {
+
+  app.setErrorHandler((error, request, reply) => {
     const normalized = normalizeApiError(error);
+    if (normalized.statusCode >= 500) request.log.error({ err: error }, "Request failed");
     reply.code(normalized.statusCode).send(normalized);
   });
 
+  app.addHook("onSend", async (_request, reply) => {
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("x-frame-options", "DENY");
+    reply.header("referrer-policy", "no-referrer");
+    if (!reply.getHeader("content-security-policy")) {
+      reply.header(
+        "content-security-policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      );
+    }
+  });
+
   app.addHook("preHandler", async (request, reply) => {
-    if (request.url.startsWith("/api/health")) {
+    const pathname = request.url.split("?")[0];
+    if (pathname === "/api/health") {
       return;
     }
-    if (request.url.startsWith("/ws")) {
+    if (pathname === "/ws") {
       return;
     }
     if (!request.url.startsWith("/api/")) {
       return;
     }
-    if (isBackupDownload(request)) return;
-    await requireToken(request, reply, token);
+    await requireToken(request, reply, token, host);
   });
-
-  // Authenticate before accepting the larger browser library body.
-  const isBackupDownload = registerBackups(app, store.path, backups, (request, reply) => requireToken(request, reply, token));
 
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { backup: 1, backupProgress: 1, mix: 1, learn: 1, studyNotes: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, shellPanes: terminals.shellLayouts ? 1 : undefined, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
-    storagePath: store.path,
+    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, activityCenter: 1, shellCommands: 1, shellPanes: terminals.shellLayouts ? 1 : undefined, nativeOpenCode: 1, nativeHermes: 1, capture: 1, studyNotes: 1, backups: 1 },
   }));
 
   app.get("/api/storage/status", async () => store.health());
 
   app.patch("/api/activity", {
+    bodyLimit: 4096,
     schema: { body: {
       type: "object", required: ["action"], additionalProperties: false,
-      properties: { action: { type: "string", enum: ["readAll", "read", "unread", "mute", "unmute"] },
-        id: { type: "string", minLength: 1, maxLength: 64 } },
+      properties: {
+        action: { type: "string", enum: ["readAll", "read", "unread", "mute", "unmute"] },
+        id: { type: "string", pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" },
+      },
     } },
   }, async (request, reply) => {
     const input = request.body as ActivityAction;
     if (input.action !== "readAll" && !input.id) return reply.code(400).send({ message: "Select an activity." });
     center.apply(input);
+    reply.header("cache-control", "private, no-store");
     return { ok: true };
   });
 
@@ -257,6 +342,7 @@ export async function prepareGateway(
         label: "Claude Code terminal",
       },
       { command: process.env.OPENCODE_CLI_COMMAND ?? "opencode", envVar: "OPENCODE_CLI_COMMAND", id: "opencode", label: "OpenCode terminal" },
+      { command: process.env.HERMES_CLI_COMMAND ?? "hermes", envVar: "HERMES_CLI_COMMAND", id: "hermes", label: "Mad Hermes terminal" },
       {
         command: process.env.QWEN_CODE_COMMAND ?? "qwen",
         envVar: "QWEN_CODE_COMMAND",
@@ -271,9 +357,9 @@ export async function prepareGateway(
       },
       {
         command: "workbench",
-        envVar: "AGENT_WORKBENCH_MIX_TIMEOUT_MS",
+        envVar: "AGENT_WORKBENCH_BRAINSTORM_TIMEOUT_MS",
         id: "brainstorm-mix",
-        label: "Mix",
+        label: "Brainstorm Mix",
       },
       {
         command: process.env.AGENT_WORKBENCH_FALLBACK_COMMAND ?? "bash",
@@ -285,7 +371,7 @@ export async function prepareGateway(
     host,
     port,
     security: {
-      allInterfaces: host === "0.0.0.0",
+      allInterfaces: isAllInterfaces(host),
       tokenSource: process.env.AGENT_WORKBENCH_TOKEN ? "environment" : "generated",
     },
     storage: {
@@ -301,20 +387,21 @@ export async function prepareGateway(
   }));
 
   app.get("/api/system/doctor", async (): Promise<SystemDoctorResponse> => {
-    const [node, git, gemini, codex, claude, opencode, qwen, copilot, storage] = await Promise.all([
+    const [node, git, gemini, codex, claude, opencode, hermes, qwen, copilot, storage] = await Promise.all([
       checkCommand("node", ["-v"]),
       checkCommand("git", ["--version"]),
       checkCommand(process.env.GEMINI_CLI_COMMAND ?? "gemini", ["--version"]),
       checkCommand(process.env.CODEX_CLI_COMMAND ?? "codex", ["--version"]),
       checkCommand(process.env.CLAUDE_CODE_COMMAND ?? "claude", ["--version"]),
       checkCommand(process.env.OPENCODE_CLI_COMMAND ?? "opencode", ["--version"]),
+      checkCommand(process.env.HERMES_CLI_COMMAND ?? "hermes", ["--version"]),
       checkCommand(process.env.QWEN_CODE_COMMAND ?? "qwen", ["--version"]),
       checkCommand(process.env.COPILOT_CLI_COMMAND ?? "copilot", ["--version"]),
       store.health(),
     ]);
     const usesJsonStore = extname(storage.path).toLowerCase() === ".json";
     return {
-      checks: [node, git, gemini, codex, claude, opencode, qwen, copilot],
+      checks: [node, git, gemini, codex, claude, opencode, hermes, qwen, copilot],
       host,
       port,
       storage: {
@@ -324,30 +411,18 @@ export async function prepareGateway(
         path: storage.path,
       },
       warnings: [
-        host === "0.0.0.0" ? "Server is listening on all interfaces. Keep the token private and prefer SSH port forwarding." : undefined,
+        isAllInterfaces(host) ? "Server is listening on all interfaces. Keep the token private and prefer SSH port forwarding." : undefined,
         usesJsonStore && !storage.backupExists ? "JSON storage backup has not been created yet." : undefined,
         gemini.ok ? undefined : "Gemini CLI is not available; structured Gemini ACP sessions will not work until it is installed and authenticated.",
         codex.ok ? undefined : "Codex CLI is not available; Codex terminal sessions will not work until it is installed and authenticated.",
         claude.ok ? undefined : "Claude Code is not available; Claude terminal sessions will not work until it is installed and authenticated.",
+        opencode.ok ? undefined : "OpenCode is not available; OpenCode terminal sessions will not work until it is installed and authenticated.",
+        hermes.ok ? undefined : "Mad Hermes is not available; Mad Hermes terminal sessions will not work until it is installed and authenticated.",
         qwen.ok ? undefined : "Qwen Code is not available; Qwen terminal sessions will not work until it is installed and authenticated.",
         copilot.ok ? undefined : "GitHub Copilot CLI is not available; Copilot terminal sessions will not work until it is installed and authenticated.",
       ].filter((warning): warning is string => Boolean(warning)),
     };
   });
-
-  // Only the mobile entry point is inside the installed app's service-worker scope.
-  app.get("/mobile/", async (_request, reply) => {
-    const index = await findWebAsset("mobile/index.html");
-    if (!index) return reply.code(404).send({ error: "Web build not found." });
-    return reply.type("text/html").header("Cache-Control", "no-store").send(createReadStream(index));
-  });
-  for (const file of ["app.webmanifest", "sw.js", "aw-192.png", "aw-512.png"]) {
-    app.get("/mobile/" + file, async (_request, reply) => {
-      const path = await findWebAsset(join("mobile", file));
-      if (!path) return reply.code(404).send({ error: "Asset not found." });
-      return reply.type(contentType(path)).header("Cache-Control", "no-cache").send(createReadStream(path));
-    });
-  }
 
   app.get("/", async (request, reply) => {
     const indexPath = await findWebAsset("index.html");
@@ -355,9 +430,17 @@ export async function prepareGateway(
       return reply.type("text/html").send(await readFile(indexPath, "utf8"));
     }
 
-    const webHost = process.env.AGENT_WORKBENCH_WEB_PUBLIC_HOST ?? request.hostname.split(":")[0] ?? "127.0.0.1";
+    const rawPublicHost = process.env.AGENT_WORKBENCH_WEB_PUBLIC_HOST?.trim();
+    const publicHost = rawPublicHost
+      ? extractHostHeaderHostname(formatUrlHost(rawPublicHost))
+      : undefined;
+    const requestHostname = isAllowedHost(request.headers.host, host)
+      ? extractHostHeaderHostname(request.headers.host ?? "")
+      : undefined;
+    const webHost = publicHost ?? requestHostname ?? "127.0.0.1";
     const webPort = numberFromEnv("AGENT_WORKBENCH_WEB_PORT", 5173);
-    const devUi = `http://${webHost}:${webPort}/?token=${encodeURIComponent(token)}`;
+    const devUi = `http://${formatUrlHost(webHost)}:${webPort}/`;
+    const safeDevUi = escapeHtml(devUi);
     return reply.type("text/html").send(`<!doctype html>
 <html lang="en">
   <head>
@@ -371,7 +454,7 @@ export async function prepareGateway(
   </head>
   <body>
     <h1>Agent Workbench API is running</h1>
-    <p>In development, open the Web UI at <a href="${devUi}">${devUi}</a>.</p>
+    <p>In development, open the Web UI at <a href="${safeDevUi}">${safeDevUi}</a> using the access token printed in the server console or via <code>aw url</code>.</p>
     <p>Health endpoint: <code>/api/health</code></p>
   </body>
 </html>`);
@@ -379,7 +462,7 @@ export async function prepareGateway(
 
   app.get("/assets/*", async (request, reply) => {
     const params = request.params as { "*": string };
-    const assetPath = await findWebAsset(join("assets", params["*"]));
+    const assetPath = await findWebAsset(params["*"], "assets");
     if (!assetPath) {
       return reply.code(404).send({ error: "Asset not found." });
     }
@@ -388,21 +471,9 @@ export async function prepareGateway(
 
   app.get("/api/filesystem/directories", async (request): Promise<DirectoryBrowserResponse> => {
     const query = request.query as { path?: string; allowMissing?: string };
-    const directory = await browseDirectories(query.path, query.allowMissing === "1");
-    return { ...directory, homePath: homedir() };
+    return browseDirectories(query.path, query.allowMissing === "1");
   });
 
-  // Catalog folders may never have been imported as Workbench projects.
-  // Pinning one must not create a project or bind its sessions.
-  app.get("/api/project-pins", async () => store.listProjectPins());
-  app.patch("/api/project-pins", async (request, reply) => {
-    const body = request.body as { path?: unknown; pinned?: unknown } | undefined;
-    if (typeof body?.path !== "string" || !isAbsolute(body.path) || body.path.length > 4096 ||
-      body.path.includes("\0") || typeof body.pinned !== "boolean") {
-      return reply.code(400).send({ error: "Invalid project pin." });
-    }
-    return store.setProjectPin(body.path, body.pinned);
-  });
   app.get("/api/projects", async () => orchestrator.listProjects());
 
   app.get("/api/projects/:id/branches", async (request): Promise<ProjectBranchListResponse> => {
@@ -411,7 +482,7 @@ export async function prepareGateway(
   });
 
   app.post("/api/projects", async (request) => {
-    const body = request.body as Partial<CreateProjectRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<CreateProjectRequest>;
     if (!body.path || typeof body.path !== "string") {
       throw new Error("Missing required field: path");
     }
@@ -432,7 +503,8 @@ export async function prepareGateway(
     const taskIds = (await orchestrator.listTasks()).filter((task) => task.projectId === params.id).map((task) => task.id);
     const result = await orchestrator.deleteProject(params.id);
     for (const taskId of taskIds) {
-      setImmediate(() => terminals.stop(taskId));
+      brainstormActivity.forget(taskId);
+      terminals.remove(taskId);
     }
     return { ok: true, ...result };
   });
@@ -442,7 +514,10 @@ export async function prepareGateway(
     return orchestrator.listProjectGeminiSessions(params.id);
   });
 
-  app.get("/api/projects/:id/native-sessions", async (request): Promise<NativeCliProjectSession[]> => {
+  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "hermes", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
+  app.get("/api/projects/:id/native-sessions", {
+    schema: { querystring: { type: "object", properties: { backendId: boardBackendSchema } } },
+  }, async (request): Promise<NativeCliProjectSession[]> => {
     const params = request.params as { id: string };
     const query = request.query as { backendId?: NativeCliBackendId };
     return orchestrator.listProjectNativeSessions(params.id, query.backendId);
@@ -466,6 +541,7 @@ export async function prepareGateway(
     if (!body.sessionId || typeof body.sessionId !== "string") {
       throw new Error("Missing required field: sessionId");
     }
+    validateAgentSessionId(body.backendId, body.sessionId);
     return orchestrator.importNativeCliSession(params.id, body.backendId, body.sessionId, body.modeId);
   });
 
@@ -506,21 +582,22 @@ export async function prepareGateway(
     locationId: { type: "string", pattern: "^[a-f0-9]{24}$" }, name: { type: "string", maxLength: 64, pattern: SKILL_NAME_PATTERN },
     content: { type: "string", minLength: 1, maxLength: SKILL_CONTENT_LIMIT }, revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
   } };
-  const sessionTask = async (id: string) => {
+  const skillTask = async (id: string) => {
     const task = await store.getTask(id);
     if (!task) throw new Error("Session not found.");
     return task;
   };
-  registerStudyNotes(app, store.path, sessionTask);
-  const captures = await registerCaptures(app, store.path, skills, sessionTask, item => terminals.captureReady(item.backend, item.session));
+  const captures = await registerCaptures(app, store.path, skills, skillTask, (item) => terminals.captureReady(item.backend, item.session));
+  registerStudyNotes(app, store.path, skillTask);
+  registerBackups(app, store.path, backups);
   app.get("/api/sessions/:id/skills", async (request, reply) => {
     reply.header("cache-control", "no-store");
-    return skills.list(await sessionTask((request.params as { id: string }).id));
+    return skills.list(await skillTask((request.params as { id: string }).id));
   });
   app.get("/api/sessions/:id/skills/:locationId/:name", async (request, reply) => {
     const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
     reply.header("cache-control", "no-store");
-    return skills.get(await sessionTask(id), locationId, name);
+    return skills.get(await skillTask(id), locationId, name);
   });
   const skillParamsSchema = { type: "object", required: ["id", "locationId", "name"], properties: {
     id: { type: "string", minLength: 1 }, locationId: { type: "string", pattern: "^[a-f0-9]{24}$" },
@@ -529,7 +606,7 @@ export async function prepareGateway(
   app.get("/api/sessions/:id/skills/:locationId/:name/deletion", { schema: { params: skillParamsSchema } }, async (request, reply) => {
     const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
     reply.header("cache-control", "no-store");
-    return skills.previewDeletion(await sessionTask(id), locationId, name);
+    return skills.previewDeletion(await skillTask(id), locationId, name);
   });
   app.delete("/api/sessions/:id/skills/:locationId/:name", { bodyLimit: 16384, schema: {
     params: skillParamsSchema,
@@ -538,11 +615,11 @@ export async function prepareGateway(
     } },
   } }, async (request) => {
     const { id, locationId, name } = request.params as { id: string; locationId: string; name: string };
-    return skills.delete(await sessionTask(id), locationId, name, request.body as DeleteSkillRequest);
+    return skills.delete(await skillTask(id), locationId, name, request.body as DeleteSkillRequest);
   });
   for (const method of ["POST", "PUT"] as const) app.route({ method, url: "/api/sessions/:id/skills", bodyLimit: SKILL_CONTENT_LIMIT * 4 + 4096,
     schema: { body: { ...skillBodySchema, required: [...skillBodySchema.required, ...(method === "PUT" ? ["revision"] : [])] } },
-    handler: async (request) => skills.save(await sessionTask((request.params as { id: string }).id), request.body as SaveSkillRequest, method === "PUT"),
+    handler: async (request) => skills.save(await skillTask((request.params as { id: string }).id), request.body as SaveSkillRequest, method === "PUT"),
   });
   app.post("/api/prompts", { schema: { body: promptBodySchema } }, async (request) => {
     const input = request.body as SavePromptRequest;
@@ -563,21 +640,6 @@ export async function prepareGateway(
 
   app.get("/api/sessions", async () => orchestrator.listTasks());
 
-  app.get("/api/sessions/:id/learn/:requestId", async (request, reply) => {
-    reply.header("Cache-Control", "no-store");
-    const { id, requestId } = request.params as { id: string; requestId: string };
-    if (!/^[a-f0-9]{32}$/.test(requestId)) return reply.code(400).send({ message: "Invalid lesson request." });
-    const task = await store.getTask(id);
-    if (!task) return reply.code(404).send({ message: "Session not found." });
-    if (!task.agentSessionId) return {};
-    const { version } = request.query as { version?: string };
-    try {
-      return await readLessonReply(task.backendId, task.agentSessionId, requestId, version);
-    } catch {
-      return reply.code(503).send({ message: "The native session transcript is unavailable." });
-    }
-  });
-
   app.get("/api/sessions/:id/questions", async (request) => {
     const { id } = request.params as { id: string };
     return orchestrator.listSessionQuestions(id);
@@ -589,12 +651,12 @@ export async function prepareGateway(
       terminals.shellLayouts.get((request.params as { id: string }).id));
     app.post("/api/sessions/:id/shell/layout", {
       bodyLimit: 2048,
-      schema: { body: { type: "object", required: ["action", "id"], properties: {
+      schema: { body: { type: "object", required: ["action", "id"], additionalProperties: false, properties: {
         id: { type: "string", minLength: 1, maxLength: 64 },
         action: { enum: ["tab", "right", "down", "rename", "resize", "close"] },
         name: { type: "string", minLength: 1, maxLength: 48, pattern: "^[^\\x00-\\x1f\\x7f]+$" },
         ratio: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 1 },
-        confirm: { type: "object", required: ["shellId", "revision"], properties: {
+        confirm: { type: "object", required: ["shellId", "revision"], additionalProperties: false, properties: {
           shellId: { type: "string" }, revision: { type: "integer", minimum: 0 },
         } },
       } } },
@@ -639,19 +701,15 @@ export async function prepareGateway(
     return terminals.runSelection(id, input);
   });
 
-  app.get("/api/native-sessions", async (request) => {
+  app.get("/api/native-sessions", {
+    schema: { querystring: { type: "object", properties: { backendId: boardBackendSchema } } },
+  }, async (request) => {
     const query = request.query as { backendId?: string; refresh?: string };
     const backend = query.backendId ?? "codex";
     const catalog = await orchestrator.listNativeSessions(backend, query.refresh === "1");
     if (backend === "codex") terminals.observeCodex(catalog.sessions);
     return catalog;
   });
-
-  // Older hosts own only the original Shell.
-  const closeShells = (id: string) => {
-    if (terminals.closeProjectShells) terminals.closeProjectShells(id);
-    else terminals.stopProjectShell(id);
-  };
 
   app.delete("/api/native-sessions/codex/:sessionId", {
     schema: {
@@ -680,7 +738,7 @@ export async function prepareGateway(
     await terminals.stopClaudeSession(sessionId);
     const result = await orchestrator.deleteNativeClaudeSession(sessionId);
     center.remove("claude", result.deletedSessionIds);
-    for (const id of result.deletedTaskIds) closeShells(id);
+    for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
 
@@ -691,13 +749,33 @@ export async function prepareGateway(
     },
   }, async (request, reply) => {
     const { sessionId } = request.params as { sessionId: string };
-    if ((request.body as { confirmedSessionId: string }).confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
+    const { confirmedSessionId } = request.body as { confirmedSessionId: string };
+    if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     const result = await orchestrator.deleteNativeOpenCodeSession(sessionId);
     center.remove("opencode", result.deletedSessionIds);
-    for (const id of result.deletedTaskIds) { terminals.stop(id); closeShells(id); }
+    for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
-  const boardBackendSchema = { type: "string", enum: ["codex", "claude", "opencode", "gemini", "gemini-acp", "qwen", "copilot", "brainstorm-mix"] };
+
+  app.delete("/api/native-sessions/hermes/:sessionId", {
+    schema: {
+      params: { type: "object", required: ["sessionId"], properties: { sessionId: { type: "string", pattern: HERMES_SESSION_ID.source } } },
+      body: { type: "object", required: ["confirmedSessionId"], additionalProperties: false, properties: {
+        confirmedSessionId: { type: "string" },
+        profile: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+      } },
+    },
+  }, async (request, reply) => {
+    const { sessionId } = request.params as { sessionId: string };
+    const { confirmedSessionId, profile } = request.body as { confirmedSessionId: string; profile?: string };
+    if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
+    validateHermesProfile(profile);
+    const result = await orchestrator.deleteNativeHermesSession(sessionId, profile);
+    center.remove("hermes", result.deletedSessionIds, profile);
+    for (const id of result.deletedTaskIds) terminals.remove(id);
+    return result;
+  });
+
   app.get("/api/session-graph", {
     schema: { querystring: { type: "object", required: ["backendId"], properties: { backendId: boardBackendSchema } } },
   }, async (request) => store.getSessionGraph((request.query as { backendId: string }).backendId));
@@ -726,21 +804,20 @@ export async function prepareGateway(
     } },
   }, async (request, reply) => {
     const { backendId, revision, operation } = request.body as UpdateSessionGraphRequest;
+    if (backendId === "hermes") {
+      const sessionIds = [
+        ...("sessionIds" in operation ? operation.sessionIds : []),
+        ...("source" in operation ? [operation.source, operation.target] : []),
+        ...("positions" in operation ? Object.keys(operation.positions) : []),
+      ];
+      for (const sessionId of sessionIds) validateAgentSessionId(backendId, sessionId);
+    }
     const catalog = await orchestrator.listNativeSessions(backendId);
     try { return await store.updateSessionGraph(backendId, operation, catalog.sessions.map((session) => session.id), revision); }
     catch (error) {
       if (error instanceof SessionGraphError) return reply.code(error.statusCode).send({ message: error.message });
       throw error;
     }
-  });
-  app.get("/api/native-sessions/launch-options", {
-    schema: { querystring: { type: "object", required: ["backendId"], properties: {
-      backendId: { type: "string", enum: ["codex", "claude", "opencode"] },
-      sessionId: { type: "string", minLength: 1, maxLength: 512 },
-    } } },
-  }, async request => {
-    const { backendId, sessionId } = request.query as { backendId: string; sessionId?: string };
-    return orchestrator.launchOptions(backendId, sessionId);
   });
   app.patch("/api/native-sessions/customization", {
     schema: { body: {
@@ -751,13 +828,9 @@ export async function prepareGateway(
         name: { type: "string", maxLength: 200 },
         icon: { type: "string", enum: ["", ...SESSION_ICONS.map((icon) => icon.id)] },
         pinned: { type: "boolean" },
-        launch: { type: "object", required: ["network"], additionalProperties: false, properties: {
-          network: { type: "string", enum: ["auto", "proxy", "direct"] }, model: { type: "string", maxLength: 128 },
-        } },
-        saveDefault: { type: "boolean" },
       },
     } },
-  }, async request => {
+  }, async (request) => {
     const input = request.body as UpdateSessionCustomizationRequest;
     const result = await orchestrator.updateNativeSessionCustomization(input);
     if (input.name !== undefined) terminals.renameActivity(input.backendId, input.sessionId, result.name);
@@ -812,69 +885,22 @@ export async function prepareGateway(
   app.post("/api/native-sessions/open", async (request) => {
     const input = request.body as OpenNativeCliSessionRequest;
     if (!input || typeof input.backendId !== "string") throw new Error("Missing required field: backendId");
-    if (input.title !== undefined && typeof input.title !== "string") throw new Error("Invalid title.");
     if (input.cwd !== undefined && typeof input.cwd !== "string") throw new Error("Invalid cwd.");
     if (input.sessionId !== undefined && typeof input.sessionId !== "string") throw new Error("Invalid sessionId.");
     if (input.taskId !== undefined && typeof input.taskId !== "string") throw new Error("Invalid taskId.");
+    if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") throw new Error("Invalid session folder creation flag.");
+    if (input.profile !== undefined) validateHermesProfile(input.profile);
     return orchestrator.openNativeSession(input);
-  });
-
-  app.get("/api/mix/defaults", async () => orchestrator.mix.defaults());
-  app.get("/api/mix/member-options", async () => orchestrator.mix.memberOptions());
-  app.get("/api/mix/:id/status", async request => {
-    const { id } = request.params as { id: string };
-    await orchestrator.mix.open(id);
-    return orchestrator.mix.status(id);
-  });
-
-  app.get("/api/mix/:id", async request => {
-    const { id } = request.params as { id: string };
-    const { before } = request.query as { before?: string };
-    await orchestrator.mix.open(id);
-    return before === undefined ? orchestrator.mix.snapshot(id) : orchestrator.mix.history(id, Number(before));
-  });
-
-  app.post("/api/mix/:id", { bodyLimit: 100_000 }, async request => {
-    const { id } = request.params as { id: string };
-    await orchestrator.mix.open(id);
-    orchestrator.mix.action(id, request.body as MixAction);
-    return { ok: true };
-  });
-
-  app.delete("/api/native-sessions/brainstorm-mix/:id", async (request, reply) => {
-    const { id } = request.params as { id: string };
-    if ((request.body as { confirmedSessionId?: string })?.confirmedSessionId !== id) {
-      return reply.code(400).send({ message: "Confirm the exact Mix ID before deleting." });
-    }
-    await orchestrator.mix.open(id);
-    const result = await orchestrator.mix.remove(id);
-    center.remove("brainstorm-mix", result.deletedSessionIds);
-    return result;
-  });
-
-  // High-frequency output stays on the selected room's authenticated connection.
-  app.get("/ws/mix/:id", { websocket: true }, (socket, request) => {
-    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
-    if (provided !== token) return socket.close(1008, "Unauthorized");
-    const { id } = request.params as { id: string };
-    void orchestrator.mix.open(id).then(() => {
-      if (socket.readyState !== socket.OPEN) return;
-      const unsubscribe = orchestrator.mix.subscribe(id, update => {
-        if (socket.readyState !== socket.OPEN) return;
-        if (socket.bufferedAmount > 2_000_000) { socket.close(1013); return; }
-        socket.send(JSON.stringify(update));
-      });
-      socket.once("close", unsubscribe);
-    }).catch(() => socket.close(1008, "Mix unavailable"));
   });
 
   app.get("/api/sessions/overview", async () => orchestrator.listSessionOverviews());
 
   app.post("/api/sessions", async (request) => {
-    const body = request.body as Partial<CreateSessionRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<CreateSessionRequest>;
     if (!body.projectId || typeof body.projectId !== "string") {
       throw new Error("Missing required field: projectId");
     }
+    validateAgentSessionId(body.backendId, body.agentSessionId);
     return orchestrator.createSession({
       projectId: body.projectId,
       title: body.title,
@@ -905,7 +931,7 @@ export async function prepareGateway(
 
   app.post("/api/sessions/:id/messages", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as Partial<SendSessionMessageRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<SendSessionMessageRequest>;
     if (!body.prompt || typeof body.prompt !== "string") {
       throw new Error("Missing required field: prompt");
     }
@@ -916,7 +942,7 @@ export async function prepareGateway(
 
   app.post("/api/sessions/:id/mode", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as Partial<SetSessionModeRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<SetSessionModeRequest>;
     if (!body.modeId || typeof body.modeId !== "string") {
       throw new Error("Missing required field: modeId");
     }
@@ -971,7 +997,27 @@ export async function prepareGateway(
     }
     const file = await orchestrator.sessionFileReadInfo(params.id, query.path);
     reply.header("cache-control", "no-store");
-    return reply.type(file.mimeType).send(createReadStream(file.absolutePath));
+    reply.header("content-security-policy", "default-src 'none'; sandbox");
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await open(file.absolutePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    } catch (error) {
+      throw mapSessionFileOpenError(error, file.path);
+    }
+    try {
+      const metadata = await handle.stat();
+      if (!metadata.isFile()) {
+        throw Object.assign(new Error(`Session path is not a regular file: ${file.path}`), {
+          statusCode: 400,
+          code: "INVALID_SESSION_FILE",
+        });
+      }
+      // ReadStream takes ownership of the descriptor and closes it on end/error.
+      return reply.type(file.mimeType).send(createReadStream(file.absolutePath, { fd: handle, autoClose: true }));
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw mapSessionFileOpenError(error, file.path);
+    }
   });
 
   app.get("/api/sessions/:id/tree", async (request): Promise<SessionTreeEntry[]> => {
@@ -1162,21 +1208,21 @@ export async function prepareGateway(
   app.post("/api/sessions/:id/discard", async (request) => {
     const params = request.params as { id: string };
     await orchestrator.deleteSession(params.id);
-    closeShells(params.id);
-    setImmediate(() => terminals.stop(params.id));
+    brainstormActivity.forget(params.id);
+    terminals.remove(params.id);
     return { ok: true };
   });
 
   app.delete("/api/sessions/:id", async (request) => {
     const params = request.params as { id: string };
     await orchestrator.deleteSession(params.id);
-    closeShells(params.id);
-    setImmediate(() => terminals.stop(params.id));
+    brainstormActivity.forget(params.id);
+    terminals.remove(params.id);
     return { ok: true };
   });
 
   app.post("/api/tasks", async (request) => {
-    const body = request.body as Partial<CreateTaskRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<CreateTaskRequest>;
     if (!body.projectId || typeof body.projectId !== "string") {
       throw new Error("Missing required field: projectId");
     }
@@ -1200,7 +1246,7 @@ export async function prepareGateway(
 
   app.post("/api/approvals/:id/respond", async (request) => {
     const params = request.params as { id: string };
-    const body = request.body as Partial<RespondApprovalRequest>;
+    const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<RespondApprovalRequest>;
     if (!body.taskId || typeof body.taskId !== "string") {
       throw new Error("Missing required field: taskId");
     }
@@ -1235,31 +1281,29 @@ export async function prepareGateway(
     return statuses.find((status) => status.id === "gemini-acp");
   });
 
-  app.get("/ws/side-chat/:id", { websocket: true }, (socket, request) => {
-    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
-    if (provided !== token) return socket.close(1008, "Unauthorized");
-    terminals.sideChat((request.params as { id: string }).id, socket);
-  });
-
-  app.get("/ws/voice", { websocket: true }, (socket, request) => {
-    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
-    if (provided !== token) return socket.close(1008, "Unauthorized");
-    terminals.voice.connect(socket);
-  });
-
   app.get("/ws", { websocket: true }, (connection, request) => {
-    const query = request.query as { token?: string; activity?: string; mobile?: string; shellOnly?: string };
+    if (!isAllowedHost(request.headers.host, host)) {
+      rejectSocket(connection, "Forbidden host");
+      return;
+    }
+
+    const origin = request.headers.origin;
+    if (origin && !isAllowedOrigin(origin, request.headers.host, host)) {
+      rejectSocket(connection, "Forbidden origin");
+      return;
+    }
+
+    const query = request.query as { token?: string; activity?: string; shellOnly?: string };
     const provided = extractToken({
       authorization: request.headers.authorization,
       queryToken: query.token,
     });
 
-    if (provided !== token) {
-      connection.close(1008, "Unauthorized");
+    if (!tokenMatches(provided, token)) {
+      rejectSocket(connection, "Unauthorized");
       return;
     }
 
-    if (query.mobile === "1") terminals.markMobile(connection);
     const unsubscribe = query.activity === "1" || query.shellOnly === "1" ? () => undefined : eventBus.onMessage((message: ServerMessage) => {
       connection.send(JSON.stringify(message));
     });
@@ -1305,7 +1349,7 @@ export async function prepareGateway(
           terminals.write(message.taskId, message.data);
         }
         if (message.type === "terminal.resize" && message.taskId) {
-          terminals.resize(message.taskId, message.cols, message.rows, connection);
+          terminals.resize(message.taskId, message.cols, message.rows);
         }
         if (message.type === "terminal.stop" && message.taskId) {
           terminals.stop(message.taskId);
@@ -1338,7 +1382,7 @@ export async function prepareGateway(
           terminals.writeProjectShell(message.taskId, message.data, message.paneId);
         }
         if (message.type === "shell.resize" && message.taskId) {
-          terminals.resizeProjectShell(message.taskId, message.cols, message.rows, connection, message.paneId);
+          terminals.resizeProjectShell(message.taskId, message.cols, message.rows, message.paneId);
         }
         if (message.type === "shell.stop" && message.taskId) {
           terminals.stopProjectShell(message.taskId, message.paneId);
@@ -1354,12 +1398,41 @@ export async function prepareGateway(
     });
   });
 
-  return { app, activate() { terminals.captures = captures; } };
+  return {
+    app,
+    activate() {
+      terminals.captures = captures;
+    },
+  };
+}
+
+export interface RejectableSocket {
+  close(code?: number, data?: string): void;
+  off?(event: "close" | "error", listener: () => void): unknown;
+  once?(event: "close" | "error", listener: () => void): unknown;
+  pause?(): void;
+  terminate?(): void;
+}
+
+export function rejectSocket(connection: RejectableSocket, reason: string, timeoutMs = 500): void {
+  connection.pause?.();
+  const clear = () => {
+    clearTimeout(timer);
+    connection.off?.("close", clear);
+  };
+  const timer = setTimeout(() => {
+    connection.off?.("close", clear);
+    connection.terminate?.();
+  }, timeoutMs);
+  timer.unref?.();
+  connection.once?.("close", clear);
+  connection.once?.("error", clear);
+  connection.close(1008, reason);
 }
 
 interface TerminalSocket {
-  readonly readyState: number;
   send(data: string): void;
+  readyState?: number;
 }
 
 interface WorkbenchApiError {
@@ -1370,7 +1443,7 @@ interface WorkbenchApiError {
   statusCode: number;
 }
 
-function normalizeApiError(error: unknown): WorkbenchApiError {
+export function normalizeApiError(error: unknown): WorkbenchApiError {
   const source = error as { code?: unknown; message?: unknown; statusCode?: unknown };
   const rawMessage = typeof source.message === "string" && source.message.trim() ? source.message : "Unexpected server error.";
   const code = typeof source.code === "string" ? source.code : undefined;
@@ -1385,18 +1458,22 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
-  if ((code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
-  if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
-  if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
+  if (
+    typeof source.statusCode === "number" &&
+    source.statusCode >= 400 &&
+    (code === "NOT_FOUND" || code === "PATH_ESCAPE" || code === "INVALID_SESSION_FILE" || code === "SESSION_FILE_TOO_LARGE" || code === "INVALID_PATH")
+  ) {
+    return apiError(source.statusCode, code, simplifyServerError(rawMessage));
+  }
+
   if (rawMessage.startsWith("Missing required field:")) {
     return apiError(400, "BAD_REQUEST", rawMessage, "Check the request payload and include the required field.");
   }
+  if (/\bgh\b/i.test(rawMessage) && (/not found/i.test(rawMessage) || rawMessage.includes("auth"))) {
+    return apiError(424, "GITHUB_CLI_UNAVAILABLE", rawMessage, "Install and authenticate `gh`, or use branch/push output to create the PR manually.");
+  }
   if (rawMessage.includes("not found") || rawMessage.includes("Not found")) {
     return apiError(404, "NOT_FOUND", rawMessage, "Refresh the page and verify the project or session still exists.");
-  }
-  if (code === "MIX_INPUT") return apiError(400, code, rawMessage);
-  if (/^(Invalid (?:session |launch |model ID|OpenCode model|OPENCODE_CONFIG_CONTENT)|No proxy is configured)/.test(rawMessage)) {
-    return apiError(400, "BAD_REQUEST", rawMessage);
   }
   if (rawMessage.includes("already running")) {
     return apiError(409, "SESSION_BUSY", rawMessage, "Wait for the current turn to finish, or stop it before sending another message.");
@@ -1413,15 +1490,17 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
   if (rawMessage.includes("Failed to initialize checkpointing") && rawMessage.includes("initial-branch")) {
     return apiError(500, "BACKEND_CHECKPOINT_FAILED", simplifyServerError(rawMessage), "Upgrade Git or restart Workbench with Gemini checkpointing disabled.");
   }
-  if (rawMessage.includes("gh") && (rawMessage.includes("not found") || rawMessage.includes("auth"))) {
-    return apiError(424, "GITHUB_CLI_UNAVAILABLE", rawMessage, "Install and authenticate `gh`, or use branch/push output to create the PR manually.");
-  }
-  if (rawMessage.includes("origin") || rawMessage.includes("push branch")) {
+  if (/['"`]origin['"`]|\bremote origin\b|\borigin remotes?\b|\bNo such remote\b/i.test(rawMessage) || rawMessage.includes("push branch")) {
     return apiError(409, "GIT_REMOTE_UNAVAILABLE", rawMessage, "Check the repository origin remote and push permissions.");
   }
 
   const explicitStatus = typeof source.statusCode === "number" && source.statusCode >= 400 ? source.statusCode : 500;
-  return apiError(explicitStatus, code ?? "INTERNAL_ERROR", simplifyServerError(rawMessage), "Open diagnostics for the session and retry after checking the underlying command output.");
+  return apiError(
+    explicitStatus,
+    code ?? "INTERNAL_ERROR",
+    explicitStatus >= 500 ? "Internal server error" : simplifyServerError(rawMessage),
+    explicitStatus >= 500 ? undefined : "Open diagnostics for the session and retry after checking the underlying command output.",
+  );
 }
 
 function apiError(statusCode: number, code: string, message: string, hint?: string): WorkbenchApiError {
@@ -1441,13 +1520,7 @@ function simplifyServerError(value: string): string {
     .trim();
 }
 
-function codexSessionBusy(message: string): Error {
-  return Object.assign(new Error(message), { code: "CODEX_SESSION_BUSY" });
-}
-
 interface TerminalHandle {
-  codexSocket?: string;
-  cancelSideChat?: () => void;
   activity?: AgentActivity;
   privateCodex?: boolean;
   stopping?: boolean;
@@ -1466,53 +1539,50 @@ interface TerminalHandle {
   command: string;
   cwd: string;
   diffRefresh?: NodeJS.Timeout;
+  disposed?: boolean;
   exited?: {
     exitCode: number;
   };
   obsolete?: boolean;
+  recordedStart?: boolean;
   reportedCodexSessionId?: string;
   reportedClaudeSessionId?: string;
   reportedCopilotSessionId?: string;
   reportedGeminiSessionId?: string;
   reportedQwenSessionId?: string;
   sessionLinkRefresh?: NodeJS.Timeout;
-  process: pty.IPty;
+  process: IPty;
   rows: number;
   subscribers: Set<TerminalSocket>;
   task: Task;
 }
 
-class TerminalManager {
+class TerminalOpenAbortedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TerminalOpenAbortedError";
+  }
+}
+
+type ActivitySink = Pick<ActivityCenter, "watch" | "detach" | "transition" | "rename" | "remove" | "close">;
+const noActivity: ActivitySink = {
+  watch() {},
+  detach() {},
+  transition() {},
+  rename() {},
+  remove() {},
+  async close() {},
+};
+
+export class TerminalManager {
   captures?: Awaited<ReturnType<typeof registerCaptures>>;
-
-  captureReady(backend: string, session: string) {
-    for (const [key, handle] of this.sessions) {
-      const task = handle.task;
-      if (handle.channel === "agent" && task.backendId === backend && (task.agentSessionId || task.id) === session) {
-        this.broadcast(key, { type: "capture.ready", taskId: task.id });
-      }
-    }
-  }
-  private readonly sessions = new Map<string, TerminalHandle>();
+  private closed = false;
   private readonly deletingCodex = new Set<string>();
-  private readonly phones = new WeakSet<TerminalSocket>();
-
-  markMobile(socket: TerminalSocket): void { this.phones.add(socket); }
-
-  // A PTY has one physical size. Desktop subscribers keep control of it
-  // while phones mirror the screen at the same character dimensions.
-  private mirrorsDesktop(handle: TerminalHandle, socket?: TerminalSocket): boolean {
-    if (!socket || !this.phones.has(socket)) return false;
-    for (const subscriber of handle.subscribers) if (!this.phones.has(subscriber)) return true;
-    return false;
-  }
-
-  private updatePhones(handle: TerminalHandle): void {
-    for (const socket of handle.subscribers) {
-      if (this.phones.has(socket)) this.sendStatus(socket, handle.task.id, handle);
-    }
-  }
+  private readonly epochs = new Map<string, number>();
+  private readonly sessions = new Map<string, TerminalHandle>();
+  private readonly pendingAgentOpens = new Map<string, Promise<TerminalHandle>>();
   private readonly activitySubscribers = new Map<TerminalSocket, string>();
+  readonly shellLayouts = new ShellLayouts();
   private codexCatalog = new Map<string, { title: string; taskId?: string }>();
   private readonly externalWorking = new Set<string>();
   private readonly codexTurns = new CodexTurnActivity(id => {
@@ -1532,47 +1602,110 @@ class TerminalManager {
     if (this.externalWorking.size !== before) this.publishActivity("codex");
     this.center.transition({ backendId: "codex", sessionId: id, title: source.title }, state);
   });
-  readonly voice = new VoiceApprovals();
-  private readonly codexHistory = new CodexHistoryBridge(this.voice);
-  readonly shellLayouts = new ShellLayouts();
+  private readonly codexHistory = new CodexHistoryBridge();
   private readonly shellInputrc = new ShellInputrc();
   private readonly selectionRequests = new Map<string, { signature: string; result: Promise<{ sent: true }> }>();
 
-  constructor(private readonly orchestrator: WorkbenchOrchestrator, private readonly center: ActivityCenter) {}
+  constructor(private readonly orchestrator: WorkbenchOrchestrator, private readonly center: ActivitySink = noActivity) {}
+
+  captureReady(backend: string, session: string): void {
+    for (const [key, handle] of this.sessions) {
+      const task = handle.task;
+      if (!["codex", "claude", "opencode", "hermes"].includes(task.backendId)) continue;
+      if (handle.channel === "agent" && task.backendId === backend && captureTaskScope(task).session === session) {
+        this.broadcast(key, { type: "capture.ready", taskId: task.id });
+      }
+    }
+  }
+
+  private checkCodexDeletion(backendId: string, sessionId?: string): void {
+    if (backendId === "codex" && sessionId && this.deletingCodex.has(sessionId)) {
+      throw Object.assign(new Error("This Codex session is being deleted."), { code: "CODEX_SESSION_BUSY", statusCode: 409 });
+    }
+  }
+
+  private epoch(key: string): number {
+    return this.epochs.get(key) ?? 0;
+  }
+
+  private bumpEpoch(key: string): number {
+    const next = this.epoch(key) + 1;
+    this.epochs.set(key, next);
+    return next;
+  }
+
+  private isStale(key: string, startEpoch: number): boolean {
+    return this.closed || this.epoch(key) !== startEpoch;
+  }
+
+  private assertActiveOpen(key: string, startEpoch: number): void {
+    if (this.closed) {
+      throw new TerminalOpenAbortedError("Terminal manager is closed.");
+    }
+    if (this.epoch(key) !== startEpoch) {
+      throw new TerminalOpenAbortedError("Terminal session was closed or restarted while opening.");
+    }
+  }
 
   async close(): Promise<void> {
+    this.closed = true;
+    for (const key of new Set([...this.sessions.keys(), ...this.pendingAgentOpens.keys(), ...this.epochs.keys()])) {
+      this.bumpEpoch(key);
+    }
+    this.pendingAgentOpens.clear();
     this.activitySubscribers.clear();
     this.codexTurns.close();
-    for (const handle of this.sessions.values()) {
-      handle.cancelSideChat?.();
-      handle.activity?.dispose();
+    this.externalWorking.clear();
+    this.codexCatalog.clear();
+    for (const [key, handle] of [...this.sessions]) {
+      this.disposeHandle(key, handle, true);
     }
+    this.sessions.clear();
+    this.selectionRequests.clear();
+    this.shellLayouts.clearAll();
     await Promise.all([this.codexHistory.close(), this.shellInputrc.close()]);
   }
 
+  private sharedAgentOpen(key: string, operation: (startEpoch: number) => Promise<TerminalHandle>): Promise<TerminalHandle> {
+    if (this.closed) return Promise.reject(new TerminalOpenAbortedError("Terminal manager is closed."));
+    const existing = this.sessions.get(key);
+    if (existing && !existing.exited) return Promise.resolve(existing);
+    const pending = this.pendingAgentOpens.get(key);
+    if (pending) return pending;
+    const startEpoch = this.epoch(key);
+    const opening = operation(startEpoch);
+    const tracked = opening.finally(() => {
+      if (this.pendingAgentOpens.get(key) === tracked) this.pendingAgentOpens.delete(key);
+    });
+    this.pendingAgentOpens.set(key, tracked);
+    return tracked;
+  }
+
   watchActivity(socket: TerminalSocket, backendId?: string, mode?: ClientMessage["center"]): void {
-    if (backendId === "brainstorm-mix" && mode) {
+    const centerMode = mode === "badge" || mode === "open" ? mode : undefined;
+    if (centerMode) this.center.watch(socket, centerMode);
+    else this.center.detach(socket);
+    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode" &&
+        backendId !== "hermes" && backendId !== "all") {
       this.activitySubscribers.delete(socket);
-      this.send(socket, { type: "session.activity", activity: [] });
-      this.center.watch(socket, mode);
+      if (centerMode) this.send(socket, { type: "session.activity", activity: [] });
       return;
     }
-    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode" && backendId !== "all") return;
-    if (!mode || this.activitySubscribers.get(socket) !== backendId) {
+    if (!centerMode || this.activitySubscribers.get(socket) !== backendId) {
       this.activitySubscribers.set(socket, backendId);
       this.send(socket, this.activitySnapshot(backendId));
     }
-    this.center.watch(socket, mode);
   }
 
-  observeCodex(sessions: NativeCliSession[]) {
+  observeCodex(sessions: NativeCliSession[]): void {
     // Reuse the normal catalog. Do not keep previews or refresh the CLI for Activity.
     const present = new Map<string, { title: string; taskId?: string }>();
     let added = false;
     for (const session of sessions) {
       if (!this.codexCatalog.has(session.id)) added = true;
       present.set(session.id, {
-        title: session.customization?.name || session.id.slice(0, 8), taskId: session.taskId,
+        title: session.customization?.name || session.displayName || session.id.slice(0, 8),
+        taskId: session.taskId,
       });
     }
     for (const id of this.externalWorking) if (!present.has(id)) this.forgetCodex(id);
@@ -1581,17 +1714,18 @@ class TerminalManager {
     else this.codexTurns.close();
   }
 
-  forgetCodex(id: string) {
+  forgetCodex(id: string): void {
+    const title = this.codexCatalog.get(id)?.title || id.slice(0, 8);
     this.codexCatalog.delete(id);
     this.codexTurns.forget(id);
     if (this.externalWorking.delete(id)) {
-      this.center.transition({ backendId: "codex", sessionId: id, title: "" }, "idle");
+      this.center.transition({ backendId: "codex", sessionId: id, title }, "idle");
       this.publishActivity("codex");
     }
   }
 
-  renameActivity(backend: string, sessionId: string, name?: string) {
-    const entry = backend === "codex" && this.codexCatalog.get(sessionId);
+  renameActivity(backend: string, sessionId: string, name?: string): void {
+    const entry = backend === "codex" ? this.codexCatalog.get(sessionId) : undefined;
     if (entry) entry.title = name || sessionId.slice(0, 8);
     let title = name;
     for (const handle of this.sessions.values()) {
@@ -1604,108 +1738,161 @@ class TerminalManager {
 
   private activitySnapshot(backendId: string): ServerMessage {
     const activity: SessionActivity[] = [];
-    if (backendId === "codex" || backendId === "all") {
+    const all = backendId === "all";
+    if (all || backendId === "codex") {
       for (const sessionId of this.externalWorking) activity.push({
         backendId: "codex", sessionId, taskId: this.codexCatalog.get(sessionId)?.taskId ?? sessionId,
       });
     }
     for (const handle of this.sessions.values()) {
-      const agent = handle.task.backendId;
-      if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || (backendId !== "all" && agent !== backendId)) continue;
-      if (agent === "codex" || agent === "claude" || agent === "opencode") activity.push({ backendId: agent, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
+      const backend = handle.task.backendId;
+      if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || (!all && backend !== backendId)) continue;
+      if (backend === "codex" || backend === "claude" || backend === "opencode" || backend === "hermes") {
+        activity.push({ backendId: backend, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
+      }
     }
     return { type: "session.activity", activity };
   }
 
   private publishActivity(backendId: string): void {
-    const payloads = new Map<string, string>();
-    for (const [socket, backend] of this.activitySubscribers) if (backend === backendId || backend === "all") {
-      const payload = payloads.get(backend) ?? JSON.stringify(this.activitySnapshot(backend));
-      payloads.set(backend, payload);
-      try { socket.send(payload); } catch { this.activitySubscribers.delete(socket); }
+    for (const [socket, backend] of this.activitySubscribers) {
+      if (backend !== backendId && backend !== "all") continue;
+      try {
+        socket.send(JSON.stringify(this.activitySnapshot(backend)));
+      } catch {
+        this.activitySubscribers.delete(socket);
+      }
     }
   }
 
   async ensureClaudeHandoffTarget(sessionId: string): Promise<number> {
+    if (this.closed) throw new TerminalOpenAbortedError("Terminal manager is closed.");
     const task = await this.orchestrator.openNativeSession({ backendId: "claude", sessionId });
-    const context = await this.orchestrator.sessionTerminalContext(task.id);
-    const handle = await this.agentTerminal(context.task, context.worktreePath, 120, 32);
+    if (this.closed) throw new TerminalOpenAbortedError("Terminal manager is closed.");
+    const key = terminalKey(task.id, "agent");
+    const startEpoch = this.epoch(key);
+    const handle = await this.sharedAgentOpen(key, async (openEpoch) => {
+      const context = await this.orchestrator.sessionTerminalContext(task.id);
+      this.assertActiveOpen(key, openEpoch);
+      const existing = this.sessions.get(key);
+      if (existing && !existing.exited) return existing;
+      const executable = process.env.CLAUDE_CODE_COMMAND ?? "claude", args = ["--resume", sessionId];
+      return this.start(key, "agent", task.id, context.task, context.worktreePath, 120, 32, [executable, ...args].map(shellQuote).join(" "), args);
+    });
+    this.assertActiveOpen(key, startEpoch);
+    if (handle.obsolete || this.sessions.get(key) !== handle) {
+      throw new TerminalOpenAbortedError("Terminal session was closed or restarted while opening.");
+    }
+    if (!handle.recordedStart) {
+      handle.recordedStart = true;
+      void this.orchestrator.recordTerminalStarted(task.id, handle.command, handle.cwd).catch(() => undefined);
+    }
     return handle.process.pid;
   }
 
-  private async agentTerminal(task: Task, cwd: string, cols: number, rows: number, customCommand?: string): Promise<TerminalHandle> {
-    const { backendId, agentSessionId } = task;
-    this.checkCodexDeletion(backendId, agentSessionId);
-    const key = terminalKey(task.id, "agent");
-    const current = this.sessions.get(key);
-    if (current && !current.exited) return current;
-    const native = task.workspaceKind === "native" && agentSessionId && ["codex", "claude", "opencode"].includes(backendId);
-    let displayName: string | undefined;
-    let args: string[] | undefined, env: NodeJS.ProcessEnv | undefined, command: string, codexSocket: string | undefined;
-    if (native && agentSessionId) {
-      await this.captures?.beforeLaunch(backendId);
-      const launch = await this.orchestrator.nativeLaunch(backendId, agentSessionId);
-      displayName = launch.name;
-      env = launch.env;
-      args = backendId === "codex"
-        ? await codexResumeArgs(cwd, agentSessionId, undefined, (socket, legacy) => {
-          codexSocket = socket;
-          return this.codexHistory.socket(socket, legacy);
-        }, launch)
-        : backendId === "claude" ? [...launch.args, task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", agentSessionId]
-        : [...launch.args, "-s", agentSessionId];
-      const executable = agentExecutable(backendId);
-      command = [executable, ...args].map((value, index, all) => shellQuote(all[index - 1] === "--settings" ? "<local settings>" : value)).join(" ");
-    } else {
-      command = normalizeTerminalCommand(customCommand, task, cwd);
+  async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
+    const key = terminalKey(taskId, "agent");
+    const startEpoch = this.epoch(key);
+    let handle: TerminalHandle;
+    try {
+      handle = await this.sharedAgentOpen(key, (openEpoch) => this.prepareAgentOpen(taskId, key, size, openEpoch));
+    } catch (error) {
+      if (error instanceof TerminalOpenAbortedError) return;
+      throw error;
     }
-    // Another client may have started this terminal while we resolved its CLI settings.
-    this.checkCodexDeletion(backendId, agentSessionId);
+    if (this.isStale(key, startEpoch) || handle.obsolete || this.sessions.get(key) !== handle) return;
+    if (!handle.recordedStart) {
+      handle.recordedStart = true;
+      void this.orchestrator.recordTerminalStarted(taskId, handle.command, handle.cwd).catch(() => undefined);
+    }
+    const cols = clampTerminalSize(size.cols, 2, 240, 120);
+    const rows = clampTerminalSize(size.rows, 1, 80, 32);
+    if (!handle.exited && (handle.cols !== cols || handle.rows !== rows)) this.resize(taskId, cols, rows);
+    await this.attachSocket(taskId, handle, socket);
+  }
+
+  private async prepareAgentOpen(taskId: string, key: string, size: { command?: string; cols?: number; rows?: number }, startEpoch: number): Promise<TerminalHandle> {
+    this.assertActiveOpen(key, startEpoch);
+    const context = await this.orchestrator.sessionTerminalContext(taskId);
+    this.assertActiveOpen(key, startEpoch);
+    this.checkCodexDeletion(context.task.backendId, context.task.agentSessionId);
+    if (context.task.workspaceKind === "native" && context.task.agentSessionId &&
+        ["codex", "claude", "opencode", "hermes"].includes(context.task.backendId)) {
+      await this.captures?.beforeLaunch(context.task.backendId);
+      this.assertActiveOpen(key, startEpoch);
+    }
+    validateAgentSessionId(context.task.backendId, context.task.agentSessionId);
+    if (context.task.backendId === "hermes") validateHermesProfile(context.task.agentSessionProfile);
+    const nativeArgs = context.task.workspaceKind === "native" && context.task.agentSessionId
+      ? context.task.backendId === "codex"
+        ? await codexResumeArgs(context.worktreePath, context.task.agentSessionId, undefined, async (socket) => {
+          this.assertActiveOpen(key, startEpoch);
+          return this.codexHistory.socket(socket);
+        })
+        : context.task.backendId === "claude" ? [context.task.agentSessionResumeMode === "resume" ? "--resume" : "--session-id", context.task.agentSessionId]
+        : context.task.backendId === "opencode" ? ["-s", openCodeCliSessionId(context.task)!]
+        : context.task.backendId === "hermes" ? hermesSessionResumeArgs(context.task.agentSessionId, context.task.agentSessionProfile) : undefined
+      : undefined;
+    this.assertActiveOpen(key, startEpoch);
+    const cols = clampTerminalSize(size.cols, 2, 240, 120);
+    const rows = clampTerminalSize(size.rows, 1, 80, 32);
+    const executable = context.task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : context.task.backendId === "hermes" ? process.env.HERMES_CLI_COMMAND ?? "hermes" : context.task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex";
+    const command = nativeArgs ? [executable, ...nativeArgs].map(shellQuote).join(" ")
+      : normalizeTerminalCommand(size.command, context.task, context.worktreePath);
     const existing = this.sessions.get(key);
     if (existing && !existing.exited) return existing;
-    existing?.screen.dispose();
-    const handle = this.start(key, "agent", task.id, task, cwd, cols, rows, command, args, env);
+    this.checkCodexDeletion(context.task.backendId, context.task.agentSessionId);
+    this.assertActiveOpen(key, startEpoch);
+    const displayName = context.task.agentSessionId
+      ? await this.orchestrator.nativeSessionName(context.task.backendId, context.task.agentSessionId)
+      : undefined;
+    this.assertActiveOpen(key, startEpoch);
+    const handle = this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
     handle.displayName = displayName;
-    handle.codexSocket = codexSocket;
-    void this.orchestrator.recordTerminalStarted(task.id, handle.command, handle.cwd).catch(() => undefined);
     return handle;
   }
 
-  sideChat(taskId: string, client: Parameters<typeof connectSideChat>[0]): void {
-    const handle = this.sessions.get(terminalKey(taskId, "agent"));
-    if (!handle?.codexSocket || handle.task.backendId !== "codex" || !handle.task.agentSessionId ||
-        handle.obsolete || handle.exited) return client.close(1008, "Side Chat requires a running Codex Auto session.");
-    if (handle.cancelSideChat) return client.close(1013, "A side question is already running in this session.");
-    handle.cancelSideChat = connectSideChat(client, handle.codexSocket, handle.task.agentSessionId,
-      () => { handle.cancelSideChat = undefined; });
+  remove(taskId: string): void {
+    const agent = terminalKey(taskId, "agent");
+    this.bumpEpoch(agent);
+    this.pendingAgentOpens.delete(agent);
+    const handle = this.sessions.get(agent);
+    if (handle) {
+      this.center.remove(handle.task.backendId, [handle.task.agentSessionId ?? handle.task.id], handle.task.agentSessionProfile);
+      this.disposeHandle(agent, handle, true);
+    }
+    for (const pane of this.shellLayouts.get(taskId).tabs.flatMap(shellLeaves)) {
+      const key = terminalKey(taskId, "project-shell", pane.id);
+      this.bumpEpoch(key);
+      this.pendingAgentOpens.delete(key);
+    }
+    this.closeProjectShells(taskId);
   }
 
-  async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
-    const context = await this.orchestrator.sessionTerminalContext(taskId);
-    const cols = clampTerminalSize(size.cols, 2, 240, 120);
-    const rows = clampTerminalSize(size.rows, 1, 80, 32);
-    const handle = await this.agentTerminal(context.task, context.worktreePath, cols, rows, size.command);
-    if (handle.cols !== cols || handle.rows !== rows) this.resize(taskId, cols, rows, socket);
-    await this.attachSocket(taskId, handle, socket);
+  private disposeHandle(key: string, handle: TerminalHandle, kill: boolean): void {
+    if (handle.disposed) return;
+    handle.disposed = true;
+    handle.obsolete = true;
+    if (this.sessions.get(key) === handle) this.sessions.delete(key);
+    if (handle.diffRefresh) {
+      clearTimeout(handle.diffRefresh);
+      handle.diffRefresh = undefined;
+    }
+    this.clearSessionLinkRefresh(handle);
+    handle.activity?.dispose();
+    if (kill && !handle.exited) {
+      try { handle.process.kill(); } catch { /* The PTY may already be gone. */ }
+    }
+    handle.screen.dispose();
+    handle.subscribers.clear();
   }
 
   async restart(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
     const key = terminalKey(taskId, "agent");
+    this.bumpEpoch(key);
+    this.pendingAgentOpens.delete(key);
     const existing = this.sessions.get(key);
-    if (existing) this.checkCodexDeletion(existing.task.backendId, existing.task.agentSessionId);
-    if (existing && !existing.exited) {
-      existing.obsolete = true;
-      existing.activity?.dispose();
-      existing.subscribers.delete(socket);
-      if (existing.diffRefresh) {
-        clearTimeout(existing.diffRefresh);
-        existing.diffRefresh = undefined;
-      }
-      this.clearSessionLinkRefresh(existing);
-      existing.process.kill();
-      existing.screen.dispose();
-    }
-    this.sessions.delete(key);
+    if (existing) this.disposeHandle(key, existing, true);
     await this.open(taskId, socket, size);
   }
 
@@ -1726,9 +1913,9 @@ class TerminalManager {
     handle.process.write(data);
   }
 
-  resize(taskId: string, cols?: number, rows?: number, socket?: TerminalSocket): void {
+  resize(taskId: string, cols?: number, rows?: number): void {
     const handle = this.sessions.get(terminalKey(taskId, "agent"));
-    if (!handle || handle.exited || this.mirrorsDesktop(handle, socket)) {
+    if (!handle || handle.exited) {
       return;
     }
     handle.cols = clampTerminalSize(cols, 2, 240, handle.cols);
@@ -1750,14 +1937,11 @@ class TerminalManager {
   detach(socket: TerminalSocket): void {
     this.center.detach(socket);
     this.activitySubscribers.delete(socket);
-    for (const handle of this.sessions.values()) {
-      if (handle.subscribers.delete(socket) && !this.phones.has(socket)) this.updatePhones(handle);
-    }
-  }
-
-  private checkCodexDeletion(backendId: string, sessionId?: string): void {
-    if (backendId === "codex" && sessionId && this.deletingCodex.has(sessionId)) {
-      throw codexSessionBusy("This Codex session is being deleted.");
+    for (const [key, handle] of [...this.sessions]) {
+      handle.subscribers.delete(socket);
+      if (handle.exited && handle.subscribers.size === 0) {
+        this.disposeHandle(key, handle, false);
+      }
     }
   }
 
@@ -1766,16 +1950,14 @@ class TerminalManager {
     this.deletingCodex.add(sessionId);
     try {
       const result = await this.orchestrator.deleteNativeCodexSession(sessionId, async () => {
-        const agents = [...this.sessions.values()].filter(handle => handle.channel === "agent" && !handle.exited &&
+        const agents = [...this.sessions.values()].filter((handle) => handle.channel === "agent" && !handle.exited &&
           handle.task.backendId === "codex" && handle.task.agentSessionId === sessionId);
-        if (agents.some(handle => handle.working)) {
-          throw codexSessionBusy("Codex is still working. Wait for it to finish or use Stop in Agent CLI before deleting.");
+        if (agents.some((handle) => handle.working)) {
+          throw Object.assign(new Error("Codex is still working. Wait for it to finish or use Stop in Agent CLI before deleting."), { code: "CODEX_SESSION_BUSY", statusCode: 409 });
         }
-        // A private Codex process holds the thread writer lock even at an idle prompt.
-        // Remote clients share the daemon used by Codex delete and can stay attached.
-        await Promise.all(agents.filter(handle => handle.privateCodex).map(handle => this.stopForDeletion(handle)));
+        await Promise.all(agents.filter((handle) => handle.privateCodex).map((handle) => this.stopForDeletion(handle)));
       });
-      for (const id of result.deletedTaskIds) { this.stop(id); this.closeProjectShells(id); }
+      for (const id of result.deletedTaskIds) this.remove(id);
       return result;
     } finally {
       this.deletingCodex.delete(sessionId);
@@ -1784,35 +1966,37 @@ class TerminalManager {
 
   async stopClaudeSession(sessionId: string): Promise<void> {
     await Promise.all([...this.sessions.values()].filter((handle) => handle.channel === "agent" &&
-      handle.task.backendId === "claude" && handle.task.agentSessionId === sessionId && !handle.exited).map(handle => this.stopForDeletion(handle)));
+      handle.task.backendId === "claude" && handle.task.agentSessionId === sessionId && !handle.exited)
+      .map((handle) => this.stopForDeletion(handle)));
   }
 
   private stopForDeletion(handle: TerminalHandle): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       handle.obsolete = true;
+      this.clearSessionLinkRefresh(handle);
       const failed = () => {
         clearTimeout(timer);
         exit.dispose();
         handle.obsolete = false;
         const codex = handle.task.backendId === "codex";
         const message = `${codex ? "Codex" : "Claude"} did not stop. The conversation was not deleted. Try again after it exits.`;
-        reject(codex ? codexSessionBusy(message) : new Error(message));
+        reject(codex
+          ? Object.assign(new Error(message), { code: "CODEX_SESSION_BUSY", statusCode: 409 })
+          : new Error(message));
       };
       const timer = setTimeout(failed, 2000);
       const exit = handle.process.onExit(({ exitCode }) => {
         clearTimeout(timer);
         exit.dispose();
         handle.exited = { exitCode };
-        handle.activity?.dispose();
-        if (handle.diffRefresh) clearTimeout(handle.diffRefresh);
-        this.clearSessionLinkRefresh(handle);
-        this.broadcastStatus(handle.task.id, handle);
-        handle.screen.dispose();
-        const key = terminalKey(handle.task.id, "agent");
-        if (this.sessions.get(key) === handle) this.sessions.delete(key);
+        this.disposeHandle(terminalKey(handle.task.id, "agent"), handle, false);
         resolve();
       });
-      try { handle.process.kill(); } catch { failed(); }
+      try {
+        handle.process.kill();
+      } catch {
+        failed();
+      }
     });
   }
 
@@ -1850,7 +2034,8 @@ class TerminalManager {
 
   private disposeShell(key: string): void {
     const handle = this.sessions.get(key);
-    if (!handle) return;
+    if (!handle || handle.disposed) return;
+    handle.disposed = true;
     handle.obsolete = true;
     this.sessions.delete(key);
     if (!handle.exited) {
@@ -1870,43 +2055,56 @@ class TerminalManager {
   }
 
   async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number; startExited?: boolean } = {}, paneId = "main"): Promise<void> {
-    // Showing a hidden split again must not relaunch a stopped command.
-    const previous = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
-    const handle = previous?.exited && size.startExited === false
-      ? previous : await this.projectShell(taskId, paneId, size, socket);
+    const key = terminalKey(taskId, "project-shell", paneId);
+    const startEpoch = this.epoch(key);
+    let handle: TerminalHandle;
+    try {
+      // Showing a hidden split again must not relaunch a stopped command.
+      const previous = this.sessions.get(key);
+      handle = previous?.exited && size.startExited === false ? previous : await this.projectShell(taskId, paneId, size, socket);
+    } catch (error) {
+      if (error instanceof TerminalOpenAbortedError) return;
+      throw error;
+    }
+    if (this.isStale(key, startEpoch) || handle.obsolete || this.sessions.get(key) !== handle) return;
     await this.attachSocket(taskId, handle, socket);
     const layout = this.shellLayouts.get(taskId);
     if (layout.version && socket.readyState === 1) this.send(socket, { type: "shell.layout", taskId, shellLayout: layout });
   }
 
   private async projectShell(taskId: string, paneId: string, size: { cols?: number; rows?: number } = {}, socket?: TerminalSocket): Promise<TerminalHandle> {
+    const key = terminalKey(taskId, "project-shell", paneId);
+    const startEpoch = this.epoch(key);
+    this.assertActiveOpen(key, startEpoch);
     const context = await this.orchestrator.sessionTerminalContext(taskId);
+    this.assertActiveOpen(key, startEpoch);
     this.shellLayouts.require(taskId, paneId);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
-    const key = terminalKey(taskId, "project-shell", paneId);
     let existing = this.sessions.get(key);
     const shell = process.env.SHELL || "/bin/bash";
     const command = process.env.AGENT_WORKBENCH_PROJECT_SHELL_COMMAND?.trim() || `exec ${shellQuote(shell)} -l`;
     const inputrc = existing && !existing.exited ? undefined : await this.shellInputrc.path();
+    this.assertActiveOpen(key, startEpoch);
     const inherited = this.shellLayouts.directory(paneId);
     const cwd = inherited && await access(inherited).then(() => true, () => false) ? inherited : context.worktreePath;
     this.shellLayouts.require(taskId, paneId);
     // A simultaneous socket attachment and confirmed run must share one PTY.
     existing = this.sessions.get(key);
-    if (existing?.exited) { existing.obsolete = true; existing.screen.dispose(); }
+    const viewers = existing && existing.exited ? [...existing.subscribers] : undefined;
     const handle = existing && !existing.exited ? existing : this.start(key, "project-shell", taskId, context.task, cwd, cols, rows, command, undefined, { INPUTRC: inputrc! });
     handle.paneId = paneId;
-    if (existing?.exited) {
-      existing.subscribers.forEach(viewer => { if (viewer !== socket && viewer.readyState === 1) handle.subscribers.add(viewer); });
+    if (viewers) {
+      for (const viewer of viewers) { if (viewer !== socket && viewer.readyState === 1) handle.subscribers.add(viewer); }
       this.broadcastStatus(taskId, handle);
     }
     this.shellLayouts.started(paneId);
-    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows, socket, paneId);
+    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows, paneId);
     return handle;
   }
 
   async selectionTarget(taskId: string, paneId = "main"): Promise<ShellSelectionTarget> {
+    if (typeof paneId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(paneId)) throw Object.assign(new Error("Invalid Shell pane."), { statusCode: 400 });
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     this.shellLayouts.require(taskId, paneId);
     const handle = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
@@ -1965,14 +2163,9 @@ class TerminalManager {
 
   async restartProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}, paneId = "main"): Promise<void> {
     const key = terminalKey(taskId, "project-shell", paneId);
+    this.bumpEpoch(key);
     const existing = this.sessions.get(key);
-    if (existing && !existing.exited) {
-      existing.obsolete = true;
-      existing.subscribers.delete(socket);
-      existing.process.kill();
-      existing.screen.dispose();
-    }
-    this.sessions.delete(key);
+    if (existing) this.disposeHandle(key, existing, true);
     await this.openProjectShell(taskId, socket, size, paneId);
   }
 
@@ -1993,9 +2186,9 @@ class TerminalManager {
     handle.process.write(data);
   }
 
-  resizeProjectShell(taskId: string, cols?: number, rows?: number, socket?: TerminalSocket, paneId = "main"): void {
+  resizeProjectShell(taskId: string, cols?: number, rows?: number, paneId = "main"): void {
     const handle = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
-    if (!handle || handle.exited || this.mirrorsDesktop(handle, socket)) {
+    if (!handle || handle.exited) {
       return;
     }
     handle.cols = clampTerminalSize(cols, 2, 240, handle.cols);
@@ -2013,30 +2206,37 @@ class TerminalManager {
     handle.process.kill();
   }
 
-  private start(key: string, channel: "agent" | "project-shell", taskId: string, task: Task, cwd: string, cols: number, rows: number, command: string, nativeArgs?: string[], extraEnv: NodeJS.ProcessEnv = {}): TerminalHandle {
+  private start(key: string, channel: "agent" | "project-shell", taskId: string, task: Task, cwd: string, cols: number, rows: number, command: string, nativeArgs?: string[], extraEnv: Record<string, string> = {}): TerminalHandle {
+    if (this.closed) throw new TerminalOpenAbortedError("Terminal manager is closed.");
+    const existing = this.sessions.get(key);
+    if (existing && !existing.exited) return existing;
+    if (existing) this.disposeHandle(key, existing, false);
     const shell = process.env.SHELL || "/bin/bash";
     const nativeWorkspace = task.workspaceKind === "native";
     const guardedCommand = terminalWorktreeCommand(command, cwd, channel === "project-shell" ? "session worktree" : "isolated worktree", nativeWorkspace);
-    // Native launches supply the entire environment, including intentional removals.
-    let env = nativeArgs ? { ...extraEnv } : { ...process.env, ...extraEnv };
+    let env = sanitizedChildEnv(extraEnv);
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
-    const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode"].includes(task.backendId);
+    const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode", "hermes"].includes(task.backendId);
     if (nativeAgent && task.backendId === "codex") env = codexBrowserEnvironment(env);
-    if (nativeAgent && !task.agentSessionId) throw new Error("The agent session has no native session ID.");
-    const executable = nativeAgent ? agentExecutable(task.backendId) : shell;
-    const args = nativeAgent ? nativeArgs! : ["-lc", guardedCommand];
-    const processHandle = pty.spawn(executable, args, {
+    let args: string[];
+    if (nativeAgent) {
+      if (!task.agentSessionId) throw new Error("The agent session has no native session ID.");
+      if (!nativeArgs) throw new Error("The agent session has no valid native terminal arguments.");
+      args = nativeArgs;
+    } else {
+      args = ["-lc", guardedCommand];
+    }
+    const executable = nativeAgent ? task.backendId === "opencode" ? process.env.OPENCODE_CLI_COMMAND ?? "opencode" : task.backendId === "hermes" ? process.env.HERMES_CLI_COMMAND ?? "hermes" : task.backendId === "claude" ? process.env.CLAUDE_CODE_COMMAND ?? "claude" : process.env.CODEX_CLI_COMMAND ?? "codex" : shell;
+    const processHandle = loadNodePty().spawn(executable, args, {
       cols,
       cwd,
       env: {
         ...env,
         AGENT_WORKBENCH_SESSION_ID: task.id,
         AGENT_WORKBENCH_AGENT_SESSION_ID: task.agentSessionId ?? "",
-        ...(this.captures && nativeWorkspace ? {
-          AGENT_WORKBENCH_CAPTURE_BACKEND: task.backendId,
-          AGENT_WORKBENCH_CAPTURE_DIR: this.captures.root,
-        } : {}),
+        AGENT_WORKBENCH_CAPTURE_BACKEND: nativeAgent ? task.backendId : "",
+        AGENT_WORKBENCH_CAPTURE_PROFILE: task.agentSessionProfile ?? "default",
         AGENT_WORKBENCH_DISPLAY_SESSION_ID: displaySessionId(task),
         AGENT_WORKBENCH_WORKTREE: cwd,
         AGENT_WORKBENCH_WORKTREE_REAL: cwd,
@@ -2054,7 +2254,7 @@ class TerminalManager {
     const header = nativeWorkspace ? "" : `\r\n[Agent Workbench ${channel === "project-shell" ? "project shell" : "terminal"}]\r\ncommand: ${command}\r\ncwd: ${cwd}\r\n\r\n`;
     if (header) screen.write(header);
     const handle: TerminalHandle = {
-      privateCodex: nativeAgent && task.backendId === "codex" && args[0] === "--no-daemon",
+      privateCodex: task.backendId === "codex" && nativeAgent && !nativeArgs?.includes("--remote"),
       shellId: randomUUID(), inputRevision: 0,
       shellPrompt: channel === "project-shell" ? new ShellPromptReadiness(screen) : undefined,
       buffer: header ? [header] : [],
@@ -2071,18 +2271,24 @@ class TerminalManager {
       task,
     };
     this.sessions.set(key, handle);
-    if (channel === "agent" && (task.backendId === "codex" || task.backendId === "claude" || task.backendId === "opencode")) {
-      const backendId = task.backendId;
+    if (channel === "agent" && (task.backendId === "codex" || task.backendId === "claude" || task.backendId === "opencode" || task.backendId === "hermes")) {
+      const activityBackend = task.backendId as SessionActivity["backendId"];
+      const sessionId = task.agentSessionId!;
       handle.activity = new AgentActivity(screen, (working) => {
         handle.working = working;
         this.publishActivity(task.backendId);
       }, task.backendId === "opencode" ? () => openCodeSessionWorking(task.agentSessionId ?? "") : undefined, state => {
         if (!nativeAgent || (handle.stopping && state !== "idle")) return;
-        if (backendId === "codex" && this.externalWorking.delete(task.agentSessionId!)) {
-          this.codexTurns.forget(task.agentSessionId!);
+        if (activityBackend === "codex" && this.externalWorking.delete(sessionId)) {
+          this.codexTurns.forget(sessionId);
           this.publishActivity("codex");
         }
-        this.center.transition({ backendId, sessionId: task.agentSessionId!, title: handle.displayName || task.title }, state);
+        this.center.transition({
+          backendId: activityBackend,
+          sessionId,
+          title: handle.displayName || task.title,
+          profile: task.agentSessionProfile,
+        }, state);
       });
       if (nativeAgent && task.backendId === "codex") handle.activity.watchCodex();
     }
@@ -2104,23 +2310,20 @@ class TerminalManager {
     }
 
     processHandle.onData((data) => {
-      if (handle.obsolete) return;
+      if (handle.obsolete || this.sessions.get(key) !== handle) return;
       appendTerminalBuffer(handle, data);
       if (channel === "agent") {
         this.captureNativeSessionFromTerminal(taskId, handle);
         if (!nativeWorkspace) this.scheduleDiffRefresh(taskId, handle);
       }
       screen.write(data, () => {
-        if (handle.obsolete) return;
+        if (handle.obsolete || this.sessions.get(key) !== handle) return;
         this.broadcast(key, { paneId: handle.paneId, type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data });
         handle.activity?.output();
       });
     });
     processHandle.onExit(({ exitCode }) => {
-      handle.cancelSideChat?.();
-      if (handle.obsolete) {
-        return;
-      }
+      if (handle.obsolete || this.sessions.get(key) !== handle) return;
       handle.exited = { exitCode };
       handle.activity?.dispose(exitCode !== 0 && !handle.stopping);
       if (handle.diffRefresh) {
@@ -2134,7 +2337,7 @@ class TerminalManager {
         this.captureNativeSessionFromTerminal(taskId, handle);
       }
       screen.write(message, () => {
-        if (handle.obsolete) return;
+        if (handle.obsolete || this.sessions.get(key) !== handle) return;
         this.broadcast(key, { paneId: handle.paneId, type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data: message });
         this.broadcastStatus(taskId, handle);
       });
@@ -2148,9 +2351,16 @@ class TerminalManager {
   }
 
   private attachSocket(taskId: string, handle: TerminalHandle, socket: TerminalSocket): Promise<void> {
+    const key = terminalKey(taskId, handle.channel, handle.paneId);
+    if (this.closed || handle.obsolete || handle.disposed || this.sessions.get(key) !== handle) {
+      return Promise.resolve();
+    }
     return new Promise((resolve) => handle.screen.write("", () => {
-      // A closed connection cannot own the terminal size after detach.
-      if (socket.readyState !== 1) return resolve();
+      if (this.closed || handle.obsolete || handle.disposed || this.sessions.get(key) !== handle) {
+        resolve();
+        return;
+      }
+      if (socket.readyState !== 1) { resolve(); return; }
       this.sendStatus(socket, taskId, handle);
       this.send(socket, {
         paneId: handle.paneId,
@@ -2159,13 +2369,12 @@ class TerminalManager {
         data: handle.serializer.serialize({ scrollback: TERMINAL_SCROLLBACK }) + handle.mouseEncoding(),
       });
       handle.subscribers.add(socket);
-      if (!this.phones.has(socket)) this.updatePhones(handle);
       resolve();
     }));
   }
 
   private captureNativeSessionFromTerminal(taskId: string, handle: TerminalHandle): void {
-    if (handle.task.backendId === "opencode") return; // The native ID is fixed before launch.
+    if (handle.task.backendId === "opencode" || handle.task.backendId === "hermes") return; // The native ID is fixed before launch.
     if (handle.task.workspaceKind === "native" && handle.task.backendId === "claude" && handle.task.agentSessionId) return;
     if (handle.task.backendId === "codex") {
       this.captureCodexSessionFromTerminal(taskId, handle);
@@ -2253,7 +2462,6 @@ class TerminalManager {
       type: handle.channel === "project-shell" ? "shell.status" : "terminal.status",
       taskId,
       terminal: {
-        mirror: this.mirrorsDesktop(handle, socket) || undefined,
         cols: handle.cols,
         command: handle.command,
         cwd: handle.cwd,
@@ -2280,7 +2488,7 @@ class TerminalManager {
 
   private scheduleSessionLinkRefresh(taskId: string, handle: TerminalHandle): void {
     this.clearSessionLinkRefresh(handle);
-    if (handle.task.backendId === "opencode") return;
+    if (handle.task.backendId === "opencode" || handle.task.backendId === "hermes") return;
     handle.sessionLinkRefresh = setInterval(() => {
       if (handle.exited || handle.obsolete) {
         this.clearSessionLinkRefresh(handle);
@@ -2288,6 +2496,7 @@ class TerminalManager {
       }
       void this.orchestrator.recordTerminalNativeSessionCandidate(taskId).catch(() => undefined);
     }, 5000);
+    handle.sessionLinkRefresh.unref();
   }
 
   private clearSessionLinkRefresh(handle: TerminalHandle): void {
@@ -2299,10 +2508,19 @@ class TerminalManager {
 }
 
 function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: string): string {
+  if (task) validateAgentSessionId(task.backendId, task.agentSessionId);
   const requested = command?.trim() || process.env.AGENT_WORKBENCH_TERMINAL_COMMAND?.trim() || defaultTerminalCommand(task);
   if (task?.backendId === "opencode") {
     const executable = shellQuote(process.env.OPENCODE_CLI_COMMAND ?? "opencode");
-    return task.agentSessionId ? `${executable} -s ${shellQuote(task.agentSessionId)}` : executable;
+    const sessionId = openCodeCliSessionId(task);
+    return sessionId ? `${executable} -s ${shellQuote(sessionId)}` : executable;
+  }
+  if (task?.backendId === "hermes") {
+    validateHermesProfile(task.agentSessionProfile);
+    const executable = process.env.HERMES_CLI_COMMAND ?? "hermes";
+    return task.agentSessionId
+      ? [executable, ...hermesSessionResumeArgs(task.agentSessionId, task.agentSessionProfile)].map(shellQuote).join(" ")
+      : shellQuote(executable);
   }
   if (task?.backendId === "codex") {
     const sessionId = nativeCodexCliSessionId(task);
@@ -2321,14 +2539,14 @@ function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: 
   if (task?.backendId === "qwen") {
     const sessionId = nativeQwenCliSessionId(task);
     if (sessionId) {
-      return task.agentSessionResumeMode === "resume" ? `qwen --resume ${sessionId}` : `qwen --session-id ${sessionId}`;
+      return task.agentSessionResumeMode === "resume" ? `qwen --resume ${shellQuote(sessionId)}` : `qwen --session-id ${shellQuote(sessionId)}`;
     }
     return "qwen";
   }
   if (task?.backendId === "copilot") {
     const sessionId = nativeCopilotCliSessionId(task);
     if (sessionId) {
-      return `copilot --resume=${sessionId}`;
+      return `copilot --resume=${shellQuote(sessionId)}`;
     }
     return "copilot";
   }
@@ -2336,11 +2554,16 @@ function normalizeTerminalCommand(command?: string, task?: Task, worktreePath?: 
     return requested;
   }
   const sessionId = nativeGeminiCliSessionId(task);
-  return sessionId ? `gemini --resume ${sessionId}` : "gemini";
+  return sessionId ? `gemini --resume ${shellQuote(sessionId)}` : "gemini";
 }
 
 function defaultTerminalCommand(task?: Task): string {
-  if (task?.backendId === "opencode") return "opencode";
+  if (task?.backendId === "opencode") {
+    return "opencode";
+  }
+  if (task?.backendId === "hermes") {
+    return "hermes";
+  }
   if (task?.backendId === "codex") {
     return "codex";
   }
@@ -2354,12 +2577,6 @@ function defaultTerminalCommand(task?: Task): string {
     return "copilot";
   }
   return "gemini";
-}
-
-function agentExecutable(backendId: string): string {
-  if (backendId === "opencode") return process.env.OPENCODE_CLI_COMMAND ?? "opencode";
-  if (backendId === "claude") return process.env.CLAUDE_CODE_COMMAND ?? "claude";
-  return process.env.CODEX_CLI_COMMAND ?? "codex";
 }
 
 function terminalKey(taskId: string, channel: "agent" | "project-shell", paneId = "main"): string {
@@ -2378,8 +2595,16 @@ function terminalWorktreeCommand(command: string, cwd: string, label = "isolated
   ].join("; ");
 }
 
+function openCodeCliSessionId(task: Task): string | undefined {
+  if (task.backendId !== "opencode" || !task.agentSessionId) return undefined;
+  if (!OPENCODE_SESSION_ID.test(task.agentSessionId)) {
+    throw Object.assign(new Error("Invalid OpenCode session ID."), { statusCode: 400, code: "INVALID_OPENCODE_SESSION_ID" });
+  }
+  return task.agentSessionId;
+}
+
 function displaySessionId(task: Task): string {
-  if (task.backendId === "opencode" && task.agentSessionId) return task.agentSessionId;
+  if ((task.backendId === "opencode" || task.backendId === "hermes") && task.agentSessionId) return task.agentSessionId;
   return nativeGeminiCliSessionId(task) ?? nativeCodexCliSessionId(task) ?? nativeClaudeCliSessionId(task) ?? nativeQwenCliSessionId(task) ?? nativeCopilotCliSessionId(task) ?? task.id;
 }
 
@@ -2449,21 +2674,44 @@ function shellQuote(value: string): string {
 
 async function checkCommand(name: string, args: string[]): Promise<{ name: string; ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(name, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const maxOutputBytes = 64 * 1024;
+    const child = spawn(name, args, { env: sanitizedChildEnv(), stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
+    let outputBytes = 0;
+    let settled = false;
+    let truncated = false;
+    const finish = (result: { name: string; ok: boolean; output: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ name, ok: false, output: "timed out" });
+    }, 10_000);
+    timer.unref();
+    const append = (chunk: string) => {
+      if (truncated) return;
+      const chunkBytes = Buffer.byteLength(chunk, "utf8");
+      if (outputBytes + chunkBytes > maxOutputBytes) {
+        output = Buffer.from(`${output}${chunk}`, "utf8").subarray(0, maxOutputBytes).toString("utf8");
+        truncated = true;
+        child.kill("SIGKILL");
+        return;
+      }
+      output += chunk;
+      outputBytes += chunkBytes;
+    };
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      output += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk;
-    });
+    child.stdout.on("data", append);
+    child.stderr.on("data", append);
     child.on("error", (error) => {
-      resolve({ name, ok: false, output: error.message });
+      finish({ name, ok: false, output: error.message });
     });
     child.on("close", (exitCode) => {
-      resolve({ name, ok: exitCode === 0, output: output.trim() });
+      finish({ name, ok: exitCode === 0 && !truncated, output: output.trim() });
     });
   });
 }
@@ -2536,7 +2784,12 @@ function stripTerminalControl(value: string): string {
     .replace(/\r/g, "\n");
 }
 
-async function requireToken(request: FastifyRequest, reply: FastifyReply, expected: string): Promise<void> {
+async function requireToken(request: FastifyRequest, reply: FastifyReply, expected: string, bindHost: string): Promise<void> {
+  if (!isAllowedHost(request.headers.host, bindHost)) {
+    await reply.code(403).send({ error: "Forbidden host." });
+    return;
+  }
+
   const query = request.query as { token?: string };
   const provided = extractToken({
     authorization: request.headers.authorization,
@@ -2544,13 +2797,14 @@ async function requireToken(request: FastifyRequest, reply: FastifyReply, expect
   });
 
   const origin = request.headers.origin;
-  if (origin && !isAllowedOrigin(origin, request.headers.host)) {
+  if (origin && !isAllowedOrigin(origin, request.headers.host, bindHost)) {
     await reply.code(403).send({ error: "Forbidden origin." });
     return;
   }
 
-  if (provided !== expected) {
+  if (!tokenMatches(provided, expected)) {
     await reply.code(401).send({ error: "Unauthorized." });
+    return;
   }
 }
 
@@ -2572,7 +2826,7 @@ function isStandaloneServerEntry(): boolean {
 
 async function startStandaloneServer(): Promise<void> {
   const started = await createWorkbenchServer();
-  if (started.host === "0.0.0.0") {
+  if (isAllInterfaces(started.host)) {
     console.warn("Warning: Agent Workbench is listening on all interfaces. Keep the token private and prefer SSH port forwarding when possible.");
   }
   console.log(`Agent Workbench running at: ${started.url}`);
@@ -2587,19 +2841,34 @@ function numberFromEnv(name: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-async function findWebAsset(relativePath: string): Promise<string | undefined> {
+async function findWebAsset(relativePath: string, subdir?: string): Promise<string | undefined> {
+  if (!relativePath || relativePath.includes("\0")) {
+    return undefined;
+  }
   const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    resolve(process.cwd(), "apps/web/dist", relativePath),
-    resolve(here, "../../apps/web/dist", relativePath),
-    resolve(here, "../../../apps/web/dist", relativePath),
-    resolve(here, "../../../../apps/web/dist", relativePath),
+  const distRoots = [
+    resolve(process.cwd(), "apps/web/dist"),
+    resolve(here, "../../apps/web/dist"),
+    resolve(here, "../../../apps/web/dist"),
+    resolve(here, "../../../../apps/web/dist"),
   ];
 
-  for (const candidate of candidates) {
+  for (const distRoot of distRoots) {
+    const root = subdir ? resolve(distRoot, subdir) : distRoot;
+    const candidate = resolve(root, relativePath);
+    if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) {
+      continue;
+    }
     try {
-      await access(candidate);
-      return candidate;
+      const [realRoot, realCandidate] = await Promise.all([realpath(root), realpath(candidate)]);
+      if (realCandidate !== realRoot && !realCandidate.startsWith(`${realRoot}${sep}`)) {
+        continue;
+      }
+      const info = await stat(realCandidate);
+      if (!info.isFile()) {
+        continue;
+      }
+      return realCandidate;
     } catch {
       // Try the next candidate.
     }
@@ -2607,14 +2876,20 @@ async function findWebAsset(relativePath: string): Promise<string | undefined> {
   return undefined;
 }
 
-async function browseDirectories(inputPath?: string, allowMissing = false): Promise<DirectoryBrowserResponse> {
-  const directoryPath = resolve(inputPath?.trim() || homedir());
+async function browseDirectories(inputPath?: unknown, allowMissing = false): Promise<DirectoryBrowserResponse> {
+  const requested = typeof inputPath === "string" ? inputPath.trim() : undefined;
+  if (inputPath !== undefined && requested === undefined) {
+    throw Object.assign(new Error("Invalid directory path."), { code: "INVALID_PATH", statusCode: 400 });
+  }
+  const directoryPath = allowMissing && requested
+    ? await prepareSessionDirectory(requested, false)
+    : resolve(requested || homedir());
   let dirents;
   try {
     dirents = await readdir(directoryPath, { withFileTypes: true });
   } catch (error) {
-    if (allowMissing && inputPath?.trim() && (error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { path: directoryPath, parentPath: dirname(directoryPath), entries: [], gitRepository: false, missing: true };
+    if (allowMissing && requested && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { path: directoryPath, parentPath: dirname(directoryPath), homePath: homedir(), entries: [], gitRepository: false, missing: true };
     }
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot open directory ${directoryPath}: ${message}`);
@@ -2664,8 +2939,6 @@ async function isGitRepositoryDirectory(path: string): Promise<boolean> {
 
 function contentType(path: string): string {
   switch (extname(path)) {
-    case ".webmanifest":
-      return "application/manifest+json";
     case ".css":
       return "text/css";
     case ".js":
@@ -2686,20 +2959,105 @@ function contentType(path: string): string {
   }
 }
 
-function isAllowedOrigin(origin: string, requestHost?: string): boolean {
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function extractHostHeaderHostname(hostHeader: string): string | undefined {
+  const trimmed = hostHeader.trim();
+  if (!trimmed || /[\s/@\\]/.test(trimmed)) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(`http://${trimmed}`);
+    const normalized = trimmed.toLowerCase();
+    if (parsed.username || parsed.password) {
+      return undefined;
+    }
+    if (normalized !== parsed.host && normalized !== `${parsed.hostname}:80`) {
+      return undefined;
+    }
+    return parsed.hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+function normalizeHostForProtocol(hostHeader: string, protocol: "http:" | "https:"): string | undefined {
+  if (!extractHostHeaderHostname(hostHeader)) {
+    return undefined;
+  }
+  try {
+    return new URL(`${protocol}//${hostHeader.trim()}`).host.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+function isAllowedHost(requestHost: string | undefined, bindHost: string): boolean {
+  if (!requestHost) {
+    return false;
+  }
+  const hostname = extractHostHeaderHostname(requestHost);
+  if (!hostname) {
+    return false;
+  }
+  if (process.env.AGENT_WORKBENCH_ALLOW_REMOTE_ORIGIN === "1") {
+    return true;
+  }
+  if (isAllInterfaces(bindHost)) {
+    return true;
+  }
+  if (isLoopbackHost(hostname)) {
+    return true;
+  }
+  const normalizedBind = formatUrlHost(bindHost).toLowerCase();
+  if (hostname === normalizedBind || hostname === bindHost.toLowerCase()) {
+    return true;
+  }
+  const publicHost = process.env.AGENT_WORKBENCH_WEB_PUBLIC_HOST?.trim().toLowerCase();
+  if (publicHost && (hostname === publicHost || hostname === formatUrlHost(publicHost))) {
+    return true;
+  }
+  return false;
+}
+
+function isAllowedOrigin(origin: string, requestHost?: string, bindHost?: string): boolean {
   try {
     const parsed = new URL(origin);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return false;
     }
-    if (requestHost && parsed.host === requestHost) {
+    if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash || origin.endsWith("/") || /[?#]/.test(origin)) {
+      return false;
+    }
+    if (requestHost) {
+      const normalizedRequestHost = normalizeHostForProtocol(requestHost, parsed.protocol);
+      if (normalizedRequestHost && parsed.host.toLowerCase() === normalizedRequestHost) {
+        return true;
+      }
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (isLoopbackHost(hostname)) {
       return true;
     }
-    const hostname = parsed.hostname;
-    if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") {
+    if (bindHost && !isAllInterfaces(bindHost)) {
+      const normalizedBind = bindHost.trim().toLowerCase();
+      if (hostname === normalizedBind || hostname === formatUrlHost(normalizedBind)) {
+        return true;
+      }
+    }
+    const configuredHost = process.env.AGENT_WORKBENCH_HOST?.trim().toLowerCase();
+    if (configuredHost && !isAllInterfaces(configuredHost) && (hostname === configuredHost || hostname === formatUrlHost(configuredHost))) {
       return true;
     }
-    if (hostname === process.env.AGENT_WORKBENCH_HOST || hostname === process.env.AGENT_WORKBENCH_WEB_PUBLIC_HOST) {
+    const publicHost = process.env.AGENT_WORKBENCH_WEB_PUBLIC_HOST?.trim().toLowerCase();
+    if (publicHost && (hostname === publicHost || hostname === formatUrlHost(publicHost))) {
       return true;
     }
     return process.env.AGENT_WORKBENCH_ALLOW_REMOTE_ORIGIN === "1";
@@ -2753,7 +3111,7 @@ function formatUrlHost(host: string): string {
   return host;
 }
 
-function isAllInterfaces(host: string): boolean {
+export function isAllInterfaces(host: string): boolean {
   return host === "0.0.0.0" || host === "::" || host === "[::]";
 }
 

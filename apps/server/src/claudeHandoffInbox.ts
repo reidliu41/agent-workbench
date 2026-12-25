@@ -6,6 +6,7 @@ import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { sanitizedChildEnv } from "@agent-workbench/core";
 
 const exec = promisify(execFile);
 export const CLAUDE_HANDOFF_SENDER = "Agent Workbench";
@@ -24,7 +25,7 @@ export class ClaudeHandoffInbox {
   private async live(sessionId: string, cwd: string): Promise<LiveSession | undefined> {
     let rows: unknown;
     try {
-      const result = await exec(process.env.CLAUDE_CODE_COMMAND ?? "claude", ["agents", "--json"], { cwd, timeout: 10000, maxBuffer: 1024 * 1024 });
+      const result = await exec(process.env.CLAUDE_CODE_COMMAND ?? "claude", ["agents", "--json"], { cwd, env: sanitizedChildEnv(), timeout: 10000, maxBuffer: 1024 * 1024 });
       rows = JSON.parse(result.stdout);
     } catch { throw failure("Claude could not list its live sessions. Update Claude Code and check its local session support."); }
     if (!Array.isArray(rows)) throw failure("This Claude Code version does not expose compatible live-session metadata.");

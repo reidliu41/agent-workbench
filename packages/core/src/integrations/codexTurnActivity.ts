@@ -1,11 +1,59 @@
 import Database from "better-sqlite3";
-import { existsSync, watch, type FSWatcher } from "node:fs";
+import { lstatSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 type Turn = { seq: number; thread_id: string; turn_id: string; status: string; started_at: number };
 const file = "thread_history_1.sqlite";
 const fields = "rowid AS seq, thread_id, turn_id, status, started_at";
+
+function regularFile(path: string): boolean {
+  try {
+    const info = lstatSync(path);
+    return info.isFile() && !info.isSymbolicLink();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+function secureDirectory(path: string): boolean {
+  try {
+    const info = lstatSync(path);
+    return info.isDirectory() && !info.isSymbolicLink();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+function secureCompanions(path: string): boolean {
+  return [path + "-wal", path + "-shm", path + "-journal"].every((companion) => {
+    try {
+      const info = lstatSync(companion);
+      return info.isFile() && !info.isSymbolicLink();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+      throw error;
+    }
+  });
+}
+
+function readableIndex(home: string): string | undefined {
+  const path = join(home, file);
+  return secureDirectory(home) && regularFile(path) && secureCompanions(path) ? path : undefined;
+}
+
+function turn(row: unknown): Turn | undefined {
+  if (!row || typeof row !== "object") return undefined;
+  const { seq, thread_id, turn_id, status, started_at } = row as Record<string, unknown>;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) ||
+      typeof thread_id !== "string" || !thread_id || thread_id.length > 512 ||
+      typeof turn_id !== "string" || !turn_id || turn_id.length > 512 ||
+      typeof status !== "string" || status.length > 64 ||
+      typeof started_at !== "number" || !Number.isFinite(started_at)) return undefined;
+  return { seq, thread_id, turn_id, status, started_at };
+}
 
 /** Optional local Codex index. One directory watch handles WAL rotation and
  * database creation. No transcript, item, command, error or model data is read. */
@@ -23,51 +71,61 @@ export class CodexTurnActivity {
     private readonly home = process.env.CODEX_HOME || join(homedir(), ".codex"),
   ) {}
 
-  start(added = false) {
+  start(added = false): void {
     if (this.watcher) {
       // A new SSH thread can reach the index before the next normal catalog refresh.
-      if (added) { this.refresh = true; this.schedule(); }
+      if (added) {
+        this.refresh = true;
+        this.schedule();
+      }
       return;
     }
     try {
+      if (!secureDirectory(this.home)) return;
       this.since = Math.floor(Date.now() / 1000);
-      this.cursor = existsSync(join(this.home, file)) ? undefined : 0;
+      this.cursor = readableIndex(this.home) ? undefined : 0;
       this.watcher = watch(this.home, { persistent: false }, (_, name) => {
         if (name === file || name === file + "-wal" || name === file + "-journal") this.schedule();
       });
       this.watcher.on("error", () => this.close());
       if (this.cursor === undefined) this.schedule();
-    } catch { /* Older or uninstalled Codex: the regular terminal signals still work. */ }
+    } catch {
+      // Older or uninstalled Codex: the regular terminal signals still work.
+    }
   }
 
-  private schedule(retry = true) {
+  private schedule(retry = true): void {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       let db: Database.Database | undefined;
       try {
-        db = new Database(join(this.home, file), { readonly: true, fileMustExist: true, timeout: 0 });
+        const path = readableIndex(this.home);
+        if (!path) return;
+        db = new Database(path, { readonly: true, fileMustExist: true, timeout: 0 });
         this.read(db);
       } catch (error) {
         // A checkpoint can briefly lock the database. Never wait on the gateway thread.
         if (retry && (error as { code?: string }).code === "SQLITE_BUSY") this.schedule(false);
-      } finally { db?.close(); }
+      } finally {
+        db?.close();
+      }
     }, 250);
     this.timer.unref();
   }
 
-  private read(db: Database.Database) {
+  private read(db: Database.Database): void {
     // Only a bounded tail at startup, then new rows and exact primary-key
     // lookups for outstanding turns, even if other sessions overtake them.
     const snapshot = this.cursor === undefined || this.refresh;
-    const rows = db.prepare(`SELECT ${fields} FROM thread_turns WHERE rowid > ? ORDER BY rowid ${snapshot ? "DESC" : "ASC"} LIMIT 64`)
-      .all(snapshot ? 0 : this.cursor) as Turn[];
+    const rows = (db.prepare(`SELECT ${fields} FROM thread_turns WHERE rowid > ? ORDER BY rowid ${snapshot ? "DESC" : "ASC"} LIMIT 64`)
+      .all(snapshot ? 0 : this.cursor) as unknown[]).map(turn).filter((row): row is Turn => Boolean(row));
     if (snapshot) rows.reverse();
     else if (rows.length === 64) this.schedule();
     if (this.live.size) {
       const lookup = db.prepare(`SELECT ${fields} FROM thread_turns WHERE thread_id = ? AND turn_id = ?`);
-      for (const [id, turn] of this.live) {
-        const row = lookup.get(id, turn) as Turn | undefined;
+      for (const [id, current] of this.live) {
+        const row = turn(lookup.get(id, current));
         if (row?.status === "inProgress") continue;
         this.live.delete(id);
         this.change(id, outcome(row?.status));
@@ -95,9 +153,11 @@ export class CodexTurnActivity {
     }
   }
 
-  forget(id: string) { this.live.delete(id); }
+  forget(id: string): void {
+    this.live.delete(id);
+  }
 
-  close() {
+  close(): void {
     this.watcher?.close();
     this.watcher = undefined;
     if (this.timer) clearTimeout(this.timer);

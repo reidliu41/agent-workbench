@@ -1,47 +1,156 @@
-.capture-popover, .capture-dialog {
-  box-sizing: border-box; border: 1px solid var(--aw-border); border-radius: 12px;
-  background: linear-gradient(150deg, #253330, #192423); color: var(--aw-text);
-  box-shadow: 0 14px 40px #0008; overflow: auto; overscroll-behavior: contain;
-  width: min(500px, calc(100vw - 24px)); padding: 15px; font-size: 13px;
+@reference "./styles/app.css";
+
+.capture-popover {
+  position: fixed;
+  z-index: 70;
+  width: min(500px, calc(100vw - 24px));
+  overflow: auto;
+  border: 1px solid var(--aw-divider);
+  border-radius: var(--radius-lg);
+  background: var(--aw-panel);
+  box-shadow: var(--aw-shadow-lg, 0 18px 60px rgb(0 0 0 / 35%));
 }
-.capture-popover { position: fixed; z-index: 224; }
-.capture-panel { display: grid; gap: 11px; min-width: 0; grid-template-columns: minmax(0, 1fr); font-size: 13px; }
-.capture-panel > button { justify-self: start; }
-.capture-panel small { color: var(--aw-muted); line-height: 1.5; font-size: 12px; }
-.capture-row, .capture-file, .capture-skills { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.capture-row, .capture-skills { flex-wrap: wrap; }
-.capture-row > :first-child { margin: 0 auto 0 0; }
-.capture-panel .capture-row h3 { font-size: 17px; }
-.capture-panel select { font-size: 13px; padding: 7px; color: var(--aw-text); min-width: 0; }
-.capture-panel .capture-filter select { flex: 1 1 92px; width: auto; font-size: 12px; }
-.capture-skills span { background: #10191888; color: var(--aw-secondary); border-radius: 5px; padding: 5px 8px; text-transform: capitalize; }
-.capture-skills [data-state=installed] { color: var(--aw-mint); }
-.capture-skills [data-state=custom], .capture-panel [role=status] { color: #ffcf98; }
-.capture-actions, .capture-options { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.capture-options { grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); }
-.capture-options label { display: grid; gap: 5px; color: var(--aw-secondary); }
-.capture-actions button { padding: 10px 6px; font-size: 13px; }
-.capture-panel .secondary[aria-pressed=true] { color: var(--aw-accent); border-color: var(--aw-accent); }
-.capture-panel progress { width: 100%; height: 9px; accent-color: var(--aw-accent); }
-.capture-file { background: var(--aw-card-fill); border: 1px solid var(--aw-divider); padding: 8px; border-radius: 8px; }
-.capture-file:hover { border-color: var(--aw-border-hover); }
-.capture-file .capture-open { flex: 1; min-width: 0; padding: 0; display: flex; align-items: center; gap: 10px; color: var(--aw-text); background: transparent; border: 0; text-align: left; font: inherit; }
-.capture-open span { min-width: 0; }
-.capture-open small { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.capture-thumb { flex: 0 0 23%; height: 62px; border-radius: 5px; overflow: hidden; background: var(--aw-background); }
-.capture-thumb img { width: 100%; height: 100%; object-fit: contain; }
-.capture-empty { text-align: center; padding: 22px 10px; border-radius: 8px; border: 1px dashed var(--aw-divider); color: var(--aw-secondary); margin: 0; }
-.capture-dialog { margin: auto; max-height: calc(100dvh - 24px); }
-.capture-dialog::backdrop { background: #000b; }
-.capture-dialog:has(.capture-media) { width: min(1350px, calc(100vw - 24px)); }
-.capture-media { overflow: auto; margin-top: 12px; max-height: calc(100dvh - 115px); }
-.capture-media :is(img, video) { display: block; margin: auto; max-width: 100%; max-height: calc(100dvh - 180px); }
-.capture-media img.original { max-width: none; max-height: none; }
-.capture-media .capture-row { position: sticky; bottom: 0; left: 0; padding-top: 10px; background: var(--aw-panel); }
-.capture-media a { color: var(--aw-accent); }
-@media (max-width: 520px) {
-  .capture-popover, .capture-dialog { padding: 11px; }
-  .capture-file { padding: 6px; }
-  .capture-file .compact-button { padding: 5px; }
-  .capture-thumb { height: 46px; }
+
+.capture-panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  color: var(--aw-text);
+}
+
+.capture-row,
+.capture-actions,
+.capture-skills,
+.capture-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.capture-row {
+  justify-content: space-between;
+}
+
+.capture-row h3 {
+  margin: 0;
+}
+
+.capture-trigger {
+  position: relative;
+}
+
+.capture-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-full, 999px);
+  background: var(--aw-accent);
+  color: var(--aw-accent-contrast, white);
+  font-size: 10px;
+  text-align: center;
+}
+
+.capture-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+
+.capture-options label {
+  display: grid;
+  gap: 4px;
+  color: var(--aw-secondary);
+  font-size: 12px;
+}
+
+.capture-options select,
+.capture-filter select {
+  min-height: 32px;
+  border: 1px solid var(--aw-divider);
+  border-radius: var(--radius-sm);
+  background: var(--aw-elevated);
+  color: var(--aw-text);
+}
+
+.capture-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--aw-divider);
+}
+
+.capture-open {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.capture-open > span {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.capture-thumb {
+  display: grid;
+  width: 100px;
+  min-height: 60px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--aw-elevated);
+  color: var(--aw-secondary);
+  font-size: 11px;
+}
+
+.capture-thumb img {
+  width: 100%;
+  height: 60px;
+  object-fit: cover;
+}
+
+.capture-media img,
+.capture-media video {
+  display: block;
+  width: 100%;
+  max-height: 65vh;
+  margin-top: 10px;
+  overflow: auto;
+  object-fit: contain;
+}
+
+.capture-media img.original {
+  width: auto;
+  max-width: none;
+}
+
+.capture-dialog {
+  width: min(900px, calc(100vw - 32px));
+  padding: 14px;
+  border: 1px solid var(--aw-divider);
+  border-radius: var(--radius-lg);
+  background: var(--aw-panel);
+  color: var(--aw-text);
+}
+
+.capture-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+@media (max-width: 640px) {
+  .capture-file {
+    grid-template-columns: 1fr auto;
+  }
+
+  .capture-open {
+    grid-column: 1 / -1;
+  }
 }

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { AgentBackend } from "@agent-workbench/core";
+import { type AgentBackend, sanitizedChildEnv } from "@agent-workbench/core";
 import type { BackendStatus } from "@agent-workbench/protocol";
 
 /** Native terminal integration; no model SDK, login changes or CLI installation. */
@@ -11,7 +11,11 @@ export class OpenCodeTerminalBackend implements AgentBackend {
 
   async detect(): Promise<BackendStatus> {
     try {
-      const result = await promisify(execFile)(this.command, ["--version"], { timeout: 10000, maxBuffer: 32768 });
+      const result = await promisify(execFile)(this.command, ["--version"], {
+        timeout: 10000,
+        maxBuffer: 32768,
+        env: sanitizedChildEnv(),
+      });
       return { id: this.id, name: this.name, kind: "opencode", available: true, command: this.command,
         version: result.stdout.trim(), details: "OpenCode detected. Saved sessions run in the native Agent CLI terminal.", capabilities: ["terminal", "resume", "cancel", "worktree"] };
     } catch {

@@ -39,7 +39,7 @@ const skillHome = join(root, "skills-home");
 await mkdir(skillHome);
 const server = spawn("npm", ["run", "serve", "--", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: repository, detached: true,
-  env: { ...process.env, AGENT_WORKBENCH_MIX_https_proxy: "http://proxy.invalid:1234", CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, "claude-home"), CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_SKILLS_HOME: skillHome, AGENT_WORKBENCH_TEST_CODEX_STATE: statePath, AGENT_WORKBENCH_STORE_PATH: storePath, AGENT_WORKBENCH_TOKEN: token },
+  env: { ...process.env, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, "claude-home"), CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_SKILLS_HOME: skillHome, AGENT_WORKBENCH_TEST_CODEX_STATE: statePath, AGENT_WORKBENCH_STORE_PATH: storePath, AGENT_WORKBENCH_TOKEN: token },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let logs = "";
@@ -92,19 +92,6 @@ try {
   const homeFolders = await request("/api/filesystem/directories");
   assert.equal(homeFolders.path, homedir(), "new-session browsing must start in Home when no path is supplied");
   assert.ok(Array.isArray(homeFolders.entries));
-  const missing = join(root, "missing", "new project");
-  const open = "/api/native-sessions/open";
-  const candidate = { backendId: "codex", cwd: missing, createCwd: true };
-  assert.equal((await request(`/api/filesystem/directories?allowMissing=1&path=${encodeURIComponent(missing)}`)).missing, true);
-  await assert.rejects(request(open, { backendId: "codex", cwd: missing }), /ENOENT/);
-  for (const invalid of [{ sessionId: threads[0].id }, { taskId: "old" }, { createCwd: "true" }, { cwd: "relative" }]) {
-    await assert.rejects(request(open, { ...candidate, ...invalid }), /Invalid session folder/);
-  }
-  await assert.rejects(stat(dirname(missing)), { code: "ENOENT" });
-  const file = join(root, "plain-file");
-  await writeFile(file, "keep");
-  await assert.rejects(request(open, { ...candidate, cwd: file }), /Cannot create folder/);
-  assert.equal(await readFile(file, "utf8"), "keep");
   assert.equal(listed.sessions.length, 5, "all session pages must load");
   assert.equal((await events()).filter((event) => event.kind === "tty.start").length, 0, "listing must not start any CLI");
   assert.equal((await request("/api/tasks")).length, 0, "listing must not import all sessions");
@@ -169,8 +156,8 @@ try {
   assert.equal(nativeStart.args.includes("-c"), false, "a renderer override must not force a private backend during daemon startup");
   assert.equal(nativeStart.forceColor, "3", "Codex must receive truecolor support");
   const replies = (await events()).filter((event) => event.kind === "tty.input").map((event) => event.data).join("");
-  assert.ok(replies.includes("\x1b]10;rgb:e7e7/e2e2/d7d7"), "native foreground must match the browser theme");
-  assert.ok(replies.includes("\x1b]11;rgb:1010/1414/1515"), "native background must match the browser theme");
+  assert.ok(replies.includes("\x1b]10;rgb:f1f1/f3f3/f8f8"), "native foreground must match the browser theme");
+  assert.ok(replies.includes("\x1b]11;rgb:0d0d/0a0a/1212"), "native background must match the browser theme");
   a.socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data: "remember this screen\r" }));
   await waitFor(() => a.output.includes("remember this screen"), "native input echo");
   const b = await attach(task);
@@ -191,21 +178,9 @@ try {
   assert.equal((await events()).filter((event) => event.kind === "tty.start").length, 2);
   await request(`/api/sessions/${task.id}`, { notes: "Keep native notes" }, "PATCH");
   assert.equal((await request("/api/native-sessions/open", { backendId: "codex", sessionId: threads[0].id })).notes, "Keep native notes");
-  const options = await request("/api/native-sessions/launch-options?backendId=codex");
-  assert.equal(options.proxyAvailable, true);
-  assert.equal(JSON.stringify(options).includes("proxy.invalid"), false);
-  const created = await request(open, { ...candidate, launch: { network: "proxy", model: "example-mini" } });
-  assert.equal(created.worktreePath, missing);
-  assert.ok((await stat(missing)).isDirectory());
+  const created = await request("/api/native-sessions/open", { backendId: "codex", cwd: project });
   assert.ok(created.agentSessionId);
   const unrelated = await attach(created);
-  const launches = await events();
-  const isolated = launches.find(e => e.kind === "tty.start" && e.id === created.agentSessionId);
-  assert.equal(isolated.cwd, missing);
-  assert.equal(isolated.args[0], "--no-daemon");
-  assert.equal(isolated.args[isolated.args.indexOf("--model") + 1], "example-mini");
-  assert.equal(isolated.proxy, true);
-  assert.equal(launches.find(e => e.method === "thread/start").params.model, "example-mini");
   assert.equal((await request("/api/native-sessions?backendId=codex&refresh=1")).sessions.length, 6);
   const shell = await attach(task, "shell", 70, 25);
   assert.equal(shell.terminal.cwd, project);
@@ -240,11 +215,6 @@ try {
   assert.equal(updatedQuestions.length, 2, "new native questions must appear incrementally");
   assert.equal(updatedQuestions[0].id, questionId, "question IDs must survive incremental reads");
   assert.equal(updatedQuestions[1].text, "第二条中文问题\n还有第二行。");
-  await appendFile(threads[0].path, JSON.stringify({ type: "event_msg", payload: { type: "task_complete", last_agent_message: "Private test reply\n中文" } }) + "\n");
-  const indexed = await request(`/api/sessions/${task.id}/questions`);
-  assert.equal(indexed.questions[0].replySize, undefined);
-  assert.deepEqual(indexed.questions[1].replySize, { lines: 2, cells: 22 });
-  assert.ok(!JSON.stringify(indexed).includes("Private test reply"), "scroll estimates must never return reply text");
   await writeFile(threads[0].path, `${JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "重写" } })}\n`);
   assert.equal((await request(`/api/sessions/${task.id}/questions`)).questions[0].text, "重写", "truncated session history must reset the index");
   a.socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data: "AW_HISTORY\r" }));
@@ -265,77 +235,45 @@ try {
   await request(`/api/sessions/${task.id}`, undefined, "DELETE");
   assert.ok((await stat(project)).isDirectory(), "removing a binding must preserve the native project directory");
   assert.equal(JSON.parse(await readFile(statePath, "utf8")).threads.some((thread) => thread.id === threads[0].id), true, "removing a binding must preserve Codex history");
-  const deletionTarget = await request("/api/native-sessions/open", { backendId: "codex", cwd: project, launch: { network: "direct" } });
+  const deletionTarget = await request("/api/native-sessions/open", { backendId: "codex", cwd: project });
   const deletionChild = await request("/api/native-sessions/open", { backendId: "codex", cwd: project });
   const targetId = deletionTarget.agentSessionId;
   const childId = deletionChild.agentSessionId;
   const deletePath = `/api/native-sessions/codex/${targetId}`;
   const rawState = JSON.parse(await readFile(statePath, "utf8"));
   rawState.threads.find((thread) => thread.id === childId).parentId = targetId;
-  Object.assign(rawState.threads.find(thread => thread.id === targetId), { failDelete: true, delayExit: 250, ignoreFirstHangup: true });
+  rawState.threads.find((thread) => thread.id === targetId).failDelete = true;
   await writeFile(statePath, JSON.stringify(rawState));
   for (const sessionId of [targetId, childId]) {
     await request("/api/native-sessions/customization", { backendId: "codex", sessionId, name: "Local alias must not be a deletion target", pinned: true }, "PATCH");
     await request("/api/session-board", { backendId: "codex", sessionId, column: "done" }, "PATCH");
   }
   const deleteCallsBefore = (await events()).filter((event) => event.kind === "native.delete").length;
-  const attemptDelete = (confirmedSessionId = targetId) => fetch(`${base}${deletePath}?token=${token}`, {
-    method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmedSessionId }),
-  });
   const agent = await attach(deletionTarget);
   const secondTab = await attach(deletionTarget);
   const projectShell = await attach(deletionTarget, "shell");
   const { created: splitId } = await request(`/api/sessions/${deletionTarget.id}/shell/layout`, { action: "down", id: "main" });
   const splitShell = await attach(deletionTarget, "shell", 80, 24, undefined, splitId);
-  const wrongConfirmation = await attemptDelete(childId);
+  const wrongConfirmation = await fetch(`${base}${deletePath}?token=${token}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmedSessionId: childId }) });
   assert.equal(wrongConfirmation.status, 400);
   assert.equal((await events()).filter((event) => event.kind === "native.delete").length, deleteCallsBefore, "confirmation mismatch must not run Codex delete");
-  let working;
-  agent.socket.on("message", data => {
-    const message = JSON.parse(data);
-    if (message.type === "session.activity") working = message.activity.some(item => item.sessionId === targetId);
-  });
-  agent.socket.send(JSON.stringify({ type: "subscribe.activity", backendId: "codex" }));
-  const setActivity = data => agent.socket.send(JSON.stringify({ type: "terminal.input", taskId: deletionTarget.id, data }));
-  setActivity("AW_ACTIVITY working\r");
-  await waitFor(() => working, "target working");
-  const busy = await attemptDelete();
-  assert.equal(busy.status, 409);
-  assert.equal((await busy.json()).code, "CODEX_SESSION_BUSY");
-  assert.equal((await events()).filter(event => event.kind === "native.delete").length, deleteCallsBefore);
-  assert.equal(agent.status, "running");
-  setActivity("AW_ACTIVITY idle\r");
-  await waitFor(() => !working, "target idle");
-  const pending = attemptDelete();
-  await waitFor(async () => (await events()).some(event => event.id === targetId && event.kind === "tty.stopping"), "private writer stopping");
-  assert.equal((await attemptDelete()).status, 409, "concurrent deletion must not start a second command");
-  const timedOut = await pending;
-  assert.equal(timedOut.status, 409);
-  assert.match((await timedOut.json()).message, /did not stop/);
-  assert.equal(agent.status, "running");
-  assert.equal((await events()).filter(event => event.kind === "native.delete").length, deleteCallsBefore, "a writer that did not exit must prevent native deletion");
-  const rejected = await attemptDelete();
+  const rejected = await fetch(`${base}${deletePath}?token=${token}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmedSessionId: targetId }) });
   assert.equal(rejected.ok, false, "Codex deletion failures must propagate");
-  const failure = await rejected.json();
-  assert.equal(failure.code, "CODEX_DELETE_FAILED");
-  assert.match(failure.message, /another terminal/);
-  await waitFor(() => agent.status === "exited" && secondTab.status === "exited", "both tabs see the stopped writer");
-  assert.equal(splitShell.status, "running", "a failed delete must keep split terminals");
-  assert.equal(projectShell.status, "running", "a failed delete must keep the project shell");
-  assert.equal(unrelated.status, "running", "other private agents must not stop");
   const afterFailure = JSON.parse(await readFile(storePath, "utf8"));
   assert.ok(afterFailure.tasks.some((item) => item.id === deletionTarget.id));
   assert.ok(afterFailure.sessionBoards.codex.done.includes(targetId));
   assert.ok(afterFailure.sessionCustomizations.codex[targetId]);
+  await waitFor(() => agent.status === "exited" && secondTab.status === "exited", "both tabs see the stopped writer");
+  assert.equal(splitShell.status, "running", "a failed delete must keep split terminals");
+  assert.equal(projectShell.status, "running", "a failed delete must keep the project shell");
+  assert.equal(unrelated.status, "running", "other private agents must not stop");
   const successState = JSON.parse(await readFile(statePath, "utf8"));
-  Object.assign(successState.threads.find(thread => thread.id === targetId), { failDelete: false, ignoreFirstHangup: false });
+  successState.threads.find((thread) => thread.id === targetId).failDelete = false;
   await writeFile(statePath, JSON.stringify(successState));
   await attach(deletionTarget);
   const deleted = await request(deletePath, { confirmedSessionId: targetId }, "DELETE");
   await waitFor(() => projectShell.status === "exited" && splitShell.status === "exited", "all project shells stopped after deletion");
-  const deletionOrder = (await events()).filter(event => event.id === targetId && ["tty.exit", "native.delete"].includes(event.kind));
-  assert.deepEqual(deletionOrder.map(event => event.kind), ["tty.exit", "native.delete", "tty.exit", "native.delete"], "each private writer must exit before Codex deletes its session");
-  assert.equal(unrelated.status, "running");
+  assert.equal(unrelated.status, "running", "other private agents must not stop");
   assert.deepEqual(new Set(deleted.deletedSessionIds), new Set([targetId, childId]), "deletion must reconcile spawned descendants");
   assert.deepEqual(new Set(deleted.deletedTaskIds), new Set([deletionTarget.id, deletionChild.id]));
   const deletionCall = (await events()).filter((event) => event.kind === "native.delete").at(-1);

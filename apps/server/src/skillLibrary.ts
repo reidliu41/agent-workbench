@@ -7,12 +7,9 @@ import { parseDocument } from "yaml";
 import { PROMPT_CONTROL_PATTERN, SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, skillTitle } from "@agent-workbench/protocol";
 import type { CaptureSkill, DeleteSkillRequest, NativeSkill, SaveSkillRequest, SkillBackendId, SkillDeletionPreview, SkillLibraryResponse, SkillLocation, Task } from "@agent-workbench/protocol";
 
+type SkillTask = Pick<Task, "backendId" | "worktreePath">;
 interface Location extends SkillLocation { base: string; parts: string[] }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-function managed(content: string) {
-  const footer = /\n<!-- AW managed ([a-f0-9]{64}) -->\n$/.exec(content);
-  return !!footer && hash(content.slice(0, footer.index)) === footer[1];
-}
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 function fail(statusCode: number, message: string): never { throw Object.assign(new Error(message), { statusCode, code: "SKILL_LIBRARY_ERROR" }); }
 function skillName(name: string): void {
@@ -36,24 +33,30 @@ export function parseSkill(content: string, folderName: string): { name: string;
   return { name: folderName, title: skillTitle(content, folderName), description: metadata.description };
 }
 
+function managed(content: string): boolean {
+  const footer = /\n<!-- AW managed ([a-f0-9]{64}) -->\n$/.exec(content);
+  return Boolean(footer && hash(content.slice(0, footer.index)) === footer[1]);
+}
+
 /** Native files only: no model calls, CLI processes or Workbench store copies. */
 export class NativeSkillLibrary {
   private readonly writes = new Map<string, Promise<unknown>>();
   constructor(private readonly home = process.env.AGENT_WORKBENCH_TEST_SKILLS_HOME ?? homedir()) {}
 
-  // Reuse personal profile resolution, symlink checks and atomic revision-checked saves.
-  // Never adopt a same-name skill or overwrite edits, even on Repair.
   async captureSkill(backend: SkillBackendId, template: string, enabled: boolean, mode: "check" | "sync" | "install"): Promise<CaptureSkill> {
-    const task = { backendId: backend }, name = "aw-capture";
+    const task: SkillTask = { backendId: backend };
+    const name = "aw-capture";
     const location = (await this.locations(task))[0]!;
-    const result = (state: CaptureSkill["state"]) => ({ backend, state });
+    const result = (state: CaptureSkill["state"]): CaptureSkill => ({ backend, state });
     try {
-      const content = template + "\n<!-- AW managed " + hash(template) + " -->\n";
+      const content = `${template}\n<!-- AW managed ${hash(template)} -->\n`;
       let current: string | undefined;
       try {
         const folder = await this.directory(location, false, name);
         current = await this.content(join(folder, "SKILL.md"));
-      } catch (error) { if (!absent(error)) throw error; }
+      } catch (error) {
+        if (!absent(error)) throw error;
+      }
       if (current !== undefined && !managed(current)) return result("custom");
       if (!enabled) {
         if (current && mode !== "check") {
@@ -68,18 +71,19 @@ export class NativeSkillLibrary {
       if (current === content) return result("installed");
       if (mode === "check") return result(current ? "outdated" : "missing");
       if (mode === "sync" && !current) {
-        // Do not create profiles for unrelated CLIs on gateway startup.
         const profile = await lstat(dirname(location.directory)).catch(() => undefined);
         if (!profile?.isDirectory()) return result("missing");
       }
       if (mode === "install" && !current) await mkdir(location.base, { recursive: true, mode: 0o700 });
       await this.save(task, { name, content, locationId: location.id, revision: current ? hash(current) : undefined }, !!current);
       return result("installed");
-    } catch { return result("unavailable"); }
+    } catch {
+      return result("unavailable");
+    }
   }
 
-  private async locations(task: Pick<Task, "backendId">): Promise<Location[]> {
-    if (!["codex", "claude", "opencode"].includes(task.backendId)) fail(400, "Native Skills currently support Codex CLI, Claude Code and OpenCode.");
+  private async locations(task: SkillTask): Promise<Location[]> {
+    if (!["codex", "claude", "opencode", "hermes"].includes(task.backendId)) fail(400, "Native Skills currently support Codex CLI, Claude Code, OpenCode and Mad Hermes.");
     const backend = task.backendId as SkillBackendId;
     const home = resolve(this.home);
     const result: Location[] = [];
@@ -91,8 +95,21 @@ export class NativeSkillLibrary {
       const profile = resolve(process.env.CODEX_HOME ?? join(home, ".codex"));
       add(dirname(profile), [basename(profile), "skills"], "personal", true);
     } else if (backend === "opencode") {
-      const profile = resolve(process.env.OPENCODE_CONFIG_DIR ?? join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"));
+      const custom = process.env.OPENCODE_CONFIG_DIR?.trim();
+      const xdg = process.env.XDG_CONFIG_HOME?.trim();
+      if (custom) {
+        const profile = resolve(custom);
+        add(dirname(profile), [basename(profile), "skills"], "personal", true);
+      } else if (xdg) {
+        const profile = resolve(xdg, "opencode");
+        add(dirname(profile), [basename(profile), "skills"], "personal", true);
+      } else {
+        add(home, [".config", "opencode", "skills"], "personal", true);
+      }
+    } else if (backend === "hermes") {
+      const profile = resolve(process.env.HERMES_HOME ?? join(home, ".hermes"));
       add(dirname(profile), [basename(profile), "skills"], "personal", true);
+      if (task.worktreePath) add(resolve(task.worktreePath), [".hermes", "skills"], "project", false);
     } else {
       const profile = resolve(process.env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"));
       add(dirname(profile), [basename(profile), "skills"], "personal", true);
@@ -119,6 +136,10 @@ export class NativeSkillLibrary {
   }
 
   private async content(path: string): Promise<string> {
+    if (constants.O_NOFOLLOW === undefined) {
+      const linkInfo = await lstat(path);
+      if (linkInfo.isSymbolicLink()) fail(400, "SKILL.md must not be a symbolic link. Manage linked skills outside Workbench.");
+    }
     const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ELOOP") fail(400, "SKILL.md must not be a symbolic link. Manage linked skills outside Workbench.");
       throw error;
@@ -136,13 +157,18 @@ export class NativeSkillLibrary {
     return { ...metadata, id: `${location.id}:${name}`, locationId: location.id, scope: location.scope, path, content, revision: hash(content), invocation: `${backend === "codex" ? "$" : "/"}${name}` };
   }
 
-  async list(task: Pick<Task, "backendId">): Promise<SkillLibraryResponse> {
+  async list(task: SkillTask): Promise<SkillLibraryResponse> {
     const locations = await this.locations(task), skills: NativeSkill[] = [];
     let skipped = 0;
     for (const location of locations) {
       let directory: string;
       try { directory = await this.directory(location, false); } catch (error) { if (!absent(error)) skipped++; continue; }
-      const entries = await readdir(directory, { withFileTypes: true });
+      let entries = await readdir(directory, { withFileTypes: true });
+      const maxSkillEntries = 2000;
+      if (entries.length > maxSkillEntries) {
+        skipped += entries.length - maxSkillEntries;
+        entries = entries.slice(0, maxSkillEntries);
+      }
       for (let index = 0; index < entries.length; index += 16) {
         const batch = await Promise.all(entries.slice(index, index + 16).filter((entry) => !entry.name.startsWith(".")).map(async (entry) => {
           if (!entry.isDirectory() || entry.isSymbolicLink()) { skipped++; return; }
@@ -156,13 +182,13 @@ export class NativeSkillLibrary {
       skills: skills.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)), skipped };
   }
 
-  private async location(task: Pick<Task, "backendId">, id: string): Promise<Location> {
+  private async location(task: SkillTask, id: string): Promise<Location> {
     const location = (await this.locations(task)).find((item) => item.id === id);
     if (!location) fail(400, "The skill location is no longer available for this session. Refresh the library.");
     return location;
   }
 
-  async get(task: Pick<Task, "backendId">, locationId: string, name: string): Promise<NativeSkill> {
+  async get(task: SkillTask, locationId: string, name: string): Promise<NativeSkill> {
     try { return await this.read(await this.location(task, locationId), name, task.backendId as SkillBackendId); }
     catch (error) { if (absent(error)) fail(404, "Skill not found. Refresh the library."); throw error; }
   }
@@ -186,12 +212,12 @@ export class NativeSkillLibrary {
     return { revision: digest.digest("hex"), files, directories };
   }
 
-  async previewDeletion(task: Pick<Task, "backendId">, locationId: string, name: string): Promise<SkillDeletionPreview> {
+  async previewDeletion(task: SkillTask, locationId: string, name: string): Promise<SkillDeletionPreview> {
     const skill = await this.get(task, locationId, name), directory = dirname(skill.path);
     return { skill, directory, ...await this.deletionSnapshot(directory) };
   }
 
-  async delete(task: Pick<Task, "backendId">, locationId: string, name: string, input: DeleteSkillRequest): Promise<{ deleted: true; directory: string }> {
+  async delete(task: SkillTask, locationId: string, name: string, input: DeleteSkillRequest): Promise<{ deleted: true; directory: string }> {
     const location = await this.location(task, locationId);
     skillName(name);
     if (typeof input.revision !== "string" || !/^[a-f0-9]{64}$/.test(input.revision)) fail(400, "Review the skill directory before deleting it.");
@@ -227,7 +253,7 @@ export class NativeSkillLibrary {
     finally { if (this.writes.get(key) === pending) this.writes.delete(key); }
   }
 
-  async save(task: Pick<Task, "backendId">, input: SaveSkillRequest, updating: boolean): Promise<NativeSkill> {
+  async save(task: SkillTask, input: SaveSkillRequest, updating: boolean): Promise<NativeSkill> {
     parseSkill(input.content, input.name);
     if (updating && (typeof input.revision !== "string" || !/^[a-f0-9]{64}$/.test(input.revision))) fail(400, "Refresh the skill before saving an edit.");
     if (!updating && input.revision !== undefined) fail(400, "Use Edit to update an existing skill.");

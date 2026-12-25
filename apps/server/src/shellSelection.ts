@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile, readlink } from "node:fs/promises";
 import { basename } from "node:path";
 import { promisify } from "node:util";
+import { sanitizedChildEnv } from "@agent-workbench/core";
 import type { IPty } from "node-pty";
 
 const executeFile = promisify(execFile);
@@ -31,7 +32,11 @@ export async function inspectSelectionShell(terminal: IPty, checkJobs = false): 
     return { cwd, jobs, idle: shells.has(name) && Number(fields[2]) > 0 && fields[2] === fields[5] };
   }
   if (process.platform === "darwin") {
-    const { stdout: processList } = await executeFile("ps", ["-axo", "pid=,ppid=,stat=,comm="], { timeout: 1500, maxBuffer: 2_097_152 });
+    const { stdout: processList } = await executeFile("ps", ["-axo", "pid=,ppid=,stat=,comm="], {
+      timeout: 1500,
+      maxBuffer: 2_097_152,
+      env: sanitizedChildEnv(),
+    });
     const entries = processList.split("\n").flatMap((line) => {
       const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/);
       return match ? [{ pid: Number(match[1]), parent: Number(match[2]), foreground: match[3]!.includes("+"), name: basename(match[4]!).replace(/^-/, "") }] : [];
@@ -43,7 +48,11 @@ export async function inspectSelectionShell(terminal: IPty, checkJobs = false): 
     }
     const active = entries.filter((entry) => descendants.has(entry.pid) && entry.foreground);
     const foreground = active.length === 1 ? active[0] : undefined;
-    const { stdout } = await executeFile("lsof", ["-a", "-p", String(foreground?.pid ?? terminal.pid), "-d", "cwd", "-Fn"], { timeout: 1500, maxBuffer: 16_384 });
+    const { stdout } = await executeFile("lsof", ["-a", "-p", String(foreground?.pid ?? terminal.pid), "-d", "cwd", "-Fn"], {
+      timeout: 1500,
+      maxBuffer: 16_384,
+      env: sanitizedChildEnv(),
+    });
     const cwd = stdout.split("\n").find((line) => line.startsWith("n/"))?.slice(1);
     if (!cwd) throw new Error("Could not read the Shell working directory.");
     return { cwd, jobs: checkJobs && descendants.size > 1, idle: Boolean(foreground && shells.has(foreground.name)) };

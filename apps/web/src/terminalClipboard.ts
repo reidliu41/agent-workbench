@@ -13,16 +13,24 @@ function decodeClipboardWrite(data: string): string | undefined {
   if (separator < 0 || !/^[cpsq0-7]*$/.test(data.slice(0, separator))) return undefined;
   const encoded = data.slice(separator + 1);
   // OSC 52 reads ('?') must never expose the browser clipboard to a process.
-  if (encoded.length > Math.ceil(maxClipboardBytes / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) return undefined;
+  if (
+    encoded.length > Math.ceil(maxClipboardBytes / 3) * 4 ||
+    !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)
+  )
+    return undefined;
   try {
     const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
     if (bytes.length > maxClipboardBytes) return undefined;
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
-export function attachTerminalClipboard(terminal: Terminal, onChange: (state?: TerminalClipboardState) => void,
-  onNativeCopy?: (text: string) => void) {
+export function attachTerminalClipboard(
+  terminal: Terminal,
+  onChange: (state?: TerminalClipboardState) => void,
+) {
   let current: TerminalClipboardState | undefined;
   let disposed = false;
   let copying = false;
@@ -56,7 +64,8 @@ export function attachTerminalClipboard(terminal: Terminal, onChange: (state?: T
     } finally {
       copying = false;
       // Serialize writes so a delayed older copy cannot replace a newer one.
-      if (!disposed && current && current !== request && document.hasFocus() && !document.hidden) void copy();
+      if (!disposed && current && current !== request && document.hasFocus() && !document.hidden)
+        void copy();
     }
   }
 
@@ -70,24 +79,34 @@ export function attachTerminalClipboard(terminal: Terminal, onChange: (state?: T
 
   const handler = terminal.parser.registerOscHandler(52, (data) => {
     const text = decodeClipboardWrite(data);
-    if (!disposed && text !== undefined) {
-      requestCopy(text);
-      onNativeCopy?.(text);
-    }
+    if (!disposed && text !== undefined) requestCopy(text);
     return true;
   });
 
   return {
     copySelection: requestCopy,
-    copy: () => { void copy(); },
+    copy: () => {
+      void copy();
+    },
     dismiss,
     handleKey: (event: KeyboardEvent): boolean => {
-      if (event.key.toLowerCase() !== "c" || event.altKey || event.isComposing ||
-          !(event.ctrlKey || event.metaKey) || !terminal.hasSelection()) return true;
+      if (
+        event.key.toLowerCase() !== "c" ||
+        event.altKey ||
+        event.isComposing ||
+        !(event.ctrlKey || event.metaKey) ||
+        !terminal.hasSelection()
+      )
+        return true;
       event.preventDefault();
       if (event.type === "keydown") requestCopy(terminal.getSelection());
       return false;
     },
-    dispose: () => { disposed = true; clearTimer(); current = undefined; handler.dispose(); },
+    dispose: () => {
+      disposed = true;
+      clearTimer();
+      current = undefined;
+      handler.dispose();
+    },
   };
 }

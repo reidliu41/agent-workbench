@@ -1,27 +1,317 @@
-<h1 align="center">
-  <img src="docs/assets/agent-workbench-banner.webp" alt="Agent Workbench" width="100%" />
-</h1>
+# Mad Fleet View - Local Web Workspace for Coding-Agent Sessions
 
-Agent Workbench is a local web workspace for managing native coding-agent sessions and tracking tasks in development and test environments.
+> **Security-hardened, `mad-core-ux`-powered fork of
+> [Agent Workbench](https://github.com/reidliu41/agent-workbench) (`@agent-workbench/cli`
+> `v0.3.4`) by Madronis.**
+> Licensed under the [MIT License](LICENSE), with regenerated dependency licenses and
+> notices in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).
 
-## Why Agent Workbench
+![React 19.3 + Compiler](https://img.shields.io/badge/React-19.3%20%2B%20Compiler-4C1D95?style=flat-square&logo=react&logoColor=white)
+![Vite 8.3 / Tailwind v4](https://img.shields.io/badge/Vite%208.3-Tailwind%20v4-6D28D9?style=flat-square&logo=vite&logoColor=white)
+![Design System: mad-core-ux v1.0 (13 pkgs)](https://img.shields.io/badge/Design%20System-mad--core--ux%20v1.0%20(13%20pkgs)-6D28D9?style=flat-square)
+![Node.js 20.19+ / Fastify 5](https://img.shields.io/badge/Node.js%2020.19%2B-Fastify%205-3B0764?style=flat-square&logo=nodedotjs&logoColor=white)
+![Biome: 0 errors / 0 warnings](https://img.shields.io/badge/Biome-0%20errors%20%2F%200%20warnings-3B0764?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-5B21B6?style=flat-square)](LICENSE)
+[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-6D28D9?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/madronis)
 
-Coding agents often run directly on a development machine or a test server, where the terminal is the most practical way to work. As sessions and tasks accumulate, it becomes harder to find the right conversation, see what is in progress, and keep track of related work.
+`aw` (`@agent-workbench/cli`, also installed as `agent-workbench`) is a local web workspace
+that unifies a React 19 + React Compiler, Vite 8, Tailwind CSS v4, and `mad-core-ux`
+(`DESIGN.md` v1.0) frontend with a Fastify 5 HTTP/WebSocket gateway and a lazy-loaded
+`node-pty` multiplexer for managing native coding-agent sessions (**Mad Hermes**, Codex CLI,
+Claude Code, OpenCode, and Brainstorm Mix) across **Session**, **Board**, **Graph**,
+**Projects**, and **Settings** views, plus on-demand **Handoffs**, **Captures**, **Notes**,
+and a global **Activity Center**. Sessions stay attached to their original working directories and native
+stores, while every HTTP, WebSocket, terminal, and Git action crosses explicit Bearer-token,
+`Host`/`Origin`, CSP, environment-sanitization, and worktree-containment boundaries.
 
-Desktop tools can also tie a workflow to a particular operating system or local setup. A browser-based interface lets you access the workspace across operating systems and devices, without depending on a specific desktop app or terminal. The coding agents and test tools still run in the environment where they are installed.
+## Quickstart
 
-Agent Workbench brings session management, task status, and dependencies into a visual workspace, while keeping sessions connected to their original working directories and environments. Follow progress on the Board, explore task relationships in Graph, and return to the agent or open a shell to continue working and testing in the same environment.
+**Prerequisites:** [Node.js `20.19+`](https://nodejs.org/), `npm`, `git`, and at least one installed and authenticated coding-agent CLI (Codex CLI with `app-server` APIs - native transcript disclosure targets Codex `0.174.0` compatibility, covered by mock fixtures in the repository - Claude Code, or OpenCode).
 
-## Interface previews
+### Build and run
 
-### Home
+Install and build directly from this repository:
 
-A sample Agent CLI session with an independent Shell pane.
+```bash
+git clone https://github.com/madronis/mad-fleet-view.git && cd mad-fleet-view
+npm install
+npm run build:package
+node dist/cli/index.js serve
+```
+
+The foreground server prints a tokenized URL and defaults to `127.0.0.1:3030`. Check local dependencies with `node dist/cli/index.js doctor`. Register built `aw` / `agent-workbench` launchers in `~/bin` (override with `AGENT_WORKBENCH_BIN_DIR`) via `node scripts/install-local-cli.mjs`, then manage the Linux user service:
+
+```bash
+node scripts/install-local-cli.mjs
+aw start --host 127.0.0.1 --port 3030
+aw url
+```
+
+`aw` and `agent-workbench` provide identical commands; use `agent-workbench` if the short name is already taken. `aw serve --host 127.0.0.1 --port 3030` runs in the foreground on any platform. For remote or SSH access, opt in explicitly with `aw start --host 0.0.0.0 --port 3030`; keep the token private and prefer SSH port forwarding over binding all interfaces.
+
+<details>
+<summary>Service controls and foreground mode</summary>
+
+`aw start` manages a Linux `systemd` user service (no root required), waits for the authenticated gateway, and reuses an already running service. Its address and private token persist across restarts in `~/.agent-workbench/gateway-service.env` with owner-only permissions. It does not enable login-time startup automatically.
+
+```bash
+aw status
+aw stop
+aw start
+aw restart
+aw restart --cold
+aw doctor
+aw --version
+```
+
+`status` hides the token; `url` deliberately prints private, tokenized access links. `aw restart` loads the new gateway routes while preserving running CLI and Shell processes, terminal buffers, working directories, drafts, and pending approvals. It verifies the replacement before switching and keeps the old gateway when the new one cannot start. Refresh the browser tab to load a new frontend. `aw stop` and `aw restart --cold` intentionally stop running session terminals. The first restart of a service created before the session host must use `--cold`. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
+
+Foreground mode, for any platform or a host without `systemd --user`:
+
+```bash
+aw serve --host 127.0.0.1 --port 3030
+```
+
+</details>
+
+### Development server
+
+`npm run dev` starts Vite and the Fastify gateway together, but `apps/server` binds `3030` by default while Vite's dev proxy (`apps/web/vite.config.ts`) targets `3031`. Align them before starting:
+
+```bash
+AGENT_WORKBENCH_SERVER_PORT=3030 npm run dev
+```
+
+Alternatively, set `AGENT_WORKBENCH_PORT=3031` for the server to match Vite's default proxy target.
+
+### Build and verify
+
+```bash
+npm run check:vendor
+npm run typecheck
+npm run lint:web
+npm run test:web
+npm run build:package
+npm run check:package
+npm run smoke:security
+```
+
+## Interface showcase
+
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <strong>Mad Hermes Fleet Board (Cyber Obsidian Dark)</strong><br/>
+      <a href="docs/assets/mosaic-board.png"><img src="docs/assets/mosaic-board.png" width="440" alt="Mad Hermes Fleet Session Board Kanban in Cyber Obsidian dark mode" /></a><br/>
+      <sub>Multi-profile Mad Hermes sessions, pins, tags, and stack steps</sub>
+    </td>
+    <td align="center" width="50%">
+      <strong>Dependency Graph (Cyber Obsidian Dark)</strong><br/>
+      <a href="docs/assets/mosaic-graph.png"><img src="docs/assets/mosaic-graph.png" width="440" alt="Mad Hermes session dependency graph in Cyber Obsidian dark mode" /></a><br/>
+      <sub>Ordered stacks, dependency edges, and handoff routes</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <strong>Command Palette (<code>Ctrl/Cmd+K</code>)</strong><br/>
+      <a href="docs/assets/mosaic-palette.png"><img src="docs/assets/mosaic-palette.png" width="440" alt="Command palette in Cyber Obsidian dark mode" /></a><br/>
+      <sub>Instant view, action, and session switcher</sub>
+    </td>
+    <td align="center" width="50%">
+      <strong>Settings &amp; Backend Health (Daylight Light Mode)</strong><br/>
+      <a href="docs/assets/mosaic-settings-light.png"><img src="docs/assets/mosaic-settings-light.png" width="440" alt="Settings and backend health view in light mode" /></a><br/>
+      <sub>Pure White &amp; Mist Lavender runtime configuration and live Mad Hermes status</sub>
+    </td>
+  </tr>
+</table>
+
+_All screenshots above are captured against synthetic temporary fixtures (`hermes` mock CLI and fictional `/tmp` demo directories); no live repositories or credentials are shown._
+
+<details>
+<summary>Additional live Mad Hermes session, board, and graph previews</summary>
+
+| Mad Hermes CLI Session | Board | Graph |
+|---|---|---|
+| <a href="docs/assets/home-preview.png"><img src="docs/assets/home-preview.png" width="260" alt="Live Mad Hermes CLI session with status badges and independent Shell controls" /></a> | <a href="docs/assets/board-preview.png"><img src="docs/assets/board-preview.png" width="260" alt="Three-column Mad Hermes session board" /></a> | <a href="docs/assets/graph-preview.png"><img src="docs/assets/graph-preview.png" width="260" alt="Mad Hermes session dependency graph" /></a> |
+
+</details>
+
+## Status at a glance
+
+| Area | Current status |
+|---|---|
+| Upstream base | Fork of [`reidliu41/agent-workbench`](https://github.com/reidliu41/agent-workbench) (`@agent-workbench/cli@0.3.4`), incorporating upstream features (OpenCode native sessions, Native Skill Library, Saved Shell Commands, Favorite Folders, live session activity, global Activity Center, session-preserving gateway reload, Handoffs, Captures, Notes, Backups, Projects, split panes) plus native **Mad Hermes** fleet support, the `mad-core-ux` `DESIGN.md` v1.0 redesign, and security hardening. |
+| Monorepo workspaces | 6 npm workspaces (`apps/cli`, `apps/server`, `apps/web`, `packages/protocol`, `packages/core`, `packages/adapters`) on Node.js `>=20.19.0` and TypeScript `5.8`. |
+| Design system | `13` active `@madronis/*` packages vendored under `apps/web/vendor/` from `16` entries in `apps/web/vendor/MANIFEST.json` (`DESIGN.md` v1.0 Cyber Obsidian `#0E091C`, Pure White `#FFFFFF`, Madronis Purple `#6C5CE7`, canonical emblem, `SHA-256` and `SHA-512` metadata). `npm run check:vendor` verifies the `SHA-256` digests of all present tarballs. |
+| Frontend quality | Biome `2.6.7` (`92` files checked, `0` errors / `0` warnings) and Vitest `5.1.1` + `axe-core` (`9` test files, `76` passing tests). |
+| Smoke & security coverage | `20` smoke scripts (`smoke` plus `19` `smoke:*` scripts) in `package.json`, including `smoke:hermes`, `smoke:security`, `smoke:cli`, `smoke:native`, `smoke:claude`, `smoke:opencode`, `smoke:handoffs`, `smoke:handoffs:claude`, `smoke:graph`, `smoke:skills`, `smoke:prompts`, `smoke:clipboard`, `smoke:links`, `smoke:directories`, `smoke:questions`, `smoke:activity`, and `smoke:shell-commands`. |
+| Packaging hygiene | `prepack` / `npm run check:package` (`scripts/check-package-contents.mjs`) enforces an explicit allowlist of public release files plus hashed Vite asset patterns, rejecting unexpected or missing files. Auto-generated [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) is bundled. |
+| Repository screenshots | Updated `DESIGN.md` v1.0 mosaic and preview PNGs under `docs/assets/` showcase the native Mad Hermes fleet in both Cyber Obsidian dark and Pure White light themes. |
+
+## Architecture
+
+The browser never touches local files or spawns processes directly. Every privileged action crosses the Fastify 5 local gateway, which coordinates `WorkbenchOrchestrator`, lazy `node-pty` terminals, `GitClient`, `LocalStore`, and the backend adapters over shared `@agent-workbench/protocol` types.
+
+`apps/web/vendor/MANIFEST.json` records `16` design-system package entries with `SHA-256` and `SHA-512` metadata; the `13` active `@madronis/*` tarballs it lists are present and installed by `apps/web/package.json`, and `npm run check:vendor` verifies their `SHA-256` digests.
+
+**1. Monorepo Dependency DAG (6 Workspaces + Vendored mad-core-ux)**
+
+```mermaid
+flowchart TB
+    subgraph ENTRY["Entry"]
+        WEB["apps/web<br/>React 19 + Compiler · Vite 8 · Tailwind v4 · mad-core-ux"]
+        VENDOR["apps/web/vendor<br/>13 active @madronis/* tarballs · 16 MANIFEST entries"]
+        CLI["apps/cli<br/>aw / agent-workbench · commander 13"]
+    end
+    subgraph GATEWAY["Gateway"]
+        SERVER["apps/server<br/>Fastify 5 · HTTP / WebSocket · TerminalManager"]
+    end
+    subgraph DOMAIN["Domain & Adapters"]
+        CORE["packages/core<br/>WorkbenchOrchestrator · LocalStore · GitClient"]
+        ADAPTERS["packages/adapters<br/>Codex · Claude Code · OpenCode · Gemini · Qwen · Copilot"]
+    end
+    subgraph FOUNDATION["Foundation"]
+        PROTOCOL["packages/protocol<br/>shared request / response / event types"]
+    end
+
+    CLI --> SERVER
+    SERVER --> ADAPTERS
+    SERVER --> CORE
+    SERVER --> PROTOCOL
+    WEB --> PROTOCOL
+    WEB --> VENDOR
+    WEB -. "HTTP / WS + Bearer" .-> SERVER
+    ADAPTERS --> CORE
+    ADAPTERS --> PROTOCOL
+    CORE --> PROTOCOL
+
+    classDef surface fill:#6D28D9,stroke:#EDE9FE,stroke-width:2px,color:#FFFFFF;
+    classDef root fill:#7C3AED,stroke:#F5F3FF,stroke-width:2px,color:#FFFFFF;
+    classDef edge fill:#5B21B6,stroke:#EDE9FE,stroke-width:2px,color:#FFFFFF;
+    classDef engine fill:#4C1D95,stroke:#DDD6FE,stroke-width:2px,color:#FFFFFF;
+    classDef cap fill:#3B0764,stroke:#C4B5FD,stroke-width:1.5px,color:#F5F3FF;
+    classDef infra fill:#2E1065,stroke:#A78BFA,stroke-width:2px,color:#EDE9FE;
+    classDef foundation fill:#1E1B4B,stroke:#8B5CF6,stroke-width:2px,color:#EDE9FE;
+    class WEB surface
+    class VENDOR cap
+    class CLI root
+    class SERVER edge
+    class CORE,ADAPTERS engine
+    class PROTOCOL infra
+    style ENTRY fill:#130B24,stroke:#7C3AED,stroke-width:2px,color:#EDE9FE
+    style GATEWAY fill:#1B1033,stroke:#6D28D9,stroke-width:2px,color:#EDE9FE
+    style DOMAIN fill:#221041,stroke:#5B21B6,stroke-width:2px,color:#EDE9FE
+    style FOUNDATION fill:#1E1B4B,stroke:#8B5CF6,stroke-width:2px,color:#EDE9FE
+```
+
+**2. Request & Security Boundary Flow**
+
+```mermaid
+flowchart LR
+    BROWSER["Browser UI<br/>React 19 + xterm.js"]
+    EDGE["HTTP / WS Edge<br/>Host / Origin + SHA-256 timingSafeEqual Bearer + CSP"]
+    GATEWAY["Fastify Gateway & Orchestrator<br/>256 KiB WS cap · /assets realpath · normalized errors"]
+    EXEC["Execution & Git Gate<br/>sanitizedChildEnv · lazy node-pty · worktree containment"]
+    NATIVE["Native CLIs & Local Store<br/>Codex / Claude / OpenCode + 0700/0600 store.json"]
+
+    BROWSER --> EDGE
+    EDGE --> GATEWAY
+    GATEWAY --> EXEC
+    EXEC --> NATIVE
+
+    classDef surface fill:#6D28D9,stroke:#EDE9FE,stroke-width:2px,color:#FFFFFF;
+    classDef root fill:#7C3AED,stroke:#F5F3FF,stroke-width:2px,color:#FFFFFF;
+    classDef edge fill:#5B21B6,stroke:#EDE9FE,stroke-width:2px,color:#FFFFFF;
+    classDef engine fill:#4C1D95,stroke:#DDD6FE,stroke-width:2px,color:#FFFFFF;
+    classDef cap fill:#3B0764,stroke:#C4B5FD,stroke-width:1.5px,color:#F5F3FF;
+    classDef infra fill:#2E1065,stroke:#A78BFA,stroke-width:2px,color:#EDE9FE;
+    classDef foundation fill:#1E1B4B,stroke:#8B5CF6,stroke-width:2px,color:#EDE9FE;
+    class BROWSER root
+    class EDGE edge
+    class GATEWAY engine
+    class EXEC cap
+    class NATIVE infra
+```
+
+## Feature matrix
+
+| Capability area | Components | Highlights |
+|---|---|---|
+| **Native coding-agent sessions** | **Mad Hermes**, Codex CLI, Claude Code, OpenCode, Brainstorm Mix | Mad Hermes discovers read-only SQLite session catalogs across default and named profiles (`HERMES_HOME`, `HERMES_CLI_COMMAND`), supports native personal/project skills, and detects self-evolution capability; OpenCode, Claude Code, and Codex CLI likewise resume by native ID and original `cwd`. |
+| **Global Activity Center** | Bell, filters, read state and per-session mute | Tracks working, approval, input, finished and failed turns across Codex (managed and external), Claude Code, OpenCode, profile-scoped Mad Hermes, and the local Brainstorm Mix session runner. Upstream `MixRooms` P2P lifecycle hooks are intentionally omitted, so no peer-to-peer listener, proxy, or exposure path is added. Live decisions stay in memory; the private bounded journal stores titles, IDs, timestamps, read state and mute choices only. |
+| **Session Board & Stacks** | 3-column To do / Doing / Done Kanban | Sidebar **Move on Board** shortcuts that update Board and Graph without polling, reusable tags, pins, remembered new-session lane and split preferences, custom names/icons, independent expand/collapse controls, and native session timestamps. |
+| **Dependency Graph & Handoffs** | Pan / Fit / Auto layout, Review and Auto handoff modes | Saved negative and positive node coordinates, editable message instructions, handoff history, and native receipt tracking. |
+| **Terminal & Independent Shell** | `xterm.js 6` plus headless serialization | Lazy PTY attach, Select commands to editable Run in Shell preview with empty-prompt readiness check, independent 80%-200% zoom, hyperlink preview popover, resizable splits and tabs per session with renaming, maximization and divider drag. |
+| **Libraries & Discovery** | Prompt Library, Native Skill Library, Saved Shell Commands, Favorite Folders | Send with Enter and per-prompt Temporary content, native skill catalog, saved commands, and a validated folder picker. |
+| **Input & Accessibility** | Dictation/IME unified composition pipeline | `&inputDebug=1` privacy-safe Input trace, OSC 52 browser clipboard forwarding, and `axe-core` verified dialogs with focus restoration. |
+| **Dual-mode `mad-core-ux` UI** | Dark / Light / System themes | High-Contrast and Density tokens, `Ctrl/Cmd+K` Command Palette, and a hover/keyboard themed Agent Picker. |
+
+<details>
+<summary>Activity Center across agents</summary>
+
+The bell in the sidebar shows live turns and unread results across Codex, Claude Code, OpenCode, Mad Hermes, and local Brainstorm Mix sessions. Hermes profiles remain distinct even when two profiles reuse a native session ID. Upstream `MixRooms` P2P rooms are intentionally omitted, so no peer-to-peer lifecycle, listener, or proxy is exposed. **Needs you** keeps approval and input decisions visible without answering them. **Working** follows managed PTYs, plus listed Codex conversations resumed in another terminal when the local turn index is available. A nonzero unexpected CLI exit is **Failed**; an idle indicator alone is never treated as success.
+
+Activity reuses the existing authenticated WebSocket. The list is sent only while the panel is open, unchanged polls produce no frames, and terminal output is never retained. **Mark all read** affects finished and failed history only. Per-session mute silences both bell indicators without changing CLI approvals. The last 100 results, read state, and mute choices are shared by browsers using that gateway. The private journal beside the store is bounded and metadata-only.
+
+</details>
+
+## Workspace package map
+
+| Workspace | Purpose | Key guarantees |
+|---|---|---|
+| `apps/cli` | `serve`, `start`, `stop`, `restart`, `restart --cold`, `status`, `doctor`, and systemd user-service controls | Refuses unit overwrite and configuration symlinks; keeps service credentials owner-only; validates live replacements and rolls back failed binds. |
+| `apps/server` | Fastify 5 HTTP/WebSocket gateway, PTYs, terminal snapshots, handoffs, Activity Center | Token auth, `Host`/`Origin` checks, hardened headers, bounded WS payloads, private metadata-only activity state. |
+| `apps/web` | React 19 frontend: Session, Board, Graph, Settings, Handoffs, Activity Center | React Compiler, Tailwind v4, `mad-core-ux`, Biome and Vitest coverage. |
+| `apps/web/vendor/` | Vendored `@madronis/*` design-system tarballs | `16` manifest entries record `SHA-256` and `SHA-512` metadata; the `13` active tarballs are installed by `apps/web/package.json`, and their `SHA-256` digests are checked by `npm run check:vendor`. |
+| `packages/protocol` | Shared request, response, and event types | Single typed contract between web and gateway. |
+| `packages/core` | Orchestrator, local store, Git client, security helpers | Atomic private writes, sanitized child env, worktree containment, redacted output. |
+| `packages/adapters` | Codex, Claude Code, OpenCode, Gemini, Qwen, Copilot backends | Native-session resume and separate CLI authentication. |
+
+## UI, Themes & Keyboard Shortcuts
+
+### Theme modes
+
+| Theme mode | Behavior |
+|---|---|
+| Dark | Default palette; Obsidian-Violet surfaces with the `purple` accent. |
+| Light | Light surfaces for bright environments. |
+| System | Follows `prefers-color-scheme`. |
+| High-Contrast | `data-ux-contrast="high"` semantic tokens. |
+| Density | `compact` / `standard` / `generous` spacing tokens. |
+
+`apps/web/src/theme/themeInit.ts` reads `localStorage` directly before paint to set the `data-ux-*` attributes and `colorScheme`, while `ThemeProvider` (`@madronis/themes`, wired in `apps/web/src/main.tsx`) and `@madronis/tokens` CSS (`apps/web/src/styles/app.css`) bind the runtime palette and tokens with the `purple` accent.
+
+### Keyboard shortcuts & terminal controls
+
+| Control / action | Shortcut or UI control |
+|---|---|
+| Command Palette | `Ctrl+K` / `Cmd+K` |
+| Multiline newline in Claude Code | `Shift+Enter` |
+| Dismiss popover/modal and restore source terminal focus | `Esc` |
+| Font zoom (80%-200%) | Zoom-out (`-`) and zoom-in (`+`) buttons with live percentage readout |
+| Themed Agent Picker navigation | `Arrow` / `Home` / `End` / `Enter` / `Esc` |
+
+## Operational workflows & verification
+
+<details>
+<summary>Native agent sessions (OpenCode, Codex CLI, Claude Code, create and rename)</summary>
+
+`OPENCODE_CLI_COMMAND`, `OPENCODE_CONFIG_DIR`, and `OPENCODE_DB` select the OpenCode executable, profile, and database; they apply in a foreground `aw serve` session or when placed in `~/.agent-workbench/gateway-service.env`, whereas `aw start` automatically captures `CODEX_CLI_COMMAND`, `CLAUDE_CODE_COMMAND`, `CLAUDE_CONFIG_DIR`, and `AGENT_WORKBENCH_*`. Workbench reads only the native metadata index (an SQLite catalog) for discovery; it never launches a CLI to list sessions, never scans transcripts, and never migrates the native database. Opening a session resumes its original ID in its original directory; creating one preallocates a stable `ses_` ID. Native permissions, prompts, and logins stay inside OpenCode.
+
+`CODEX_CLI_COMMAND` selects the Codex executable, used for both discovery and terminal resume. `CLAUDE_CODE_COMMAND` and `CLAUDE_CONFIG_DIR` select the Claude Code executable and profile; conversations are discovered across native project directories and resume by original ID. Native slash commands, tool disclosures, and permissions stay inside each CLI.
+
+Sidebar and Board cards start collapsed. Use the compact button beside Refresh in the sidebar or before Tags on the Board to expand or collapse all cards, and **Expand card / Collapse card** in a card menu for individual exceptions. Custom names live in Workbench's private store; native records are never renamed. Rename or edit **Session name** before creating a session; clearing it keeps the original naming behavior.
+
+In the sidebar, open **… → Move on Board** and choose **To do**, **Doing**, or **Done** without leaving the current session. The highlighted lane is the current one, and moving to Done follows the same handoff settings as dragging the card on Board. Board and Graph update immediately from this menu without extra polling, and the active terminal keeps running.
+
+The new-session dialog remembers **Open to the right** and the last selected Board lane in private browser storage across agents and reloads. Stored preferences are accepted only when they exactly match a known lane or the checkbox state, so tampered values fall back to safe defaults. When splitting is unavailable, the saved split preference is preserved for later.
+
+</details>
 
 <details>
 <summary>Shell splits and tabs</summary>
 
-Open **Shell** in a session. Choose **Split down** or **Split right** to run another terminal alongside the first, or **+** for a separate tab. The new terminal starts in the selected Shell’s current directory when available, falling back to the session directory. Each terminal has its own process and input. Phones and narrow panels show tabs when the split cannot fit.
+Open **Shell** in a session. Choose **Split down** or **Split right** to run another terminal alongside the first, or **+** for a separate tab. The new terminal starts in the selected Shell's current directory when available, falling back to the session directory. Each terminal has its own process and input. Narrow panels show tabs when the split cannot fit.
 
 - Drag a divider to resize the two adjacent areas. Double-click it to restore an equal split. With the divider focused, use the arrow keys to resize or Enter to reset.
 - Double-click a name to rename a terminal. Double-click the header background to maximize or restore a pane.
@@ -34,663 +324,110 @@ Open **Shell** in a session. Choose **Split down** or **Split right** to run ano
 <details>
 <summary>Select and run commands in Shell</summary>
 
-Use **Select commands** in Agent CLI to draw a green rectangle around commands. Releasing the mouse opens an editable **Run in Shell** preview; confirming opens Shell and executes the block in order. Ordinary text dragging keeps the CLI's native selection and copy behavior, and browser-owned text selections copy on release. There is no extra Copy button or disappearing floating action. The preview shows the actual destination directory; busy shells, unfinished input and destinations changed since review are blocked. If the selected source changes while drawing, AW asks you to select again. Previewing or cancelling does not execute anything or start a Shell. Command transfers use the local gateway without model calls.
-
-Run becomes available when Shell is at an empty prompt. Clearing a draft with Ctrl+U or Backspace restores readiness without submitting it; running programs and remaining multiline input still block delivery. The preview explains the blocking condition; click **Recheck Shell** after returning Shell to its prompt.
-
-Hover **Select commands** to open a saved-command library beneath the button, with the same style as Prompts and Skills. Clicking the toolbar button still starts rectangle selection. Each saved command has a name/alias and multiline command text; list entries show one name line and one truncated command line. Hover an entry to read the full command beside the library. **New command**, **Edit** and confirmed **Del** manage these private shortcuts independently of AI Prompts and Skills. The list scrolls within the available window height, and keyword search uses already-loaded text without extra requests.
-
-Clicking an entry opens the existing **Run in Shell** confirmation, showing the actual destination and editable command text. Confirming sends it and expands the independent Shell; cancelling does not start a Shell or execute anything. Edits in this one-time review do not change the saved shortcut. Execution retains the existing busy-shell, unfinished-input, changed-destination and duplicate-request checks, and never calls a model or sends text to Agent CLI.
-
-Prompts and saved commands each support **Pin to top**. In Prompts, the small pin sits between the Send with Enter checkbox and the temporary-content triangle. In Commands it sits beside the name. Pinned items appear first, keeping their original order within that group; unpinning restores their original position. Pin state is saved privately in Workbench, survives reloads and stays independent between the two libraries. Pinning does not insert, submit or execute text.
+Use **Select commands** in Agent CLI to draw a green rectangle around commands. Releasing the mouse opens an editable **Run in Shell** preview; confirming opens Shell and executes the block in order. Ordinary drag keeps the CLI's native selection. Run becomes available when Shell is at an empty prompt; busy shells, unfinished input, and destinations changed since review are blocked. Previewing or cancelling executes nothing and starts no Shell. Command transfers use the local gateway without model calls.
 
 </details>
 
-![Agent CLI and Shell with fictional test content](docs/assets/home-preview.png)
+<details>
+<summary>Prompt library, Temporary content, terminal links, and independent zoom</summary>
 
-### Study
+Each saved Prompt has a **Send with Enter** checkbox. Unchecked, clicking inserts the prompt with a newline before and after; checked, it also sends Enter immediately. The triangle below the checkbox opens **Temporary content** for changing context such as a PR URL; Insert and Copy use the temporary text, a blank line, and the saved prompt, and never alter the saved prompt. Each prompt keeps its own temporary text in the current session view.
 
-Open **Study → Learn** in a session, choose **Quick**, and ask “What is an AI agent?” Click **Teach me** to follow a three-step whiteboard lesson and try the quiz.
+HTTP(S) addresses and native hyperlinks open a small destination preview; select it to open a new tab. Escape, the close button, or clicking outside dismisses it and restores terminal focus, and previewing never fetches the destination. Agent CLI and Shell each have independent zoom-out (`-`) and zoom-in (`+`) buttons with a live percentage readout from 80% to 200%, saved per browser and restored after reload without restarting the process.
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/learn-agent.webp">
-  <img src="docs/assets/learn-agent.gif" alt="A live Codex session shows how an AI agent checks calendars and asks for approval before booking a meeting.">
-</picture>
+</details>
 
-This 20-second preview skips the wait for generation. [Watch the full 48-second recording][learn-video] with English narration starting at 0:23.
+<details>
+<summary>Session handoffs (Review, Auto, editable instructions, history, and native delivery)</summary>
 
-[learn-video]: https://cdn.jsdelivr.net/gh/reidliu41/agent-workbench@v0.3.9/docs/assets/learn-agent.mp4
+In Codex CLI and Claude Code Graphs, each source with outgoing connections has a **Handoff** button. Handoffs stay within the selected CLI. Choose **Review** for an editable six-section dialog (source goal, work summary, workspace, actions/changes, test results, open items) or **Auto** to send the latest saved draft immediately; Auto also applies to future transitions into **Done**. Saving or closing a draft never sends it.
 
-### Board
+New handoffs start with **Message instructions**; the default asks the target to read for context, reply exactly `Yes, I understand`, and wait. **Regenerate** refreshes the report from the latest saved source summary and workspace metadata without calling a model API. Delivery uses Codex's native message queue or Claude Code's local inbox, reusing an open process or resuming its exact UUID in its original directory. The history panel distinguishes queued messages, native receipt, and replies; a restart before confirmation becomes uncertain and is not replayed automatically.
 
-Sample sessions organized into To do, Doing and Done, with reusable tags and Stack membership.
+</details>
 
-![Three-column Board with fictional test sessions](docs/assets/board-preview.png)
+<details>
+<summary>Dictation, IME, input diagnostics, and browser clipboard forwarding</summary>
 
-### Graph
+Terminal input reconciles composition and browser text edits through one path, preserving confirmed voice text before focus changes, keeping IME candidate keystrokes with the input method, and handling Option shortcut sequences and native focus restoration. Printable input reaches the browser before it is sent to the CLI so an input method can start composing after the first keydown.
 
-A sample Stack showing ordered steps and branching dependencies between sessions.
+For intermittent input issues, append `&inputDebug=1` to a tokenized session URL to enable an in-memory **Input trace** of event types, text lengths, and focus state. Reports exclude input text, audio, printable key characters, URLs, tokens, and session IDs; they are not saved to browser storage or sent to the server. Remove the parameter to disable tracing.
 
-![Session dependency Graph with fictional test steps](docs/assets/graph-preview.png)
+Codex copies are forwarded to the attached browser over the terminal clipboard protocol, including when the server has its own desktop clipboard. Its PTY receives a remote-terminal hint and does not inherit an enclosing tmux/screen identity. This startup change applies to newly started Codex PTYs. A live `aw restart` preserves existing PTYs; use `aw restart --cold` only when a full process restart is acceptable.
 
-### Mobile
+</details>
 
-Connect to your Workbench, browse sessions, choose a working folder, and use Agent CLI from your phone.
-
-<p align="center">
-  <img src="docs/assets/mobile-login.webp" alt="Connect to Agent Workbench" width="23%" />
-  <img src="docs/assets/mobile-sessions.webp" alt="Browse saved sessions" width="23%" />
-  <img src="docs/assets/mobile-new-session.webp" alt="Choose a folder for a new session" width="23%" />
-  <img src="docs/assets/mobile-agent-cli.webp" alt="Use Agent CLI with touch controls" width="23%" />
-</p>
-
-## Requirements
-
-- Node.js 20.19 or newer, npm, and git.
-- An installed Codex CLI with `app-server` session APIs, or Claude Code, depending on the agent you use.
-- Authenticate the selected CLI or configure its supported local model provider before starting a session.
-- Native transcript disclosure requires a Codex version supporting `tui.fullscreen_transcript` and `tui.collapse_turn_details` (verified with 0.174.0).
-- Install and authenticate other coding CLIs separately if you use them.
-
-## Install and run
+<details>
+<summary>Full validation, smoke, and browser regression commands</summary>
 
 ```bash
-npm install -g @agent-workbench/cli
-aw start --host 0.0.0.0 --port 3031
-aw url
-```
-
-`aw` is the short command; `agent-workbench` provides the same commands if the short name is already used by another tool. Both run the packaged CLI directly.
-
-<details>
-<summary>Tab completion for Bash, Zsh, Fish and PowerShell</summary>
-
-Run the line for your current shell. In Zsh, initialize completion with `autoload -Uz compinit && compinit` first if needed.
-
-| Shell | Enable for this session |
-| --- | --- |
-| Bash | `source <(aw completion bash)` |
-| Zsh | `source <(aw completion zsh)` |
-| Fish | `aw completion fish \| source` |
-| PowerShell | `aw completion powershell \| Out-String \| Invoke-Expression` |
-
-Type `aw mob` and press Tab, or try `aw mobile on --duration ` followed by Tab. Both `aw` and `agent-workbench` use the same suggestions. Tab works locally without starting AW or contacting the gateway.
-
-To keep completions across sessions, save the generated script and source it from your shell profile. Regenerate it after CLI updates. In Fish, you can save it directly to `~/.config/fish/completions/aw.fish` for automatic loading.
-
-</details>
-
-<details>
-<summary>Service controls and foreground mode</summary>
-
-Background management currently uses a Linux systemd user service and does not require root. `start` waits for the authenticated gateway to become ready and reuses an already running service. Its address and private token persist across restarts; it preserves an existing Workbench service's settings. It does not enable login-time startup automatically.
-
-```bash
-aw status
-aw stop
-aw start
-aw restart
-aw doctor
-aw --version
-```
-
-**Keep sessions running.** Use `aw restart` to load the updated HTTP routes and handlers for new WebSocket connections. Workbench checks the replacement before switching over. Existing connections stay open, and the session host retains the same CLI and Shell processes, terminal buffers, working directories, drafts, pending approvals and Mix jobs. The service PID normally stays the same. Refresh a browser tab to load a new frontend. If the replacement cannot start, the existing gateway stays available.
-
-**First upgrade from an older service.** A running legacy service cannot transfer its terminals. When you can interrupt its work, run `aw restart --cold` once to install the session host. The default restart refuses to stop an older service automatically.
-
-**Full shutdown.** `aw stop`, `aw restart --cold`, restarting the systemd unit directly and rebooting the computer end running terminals. Use a cold restart to replace the session host itself, including its in-memory terminal and agent implementations, or to change Node versions. Foreground `aw serve` is independent of these managed-service commands.
-
-`status` hides the token; `url` deliberately prints private, tokenized access links. Service credentials remain in `~/.agent-workbench/gateway-service.env` with owner-only permissions. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
-
-Use a foreground server on any supported platform, or where a systemd user service is unavailable:
-
-```bash
-aw serve --host 0.0.0.0 --port 3031
-```
-
-</details>
-
-## Run from source
-
-<details>
-<summary>Build, run and register the local CLI</summary>
-
-```bash
-npm install
-npm run build:package
-node dist/cli/index.js serve
-```
-
-The foreground server prints a URL containing its access token. The default bind address is `127.0.0.1:3030`.
-
-To access the service through the machine's IP:
-
-```bash
-node dist/cli/index.js serve --host 0.0.0.0 --port 3031
-```
-
-Keep the tokenized URL private. Voice and clipboard capabilities depend on browser permissions and the browser's secure-context requirements.
-
-Check local dependencies:
-
-```bash
-node dist/cli/index.js doctor
-```
-
-To register `aw` and `agent-workbench` from a built source checkout in `~/bin`:
-
-```bash
-node scripts/install-local-cli.mjs
-aw --help
-```
-
-The installer checks existing executable names, refuses to overwrite unrelated commands, and privately backs up an older Workbench launcher before replacing it. Set `AGENT_WORKBENCH_BIN_DIR` to select a different bin directory.
-
-</details>
-
-## Features
-
-<details>
-<summary>Phone access and home screen installation</summary>
-
-Open the private link from `aw url` in your phone browser. The phone layout opens at `/mobile/`. If the installed app has separate storage, paste the link or token into **Connect**. Keep the link private.
-
-- Tap a session to open Agent CLI. **Tools** opens prompts, skills, commands, zoom and the question index. Switch between **Shell** and **Agent CLI** without splitting the screen.
-- Use **← ↑ ↓ →** under Agent CLI or Shell to navigate a terminal menu without opening the phone keyboard. Check the highlighted option, then tap **Enter** to confirm or **Esc** to cancel. Workbench never selects a trust decision for you.
-- Use the bottom bar for Sessions, Board, Graph and Settings. Swipe to browse Board columns. To move a card, drag its six-dot grip or press and hold the card, then drag. Hold near either screen edge to scroll to another column. You can also change the status on an expanded card.
-- When a computer and phone share a terminal, the computer controls its dimensions. Pan the phone view to read the wider screen. Both devices send input to the same process.
-
-For PWA installation and offline connection notices, use a trusted HTTPS address. A plain HTTP LAN address still opens the mobile layout. The app needs a live connection to work with sessions. Its service worker is scoped to `/mobile/` and does not store terminal output or session data.
-
-</details>
-
-<details>
-<summary>Trusted HTTPS on a local network (optional, Linux)</summary>
-
-Use this for browser features such as Voice Approval when opening AW from another computer on the same private LAN. It requires OpenSSL 1.1.1 or newer and the managed gateway from `aw start` reachable on loopback. The gateway can stay bound to loopback. No Tailscale setup or public domain is required.
-
-```bash
-aw https on
-aw https status
-aw https url
-aw https off
-```
-
-1. Run `aw https on`. It starts a separate user service on one private IPv4 address and port 3032. If there are several interfaces, specify the LAN address with `aw https on --address <ip> --port 3032`. No firewall rules are changed.
-2. On first use, transfer only the displayed **aw-root-ca.crt** to your client over a trusted connection such as SSH. Run `aw https cert` to see the path and SHA-256 fingerprint again, or `aw https cert --out ~/aw-root-ca.crt` to create a public copy. It refuses to overwrite a file.
-3. On the client, run `openssl x509 -in aw-root-ca.crt -noout -fingerprint -sha256` and compare with the fingerprint on the server before trusting the certificate. On macOS, import it in Keychain Access, open the certificate and [set its SSL trust](https://support.apple.com/guide/keychain-access/change-the-trust-settings-of-a-certificate-kyca11871/mac). Trust only a server you control. Keep the private key under `~/.local/state/aw-https/` on the server.
-4. Open the **private** link from `aw https url`. It includes your existing AW token. Confirm there is no certificate warning. Browser permissions and site settings apply separately to this address.
-
-Use `aw https off` to disconnect HTTPS clients only. This leaves the original HTTP listener, sessions, `aw mobile` and your local CA intact. The service is off by default and does not enable startup at login. If the LAN IP changes, turn HTTPS off and on again. The service issues a fresh IP certificate on each start and renews it automatically under the same CA. Remove the CA from client trust stores when retiring the server.
-
-</details>
-
-<details>
-<summary>Private phone access away from the LAN (optional, Linux)</summary>
-
-Use the same Tailscale account on the phone and the computer. Keep the computer online with its systemd user manager running. Start the managed Workbench with `aw start` if needed. The default loopback binding works.
-
-```bash
-aw mobile on
-aw mobile status
-aw mobile url
-```
-
-Only building a new gateway needs Go. AW uses Go 1.27.5 or newer from your PATH when available. Otherwise, on Linux x64 and arm64, AW uses curl and tar to set up a temporary [official Go toolchain](https://go.dev/dl/) after verifying its SHA-256 checksum. If automatic setup fails, [install Go manually](https://go.dev/doc/install) and retry. Normal AW use, local phone access and an existing gateway all work without Go.
-
-The first build uses the packaged Go source and downloads pinned modules. Allow several minutes and around 2 GB of temporary disk space. AW keeps the executable under `~/.local/opt/aw-tailscale` and removes the temporary compiler and build cache. Your system Go installation and PATH stay unchanged.
-
-1. Follow the sign-in link from `aw mobile on` to authorize the device. Keep the link private. If requested, enable MagicDNS and HTTPS certificates in [DNS settings](https://login.tailscale.com/admin/dns). Issuing a certificate makes the full device DNS name public in [certificate transparency logs](https://tailscale.com/docs/how-to/set-up-https-certificates).
-2. Run `aw mobile status` to check readiness. Open the full HTTPS address from `aw mobile url` on your connected phone. When offline, the command warns on stderr and prints the last known address if available.
-3. On the AW login page, paste the private link from `aw url` into **Connect**. Only enter it in a trusted browser on your own device. The mobile URL itself never includes this token.
-
-| Command | Effect |
-| --- | --- |
-| `aw mobile install` | Optional. Build the gateway without starting it. A working installation is reused. |
-| `aw mobile login` | Optional. Authorize the device in the foreground without opening a new listener. A running gateway reuses its current sign-in flow. Older standalone gateways use `aw mobile on` for sign-in. |
-| `aw mobile on --duration 2h` | Set a one-time stop using the systemd user timer. The countdown starts immediately, including any sign-in time. Use `off` before changing an existing timer. |
-| `aw mobile off` | Stop the private gateway and disable its login-time startup. The AW service and agent processes keep running. |
-| `aw mobile uninstall` | Confirm removal of the gateway and its service. Retain the local device identity for reinstallation. |
-| `aw mobile uninstall --purge` | Also delete the local gateway credentials, certificates and saved address. Remove the device in the [admin console](https://login.tailscale.com/admin/machines) to revoke its registration. |
-
-The gateway accepts untagged devices belonging to the same account. It forwards the entire AW site, including terminal WebSockets, over private HTTPS using [tsnet](https://tailscale.com/docs/features/tsnet). It leaves the existing LAN listener unchanged. Keep the private state under `~/.local/state/aw-tailscale` out of shared folders. Enable access before leaving the computer if this is your only way back in.
-
-Existing standalone gateways on loopback port 3031 are reused. To rebuild after a dependency update or migrate to a different port, run `aw mobile uninstall` without `--purge`, then `aw mobile on`. Updating the npm package alone leaves the installed gateway binary in place.
-
-</details>
-
-<details>
-<summary>Mix · discuss a project with multiple CLI agents</summary>
-
-Choose **Mix → +**, pick a folder and press **Next**. Give each member a unique name and an optional role, such as `Reviewer` or `Tester`. A group can have one to eight members, including several using the same CLI. **Members → Manage** lets you change the team between rounds.
-
-- Choose a **Connection** for each member. **Auto** uses the AW proxy when available. **Proxy** requires a configured proxy. **Direct** clears proxy variables for that member. Run `aw restart` from the intended shell to refresh proxy settings for future launches. Existing processes retain their environment.
-- For Codex CLI, choose a **Codex model** from the local CLI cache or enter a model ID. The list may be incomplete and access depends on your CLI account. A blank field leaves model selection to Codex.
-- Claude Code uses its own provider and model configuration. The connection choice controls proxy use.
-- Type `/model` or `@Reviewer /model` between turns to change a Codex member’s model. For a Claude Code member, the command opens model status. **CLI default** clears the override. Save changes to apply them on the next turn in the same session. Type `/status` or open **Members → Status** to compare the selection with the last model reported by each CLI. Both commands stay local to Workbench.
-- Tick **Save as default** next to a member's connection before creating the group or saving changes. New members inherit the saved connection and, for Codex, the optional model choice. Existing members keep their own settings.
-- Send a topic to hear from everyone in order. Each member can see earlier answers. Type `@Reviewer` to ask one person, mention several names, or use `@all`. Mentions select speakers. The conversation is shared, including with members added later.
-- **Reply** quotes a message. **+ Task** assigns a question to one member. Track it as **To do**, **Doing** or **Done**. Changing status alone does not start another turn.
-- **Let them talk** invites another round. Members can request a follow-up by mentioning a teammate. The default limit is four automatic replies per topic. Adjust the limit or disable follow-ups in **Manage**.
-- **Pause** lets the current answer finish and holds the queue. **Continue** resumes it. **Stop** interrupts the current member and clears queued replies. After a cold restart, interrupted work waits for your decision.
-
-Mix uses the installed Codex CLI and Claude Code in discussion mode. Each member starts a separate native session on its first turn and resumes it on later turns. Members can inspect the project. Assignments are for analysis and discussion only. By default each CLI uses its own model, provider and authentication. Workbench does not contact a model API directly or require a subscription. Any usage charges depend on the CLI configuration available to the gateway. Opening a group or refreshing the page never sends a model prompt.
-
-Group history and tasks stay in a private local database beside the Workbench store. Existing discussion events are imported on first open. Deleting a group removes its Workbench conversation and tasks while retaining native CLI histories and older transcript files.
-
-</details>
-
-<details>
-<summary>OpenCode v2 native sessions and themed agent picker</summary>
-
-The Agent picker uses the Workbench theme. Hover to open, keep the pointer inside to choose, and move away to collapse; hovering preserves your current input focus. Click, touch, Arrow keys, Home/End, Enter and Escape remain available. It offers Codex CLI, Claude Code, OpenCode and Mix. Gemini, Qwen and GitHub Copilot entries are temporarily hidden; their existing integrations and saved data remain intact.
-
-Settings uses the same visible-agent list for backend commands, health and diagnostic warnings. Hidden legacy terminal defaults and the generic fallback are omitted. Node, Git, storage and server diagnostics remain visible, as do missing-installation warnings for the supported agents.
-
-OpenCode discovers saved top-level sessions across projects from the native SQLite metadata index, including sessions created outside Workbench. Discovery is read-only and cached using database and WAL changes: it does not launch OpenCode, scan complete transcripts or contact a model. Select a session to run the original `opencode -s <id>` in its original directory. New sessions receive a stable `ses_…` ID before launch; OpenCode persists the conversation when its native UI creates it. Only the selected session gets a PTY, and tabs share the same process. Stop exits that managed CLI process while OpenCode retains responsibility for its own background service and other sessions.
-
-Board, Graph, names, pins, icons, tags, summaries, favorite folders, new tabs, Prompts, saved Shell commands and the independent Shell work with OpenCode sessions. Working indicators reuse the existing output-driven, coalesced subscription and read only the native session's busy/idle timestamps. The question list reads only the selected session's user text; jumps are available when that question is in retained terminal scrollback. OpenCode's native scrolling and history controls stay available. Handoff delivery remains limited to Codex and Claude Code.
-
-Personal OpenCode Skills use `~/.config/opencode/skills/<name>/SKILL.md`, respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`. The same create/edit/delete checks and confirmations apply. Nothing is preinstalled. Session deletion requires confirmation and delegates to `opencode session delete <id>`, verifies removal and cleans Workbench metadata while preserving project directories and unrelated sessions. Native titles are never overwritten by Workbench aliases.
-
-The executable respects `OPENCODE_CLI_COMMAND`; the native database defaults to `$XDG_DATA_HOME/opencode/opencode.db` or `~/.local/share/opencode/opencode.db`, with `OPENCODE_DB` respected. OpenCode v2 is the tested target; basic metadata discovery also recognizes the older `session` table. No CLI install, upgrade, login change, auto-approval flag or extra provider API is added. Existing OpenCode authentication, providers, permissions and commands stay native.
-
-</details>
-
-<details>
-<summary>Activity · follow work across agents</summary>
-
-Open the **bell** beside the Workbench name to see activity across Codex CLI, Claude Code, OpenCode and Mix. On a phone, the bell is also available in the session header. Select an entry to open its session or focus an existing split pane.
-
-- **Needs you** lists approval requests and input prompts. They stay visible until the session moves on. Opening an entry or marking history as read never answers a prompt.
-- **Working** shows live turns. **Finished** requires a completion signal. **Failed** includes reported errors and unexpected nonzero CLI exits. Available signals vary by CLI and version. An idle indicator alone does not count as success.
-- A green dot pulses on the bell while a session is working. Hover to see how many are active. The number counts pending items and unread results. **Mark all read** affects results only. Muting a session silences both bell indicators without changing its CLI or approval settings.
-
-The gateway tracks sessions running through Workbench. After the Codex session list loads, it also follows listed conversations resumed in another terminal on the same host, including over SSH, when Codex provides its local turn index. A single file watcher reads status metadata from that index in read-only mode. It never reads chat text or starts a CLI. Decisions in external terminals still need to be handled there. Workbench terminals take priority for approval and input prompts.
-
-Activity reuses the existing connection and sends the list only while the panel is open. The last 100 results, read state and mute preferences are shared across devices on that gateway. The private file beside the store (`store.json.activity.json` by default) contains session titles, IDs, timestamps and status metadata. Live work and pending decisions are never saved there. On startup, the external Codex check looks for active turns among the 64 most recent turn records. Subsequent updates follow new and active turns without a duration limit.
-
-</details>
-
-<details>
-<summary>Projects · browse sessions across agents</summary>
-
-Choose **Projects** beside **Sessions** to group Codex CLI, Claude Code, OpenCode and Mix sessions by their full working directory. Separate checkouts and subdirectories stay distinct, even when they have the same folder name. Workbench keeps each conversation with its original agent.
-
-- Use **All agents** or filter by one agent. Search matches folders, session titles, IDs and available previews. The current agent refreshes automatically. Use **Refresh projects** to update all agents in the filter or **Retry** if one catalog is unavailable.
-- Click a folder to expand it. The badge shows the matching session count. The green dot counts working CLI sessions, and **!** marks the current Codex approval popup. Pin a folder to keep it above the most recently updated projects. Project pins are stored privately on the Workbench machine.
-- Click **+** on a folder to create a session there. Choose an agent when viewing all agents. You can still change the prefilled folder, connection and Board column before creation.
-- On desktop, drag a session into the workspace or use **Open to the right** to compare sessions across agents. Each pane keeps its own terminal. Board and Graph follow the active agent.
-
-Opening Projects reads local session listings on demand. Browsing folders never resumes conversations or sends prompts. Large groups show 50 rows at a time, and search covers the full catalog.
-
-</details>
-
-<details>
-<summary>Codex CLI and Claude Code sessions</summary>
-
-`CODEX_CLI_COMMAND` can select a specific Codex executable. Workbench uses the same executable for session discovery and terminal resume.
-
-`CLAUDE_CODE_COMMAND` selects the Claude Code executable, and `CLAUDE_CONFIG_DIR` selects its native profile. Selecting Claude Code discovers conversations across its native project directories without launching agents. Opening a conversation resumes its original ID in its original working directory; creating one starts Claude with a stable new ID in the folder you choose. Configure the provider and model in Claude Code. Workbench leaves the native settings in effect for new and resumed sessions.
-
-Claude sessions support the Board, Stacks, dependencies, tags, Workbench names/icons/pins, summaries, new tabs, reusable Prompts, and an independent Shell. Native slash commands, tool disclosures and permissions stay inside Claude Code. Question navigation supports its classic and fullscreen transcript viewers; Shift+Enter inserts a newline. Delete requires confirmation and removes the selected native transcript and recorded subagent history while preserving the project directory and other conversations.
-
-Hover over Questions to open the session's question index. It stays open while the pointer is over the list or a full-question preview, and collapses after leaving. Keyboard and touch controls remain available.
-
-On desktop, drag the thin scrollbar at the right of each session or click the track to page through history. Hover to see your position. Standard terminal scrollback shows the remaining row count. Fullscreen Codex uses the pinned question and reply lengths to estimate progress (`≈`). If the question is ambiguous or the index is unavailable, the percentage stays hidden.
-
-**Compare sessions on desktop.** Open a session, then drag another sidebar card onto the workspace or choose **Open to the right** from its menu. Repeat to add equal-width panes. Click a pane to select it. A normal sidebar click replaces the selected pane or focuses the session if it is already open. Use **×** beside a pane’s menu to close just that view. The CLI keeps running. Reloading the same tab restores the layout, and sharing the link opens only the selected session.
-
-Sidebar and Board cards start collapsed to their titles. The compact button beside Refresh in the sidebar and the one before Tags on the Board independently expand or collapse all cards. Use **Expand card / Collapse card** in a card's three-dot or right-click menu for individual exceptions. Preferences stay in the current browser, separately for each view and CLI. Expanded Board cards and Graph nodes show the native session's last update time in the same local format as the sidebar; hover the time for its full date and timezone.
-
-Use **Pin / Unpin** in a session card's three-dot or right-click menu in either Sessions or Board. A pinned session appears at the top of the sidebar and at the top of its current Board column, with a pin marker. The two views share this private Workbench preference and retain it after reload. Pinning does not change the Board column, its saved card order, or the native CLI session; unpinning restores the normal order.
-
-In the sidebar, open **… → Move on Board** and choose **To do**, **Doing** or **Done** without leaving the current session. The highlighted column is the current one. Moving to Done follows the same handoff settings as dragging the card on Board.
-
-When Codex or Claude is working, its icon pulses in the sidebar and in the open Board or Graph. Hover over the icon for **AI working**. Board uses the card icon. Graph shows it beside the step number. Leaving either view removes its activity indicators. Returning shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. For listed Codex conversations resumed outside Workbench, the same indicators can also use the local turn index described under Activity. Workbench uses each Codex terminal’s native activity signals when available, so opening Status or reading earlier messages keeps the indicator in sync. Older Codex versions and Claude use the visible working line. Only state changes trigger updates. Activity never scans conversation text, polls processes or calls a model. Custom icons are preserved. Reduced-motion preferences show a static marker.
-
-</details>
-
-<details>
-<summary>Codex command approvals · Popup only and Voice Approval</summary>
-
-**Popup only** is on by default. It shows the session, working directory, command, reason when supplied, and a three-minute countdown. It needs no microphone or speech support. Change the default in **Settings → Codex approvals**, or use **•••** on a session in Sessions, Board, Graph or a split pane. Each session can use one mode or have alerts switched off. Individual choices take precedence in this browser. **Turn off all** clears the exceptions too.
-
-Keep a Workbench tab visible. Both modes use the actions offered by the live Codex request.
-
-1. **Yes** approves just this command.
-2. **Yes, remember** appears only when Codex offers a rule. Hover to review the command prefix, or check it in Codex on touch screens. Future commands beginning with that prefix may have different trailing arguments. **Yes, this session** limits the rule to the current session. Without a rule the popup shows just **Yes** and **No**.
-3. **No** rejects the command and interrupts the turn unless Codex only offers rejection with continued work.
-
-**Auto Yes** starts off. On an eligible request, choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. Selecting one clears the other. The choice applies to the current request and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. To stop, uncheck the option or use **••• → Turn off Auto Yes** on the session marked **Auto Yes**. Reloading the page also clears the choice.
-
-The gateway checks the whole command for deletion commands such as `rm`, Git commits and pushes, and curl POST or upload options, including implicit POSTs such as `curl -d`. A match requires manual approval. Quoted text can also trigger a match. **Other commands can run automatically and can change files or send data.** The filter cannot see inside scripts, aliases or local configuration. It applies only to Workbench's automatic choices and does not change the CLI's own permissions.
-
-**Voice Approval** is opt-in. Workbench announces the session and starts the countdown when **Listening** appears. Review the command, say **Yes** and pause. A final transcript containing only “Yes”, even if repeated, approves once. Only clicking the second button can save a rule. Anyone nearby or recorded audio could trigger one-time approval, so use voice only in a trusted space.
-
-Clicking elsewhere or switching sessions in Workbench keeps the current request open. Hiding the tab stops the microphone while the countdown continues. Return before the deadline to resume listening if the request is still pending and connected. Unrelated speech can be ignored. Clicking **Skip**, a spoken **No** or an ambiguous “Yes” leaves the command for manual review in Codex. A timeout does the same unless **After 3 min** is active for this request and the tab is visible and connected. Concurrent requests are presented one at a time, each with its own countdown.
-
-Voice requires HTTPS or localhost, a microphone, a local English speaking voice and on-device English speech recognition. First use may download a browser language pack. Workbench never sends audio to the gateway or falls back to cloud recognition. Both modes support Codex **Auto** sessions connected through the shared daemon. Private **Proxy** and **Direct** launches, file changes, extra permissions, and requests without a reliable command ID stay in the CLI.
-
-</details>
-
-<details>
-<summary>Create and rename sessions</summary>
-
-**Connection** and **Board** start collapsed. The connection starts on **Auto** unless you saved a different default for that CLI. Each new session starts in **To do** unless you choose **Doing** or **Done** under **Board**.
-
-**To do** lists recently updated sessions first, with pinned cards at the top. Drag cards to arrange them manually. New activity moves a card up while the remaining cards keep their order. **Doing** and **Done** keep their saved order.
-
-Choose the connection in **New session** or the session menu under **Connection** for Claude Code and **Connection & model** for Codex and OpenCode. **Auto** uses the AW environment and keeps the CLI’s normal server behavior. **Proxy** requires a configured proxy. **Direct** clears proxy environment variables for the CLI. Explicit connection choices use separate Codex and OpenCode processes so an existing shared server cannot override the choice. The project Shell keeps its own environment.
-
-Claude Code always uses its native configuration. Codex accepts an optional model ID and OpenCode accepts an optional `provider/model` value. Leave those fields blank for CLI defaults. A saved OpenCode conversation can retain its own model. **Save as default** applies these settings to future sessions of that CLI. A native conversation linked to Mix inherits its member settings until you save a separate choice. Editing a running session takes effect on its next launch. Use **Stop** and **Resume** when it is safe to interrupt the current process.
-
-The **New session** folder picker filters folders as you type. Press Enter on a single match or click a folder to browse its children. Listings are cached briefly in the dialog.
-
-To start in a new folder, type its path and click **Create session** or **Create Mix**. Workbench creates missing parent folders on the machine running the gateway. If the name is also the start of an existing folder name, add a trailing slash to use the exact path, such as `~/projects/demo/`. Typing, **Go**, **Next** and **Cancel** leave the filesystem unchanged.
-
-**Favorite folders**, below the path field, saves the validated folder with **Add current**. Click a saved path or its small checkbox to select it, then create a session as usual. Only the current validated folder is checked; unchecking it clears the selection and disables creation until you select a folder again. **×** removes only the shortcut. The list shows up to four rows and scrolls internally for more; long paths stay on one line with their full text on hover. Favorites are shared by the CLIs on this Workbench address and saved only in this browser, surviving dialog reopening and page reloads. They do not scan folders, start agents or modify directory contents. If a saved path is no longer accessible, the picker reports the error and requires a valid folder before creation.
-
-You can edit **Session name** before creating a session, or use **Rename** afterward. Leaving the default name or clearing the field keeps the original naming behavior. Custom names stay in Workbench's private local store; sessions created from the CLI are still discovered automatically with their native names, and their original records are never renamed.
-
-By default, **Create session** opens the new session in the current pane. Choose **Open in new tab** to leave the current tab unchanged. With a session open on desktop, **Open to the right** adds a pane beside the existing ones. Check both to view the same new session in the right pane and a separate browser tab. Both options start unchecked. This browser remembers each checkbox across agents and reloads. Uncheck either option to turn it off. When splitting is unavailable, the saved split preference is preserved for later.
-
-</details>
-
-<details>
-<summary>Keyword search · sessions, Skills and Prompts</summary>
-
-The sidebar matches keywords against session names, folders, IDs, initial-message previews and summaries already present in the catalog. It does not open other sessions, scan transcript files, build a history index or search unavailable conversation history. Unmatched sessions are excluded. Sidebar results also filter the Board.
-
-Skill search includes the full already-loaded `SKILL.md`; prompt search includes the full saved prompt. Matching is case-insensitive and supports Chinese and English. Space-separated keywords must all occur somewhere in the entry, including across a title and its available text. Clearing a search restores the full list.
-
-All three searches run in the browser using memoized text and deferred filtering. Typing a keyword sends no search request, starts no CLI process and calls no model API. The search does not retain a second copy of session history or create a disk index. Longer native history files do not add search work.
-
-</details>
-
-<details>
-<summary>Native Skills · Codex CLI and Claude Code</summary>
-
-**Skills** sits immediately to the left of **Prompts**. It manages actual `SKILL.md` files separately from the Workbench prompt library. Nothing is preinstalled. New skills start with an empty Markdown scaffold, with no language selector: YAML `name` / `description`, a Markdown title and blank sections. Fill in **Title**, **Skill name** (the directory name), description and instructions in any language, preview the generated file, then save. Descriptions are required and limited to 1–1024 characters; the editor shows the count without truncating pasted text. Longer instructions belong in the Markdown body. Hover or focus an entry to read its full `SKILL.md` in the same large-text preview as Prompts, beside the library with scrolling and text selection. **Edit generated SKILL.md** supports custom YAML frontmatter and Markdown. Editing an existing skill changes only `SKILL.md`, preserving its other files.
-
-The quick editor manages personal skills only, available across projects for the selected CLI. Codex uses `~/.codex/skills/<name>/SKILL.md`, respecting `CODEX_HOME`; Claude Code uses `~/.claude/skills/<name>/SKILL.md`, respecting `CLAUDE_CONFIG_DIR`. Project directories and the shared `~/.agents/skills` directory are neither scanned nor listed, and there is no project-scope selector. Existing files in those directories are left intact. The editor displays the exact personal destination before saving. Linked, malformed or oversized entries remain managed outside this quick editor.
-
-Workbench manages the native files. The CLI discovers each skill and can select it when a task matches its description, unless native configuration disables automatic invocation. The Skills library has no Use button and never inserts text into the CLI. Saving, editing, searching and deleting never call a model API. The separate Prompts library retains its explicit insertion behavior.
-
-Pasting a complete `SKILL.md` into Instructions is detected automatically. A **Title** you enter takes precedence over the imported Markdown heading; leaving Title empty preserves the original file exactly. The native YAML header, description and remaining body are preserved, without a second wrapper. **Edit** also offers the Title field and keeps it synchronized with the Markdown heading. The directory name must still match the file's YAML `name`. Plain instructions keep the regular form and generated header.
-
-These files follow the [Agent Skills format](https://agentskills.io/specification). [Codex](https://developers.openai.com/codex/skills/) detects skill changes, but an existing CLI can retain a stale completion list. Open `/skills`, choose **Enable/Disable Skills**, then close that menu with Esc without changing a toggle; Codex refreshes its native list when that menu closes. If the installed version still misses a new file, restart only that CLI when convenient. [Claude Code](https://code.claude.com/docs/en/skills#edit-a-skill-during-a-session) detects local skill edits and provides `/reload-skills` when needed. Workbench does not restart sessions or change native configuration. Plugin packages and supporting scripts can be maintained through the CLI or filesystem.
-
-Personal files stay outside the checkout. This checkout also ignores `.agents/` and `.claude/` along with other private native state. Saves reject duplicate folders and stale revisions, and never follow linked skill files or directories.
-
-**Del** beside Edit opens a confirmation showing the skill, CLI, scope and exact directory. Confirming deletes that entire skill directory, including supporting and hidden files. Cancel and Escape keep it intact. The gateway verifies the directory and its revision again, rejects linked or unsupported entries and changed contents, and preserves neighboring skills. Project files tracked by Git appear as working-tree deletions. No model or CLI command is used for deletion.
-
-</details>
-
-<details>
-<summary>Prompt library and Send with Enter</summary>
-
-Hover over **Prompts** to open the library without moving focus from Agent CLI. The library stays open over its list, full-text preview and temporary-content editor, and collapses after the mouse leaves. Clicking, keyboard activation and touch remain available. Editing a saved prompt keeps the library open until you save, cancel or close it.
-
-Each saved prompt has a small checkbox beside its title with the tooltip **Send with Enter**. It is initially unchecked: clicking the prompt inserts its content at the Agent CLI cursor with an extra newline before and after. Check it to send Enter immediately after insertion. Clicking the checkbox, Copy or Edit never submits anything. The prompt library is available in Agent CLI; the option stays with that prompt while the current workspace is open.
-
-Hover or focus a prompt to read its full text in a themed preview beside the library. It uses the same larger text as question previews, opens on the left when space is available, and supports scrolling and text selection without inserting the prompt.
-
-**Del** sits beside Copy and Edit. Its themed confirmation names the prompt and focuses Cancel by default. Confirming removes only that saved prompt; sessions and files stay intact. Deletion is separate from editing and never inserts text or presses Enter in Agent CLI or Shell.
-
-The small triangle below the checkbox opens **Temporary content** for a changing PR URL or other context. It starts empty. When filled, Insert and Copy both use the temporary text, a blank line, and the saved prompt; empty or whitespace-only text uses the saved prompt alone. Insert still follows the checkbox; Copy never sends Enter or adds insertion padding. Each prompt keeps its own temporary text in the current session view, without changing the saved prompt or writing the extra text to storage. Clear it to return to the original prompt; refreshing or leaving the session discards it.
-
-</details>
-
-<details>
-<summary>Side Chat · ask while reading a Codex session</summary>
-
-Click **Side Chat** beside the zoom controls, or select terminal text and click **Ask in Side Chat**. Selection still copies the passage. Check the quote, type your question and press **Enter**. **Shift+Enter** inserts a line break. On a phone, open **Tools** and tap the two speech bubbles.
-
-Drag the title bar or resize from the bottom right. **Esc** minimizes the window while an answer continues. **Stop** cancels just that answer. Closing the window also stops a pending answer. Reopen it to continue, or choose **+ New** to clear the side conversation. The last 30 exchanges stay in memory while the pane is mounted. Reloading or removing the pane clears them.
-
-This requires a running **Codex CLI** session using **Auto**, a shared daemon supporting the experimental `thread/sample` method, and at least one main turn. Each send uses the current thread, the selected passage if any, and up to 12 recent side exchanges within a size limit. Replies can use your configured model quota. Workbench sends no keystrokes to the CLI and creates no additional session. Private **Proxy** and **Direct** launches are unsupported.
-
-</details>
-
-<details>
-<summary>Study · visual lessons and Markdown notes</summary>
-
-Open **Study** beside **Shell** in a Codex, Claude Code or OpenCode session. Hover or click on desktop. On mobile, tap **Tools → Study**.
-
-**Notes** opens the session's Markdown file in **Preview**. Choose **Edit** to write or **Raw** to read and copy the source. Changes save automatically on the Workbench host. Wait for **Saved on disk** before closing the browser. Hover over that status to see the file path.
-
-- The default location is `~/.agent-workbench/notes/<backend>/<session-id>.md`. A custom store uses the `notes` folder beside the store file. Settings → Backup includes these files. Each file can hold up to 8 MiB.
-- Open the same session on another device connected to this Workbench to read the saved file. If the file changed while you were editing, copy your draft before reloading from disk.
-- To migrate earlier browser notes, open **Study → Notes** for each session in the original browser at the original Workbench address. A missing file is created automatically. If a different file exists, choose **Append browser note** to keep both. The browser copy remains until the save succeeds.
-
-**Learn** opens the visual lesson panel. **Try offline** plays a KV Cache example without sending anything.
-
-1. Leave the topic blank to illustrate the last discussion or type a topic. In a running Codex **Auto** session, **Teach me**, **Ask session** and **Check drawing** use the same isolated thread request as Side Chat. Your main prompt, transcript and reading position stay intact. This shares the CLI’s model quota. Wait for an outstanding Side Chat answer before sending another question.
-2. Press **Play**. Use **Expand Learn** in the header for a larger board beside the transcript. The board sketches objects, draws arrows and changes values as the explanation reaches each cue. **Next** starts the next line. **Auto** continues until a prediction question or the end. Tap a line to replay it. **Full text** shows the whole step and drawing. Older lessons use label and action matches to estimate cues.
-3. **Voice** uses a local voice and remembers your selection for that language. The default speed is 0.85×, adjustable from 0.5× to 2×. Narration follows speech boundaries where supported. Other voices use estimated timing until the utterance ends. Text works without speech.
-4. Drag the paper to pan, use **Fit** to see visited steps and questions, or **Follow** to track the narration. Select a character or arrow to pause and ask about it. Follow-ups appear below their original step. **Resume** returns to the line and word where you stopped.
-5. Drag a character, choose a color or use **Pen** to mark the drawing. **Edit drawing** lets you change values, nodes and arrows. **Check drawing** asks for a review. Questions include the selected object, layout and a sample of recent pen strokes. Add text to explain what the marks mean. A multiple-choice question pauses automatic playback until you continue.
-6. The library saves lessons, step annotations and progress locally in this browser for this session. **Notes & lesson options** exports the current illustrated lesson and annotations as an offline HTML file or deletes the browser copy. Check for private content before sharing. Deleting the copy leaves the CLI conversation and Study Markdown file intact.
-
-**Depth** is saved per session. **Quick** requests a short overview. **Guided** covers foundations and a worked example in two chapters. **Deep dive** is the default. It adds a chapter on how the mechanism works and a final chapter on limitations and practice. Each chapter requests two illustrated steps. Use **Next chapter** to continue on the same board. Each new chapter uses one CLI request with the original topic and a bounded recap. A follow-up uses the selected depth for a single answer without changing the parent course.
-
-Learn generates one chapter at a time. Playback never requests more chapters. If Codex stops early, you can retry or keep the finished steps. Partial results are saved only when you choose to open them.
-
-Closing Learn cancels an isolated request. An unavailable Codex connection never falls back to typing in the terminal. **Preview** also supports manual import. For Claude Code and OpenCode, **Preview → Send to main CLI** explicitly posts a normal turn in the terminal. Only manual or main CLI imports check the transcript for a matching reply while the panel is open. Verify model explanations against the source before relying on them.
-
-</details>
-
-<details>
-<summary>Capture a local preview · screenshots, comparisons and video</summary>
-
-Open **Capture** next to **Model** in a native session, or choose **Tools → Capture** on a phone. **Screenshot** and **Record video** insert an editable request for the session's agent. Add the local preview URL and the behavior to verify, then send it. Capture itself makes no model calls. Sending a request uses the current CLI's usual configuration and permissions.
-
-For a direct test, run these commands in the session's **Shell**. Replace the example URL and selectors with your own local development page. The first run downloads the headless browser and recorder if needed. Use `aw capture install` to prepare them in advance.
-
-```sh
-aw capture screenshot http://127.0.0.1:5173/
-aw capture screenshot http://127.0.0.1:5173/ --selector main --hover 'button' --wait 500
-aw capture compare BEFORE_ID AFTER_ID
-aw capture record http://127.0.0.1:5173/ --seconds 6 --hover 'button'
-aw capture list
-aw capture storage
-aw capture clean --older-than 30d --dry-run
-```
-
-Each run opens a fresh browser with an empty profile. Use a local HTTP or HTTPS page on `localhost`, `127.0.0.1` or `[::1]` with sample data and local assets. The browser cannot see your desktop or reuse a signed-in tab. Use a unique selector for `--hover` or `--click`. Only click controls that are safe to activate. Compare two screenshot IDs from this session to put the earlier image on the left.
-
-Open **Capture** to preview, download originals, pin or delete files. The badge updates when a new file arrives. Media stays beside the private Workbench store under `captures/<backend>/<session>/`. The default store directory is `~/.agent-workbench`. A standalone shell uses `local/manual` unless you supply both `--backend` and `--session` after `aw capture`. A shared Codex process can use its native thread ID.
-
-**Settings → Capture** controls PNG scale (2× by default), WebM quality (1080p at 30 FPS by default), recording length and the 5 GB storage limit. A warning appears at 80%. Automatic cleanup starts off. If enabled, the next capture removes expired, unpinned files across sessions. Review a cleanup before confirming it in the UI or running the same CLI filter with `--yes`. To remove one unpinned file use `aw capture delete ID --yes`.
-
-Starting an updated gateway installs or refreshes the bundled `aw-capture` skill in existing personal Codex, Claude Code and OpenCode profiles. New profiles get the skill on first launch through Workbench. **Repair** restores missing copies. Switching Capture off removes unchanged managed copies. Your own files and customized skills are preserved. Reopen the CLI if it has cached its skill list.
-
-After building the package and preparing the browser, run `npm run smoke:capture` to verify the CLI and gallery with temporary sessions.
-
-</details>
-
-<details>
-<summary>CLI shortcuts, terminal links and independent zoom</summary>
-
-With an empty **Agent CLI** prompt, click **Status** to inspect the session. Codex supports this during a running turn, including while you read earlier messages. For other CLIs, wait for the current turn to finish. The button stays highlighted while the status view is open. Click it again or press **Esc** to close it. Fullscreen Codex normally keeps your reading position. If a history overlay obscures the prompt, a Find result is active or the terminal has local scrollback, Workbench returns to the live prompt and checks it before sending the command.
-
-Click **Model** to see the choices in the current CLI. **Current** marks the active model when the CLI identifies it. Clicking **Model** again acts like **Esc**. If the CLI displays an unrecognized menu or asks for additional confirmation, continue in the terminal.
-
-For **Codex** and **Claude Code**, hover over **Model** on desktop to preview the list. Move away to dismiss the preview or click **Model** to keep it open. On a phone, tap **Model**. Scroll or swipe to browse more models. Choose a model with a click, a tap, or ↑ and ↓ followed by **Enter**. **Esc** goes back one step.
-
-- **Codex** shows the reasoning levels for the selected model. Choose one to apply it to this session.
-- **Claude Code** shows the current effort when the CLI offers adjustment. Use **−** and **+** or the arrow keys, then **Apply** or **Enter**. Models without an effort control apply directly. Workbench uses the session-only option when offered.
-- **OpenCode** uses its preselected variant by default. Check **Choose variant** to pick one when prompted. OpenCode can reuse an existing variant without prompting.
-
-In both Agent CLI and Shell, HTTP(S) addresses and native hyperlinks open a small preview showing the actual destination. Select its link to open a new browser tab. Escape, the close button, or clicking outside dismisses it. Escape and the close button return focus to the source terminal. Previewing does not fetch the destination or interrupt the agent.
-
-Agent CLI and Shell each have their own **− / percentage / +** font controls, from 80% to 200%. Each pane's zoom is saved separately in this browser and restored after a reload or reopening Shell. Adjusting the font resizes that terminal without restarting its process.
-
-</details>
-
-<details>
-<summary>Graph layout and saved node positions</summary>
-
-Graph nodes in the selected Stack can move in every direction, including left and above the original canvas origin. Drag the background to pan into more space, or use **Fit** to bring all connected nodes back into view. Manual positions are saved in the private local store and restored after refresh; **Auto layout** returns the Stack to its automatic arrangement.
-
-</details>
-
-<details>
-<summary>Dictation, IME and input diagnostics</summary>
-
-Terminal input includes compatibility handling for dictation and IME commits, including pressing left Option twice or holding right Option for voice input. Workbench reconciles composition and browser text edits through one terminal input path, preserving confirmed voice text before a focus change can clear it. IME candidate keystrokes remain with the input method, and switching input sources does not depend on receiving every OS shortcut key release. Committed textarea content is cleared after pending composition work, and stale completion notifications after a mouse click do not resend it. Intentional repeated phrases remain intact. Option and window-focus restoration can return to the last terminal input after an OS dictation focus change while preserving focus in other text fields, modal dialogs and the Shell pane.
-
-Printable keyboard input reaches the browser before it is sent to the CLI, so an input method can start composing after the first keydown. Accessibility dictation payloads containing a full word or sentence follow the same text path. Returning from a native window or clicking an already focused terminal refreshes the browser's native input context when no edit is pending; active preedit is preserved. A composition interrupted by a native focus change is released when a later non-IME key confirms it has ended. This keeps the running CLI and its draft intact without reloading the page.
-
-For intermittent input issues, append `&inputDebug=1` to an existing tokenized session URL. This enables an **Input trace** button for a bounded, in-memory report of event types, text lengths and focus state. Reports exclude input text, audio, printable key characters, URLs, tokens and session IDs; they are not saved to browser storage or sent to the server. Reproduce the issue, then open **Input trace** and use **Copy trace** to share the report manually. Remove the parameter to disable tracing.
-
-</details>
-
-<details>
-<summary>Browser clipboard forwarding</summary>
-
-Codex copies are forwarded to the attached browser over the terminal clipboard protocol, including when the server has its own desktop clipboard. Its PTY receives a remote-terminal hint and does not inherit an enclosing tmux/screen identity; GUI, project and provider settings remain available to user commands. If the browser blocks copying, use the inline Copy retry. Successful copies remain silent in Workbench. Existing processes keep their original environment: this startup change requires a gateway update and a newly started Codex PTY. Use the session's Stop control before reconnecting only when its work can be interrupted.
-
-</details>
-
-<details>
-<summary>Session handoffs: Review, Auto and editable instructions</summary>
-
-In Codex CLI and Claude Code Graphs, each source with outgoing connections has a visible **Handoff** button beside its connector. Handoffs stay within the selected CLI. Open the button to see the source → target route and choose **Review** or **Auto**; sources with multiple downstream sessions have a target selector, and every connection keeps its own mode. Review opens an editable dialog with six sections and the exact complete message, including the source and target names/IDs and a report of the source session's work. The sections cover the source goal, work summary, workspace, actions/changes, test results and open items. Saving or closing a draft never sends it. Clicking Auto immediately sends the latest saved draft for that connection, preserving its instructions and report edits; if none exists, it prepares and sends a new handoff. Auto also applies to future transitions of that source into **Done** on the Board. A normal model reply or process exit does not trigger a handoff. Moving a source to Done in Review mode creates a draft for human approval. Longer chains are supported; each link is configured separately.
-
-New handoffs start with **Message instructions**. The default asks the target to read for context, reply exactly `Yes, I understand`, and wait for the user's next instruction without starting work or returning another report. In Review, use **Edit → Save** below the prompt to change or clear it; this saves only the instructions and preserves unsaved report edits. **Regenerate** refreshes the six report sections from the latest locally saved source summary and workspace metadata, replacing manual report edits while preserving the saved instructions. It does not call a model API or use the prompt to rewrite the report. **Save draft** saves your manually edited report. The footer has Close, Save draft and Send handoff; closing never sends, and the Review/Auto choice panel closes after either choice. Instructions stay in the private draft, appear in the exact preview, and are sent exactly as reviewed. Auto reuses a saved draft when available; newly prepared Auto handoffs use the default instructions. Send handoff closes the dialog once the native CLI has queued the message; failures keep the content visible with an explanation.
-
-</details>
-
-<details>
-<summary>Handoff history, delivery and model usage</summary>
-
-Starting or refreshing Workbench loads historical drafts without opening a review dialog. Use the connection's **Handoff → Review** to resume its saved draft; the same dialog includes recent handoff history. There is no separate toolbar or floating Handoffs button. The pending draft count appears once inside the history panel as **awaiting review**, not as a total history count. History rows keep their height and scroll inside the panel; long session names show up to two lines, with the full source → target route available on hover. Explicit Review clicks and newly created Done-triggered reviews during the current page visit still open the dialog; background polling and focus do not reopen historical drafts.
-
-Codex delivery uses its installed CLI's native message queue. Claude Code delivery on Linux and macOS uses the selected session's local inbox, reusing an open process or resuming its exact UUID in its original directory. It leaves the target's input draft untouched. Claude's native inbound rules and permission prompts remain authoritative: a socket write is recorded as queued, and receipt/reply is confirmed only from the native transcript. Held or refused messages are never reported as received; a cold restart before confirmation becomes uncertain and is not replayed automatically. Late native confirmation can resolve that state. The Claude inbox adapter is compatibility-tested against Claude Code 2.1.339; missing or incompatible metadata fails with the saved message preserved. See [Claude Code cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging).
-
-Both paths reuse the CLI's existing authentication and model/provider configuration. Workbench does not call a paid model API to prepare, regenerate or transport the report. A target's model response still consumes its configured subscription allowance or provider usage. The handoff history distinguishes queued messages, native receipt and replies; a reply is not an acceptance verdict. Drafts use the saved summary/latest final reply and current workspace metadata, and test results remain explicitly unverified until edited. Records stay in the private local store.
-
-</details>
-
-## Development
-
-```bash
-npm run dev
-```
-
-The Vite development server proxies HTTP and WebSocket requests to the local gateway.
-
-<details>
-<summary>Validation commands and regression coverage</summary>
-
-Validation:
-
-```bash
+npm run check:vendor
 npm run typecheck
+npm run lint:web
+npm run test:web
 npm run build:package
+npm run check:package
+npm run smoke:security
 npm run smoke:cli
-npm run smoke:links
-npm run smoke:directories
-npm run smoke:clipboard
-npm run smoke:skills
-npm run smoke:activity
-node --import tsx scripts/voice-approval-smoke.mjs
-npm run smoke:side-chat
 npm run smoke:native
-npm run smoke:questions
-npm run smoke:shortcuts
-npm run smoke:graph
 npm run smoke:claude
 npm run smoke:opencode
 npm run smoke:handoffs
 npm run smoke:handoffs:claude
+npm run smoke:graph
+npm run smoke:skills
+npm run smoke:prompts
+npm run smoke:activity
+npm run smoke:shell-commands
+npm run smoke:clipboard
+npm run smoke:links
+npm run smoke:directories
+npm run smoke:questions
 ```
 
-The Handoff checks use fictional temporary profiles and cover exact reviewed delivery, duplicate requests, native reply correlation, recovery without replay, provider isolation, and native hold/refuse rules. Run the shared browser suite with `AGENT_WORKBENCH_BROWSER_CHECK=scripts/handoff-browser-check.mjs` for either Handoff smoke command. For an opt-in real Claude CLI check using an already installed local Ollama model, run `AGENT_WORKBENCH_TEST_CLAUDE_MODEL=<local-model> npm run smoke:handoffs:claude:local`. Its sessions, provider settings and data remain in temporary directories and are removed afterward.
-
-The native smoke check uses a temporary mock Codex executable and temporary directories. It checks pagination, persistent board positions, Workbench names/icons/pins without native renames or agent startup, lazy attachment, native IDs and directories, PTY reuse, ANSI screen restoration, terminal query replies, durable new sessions, an independent project shell with resize and reattachment, summaries, and preservation of original directories and history.
-
-On Linux, `npm run smoke:cli` uses OpenSSL and isolated user services to test LAN HTTPS, public certificate export, CA reuse, token enforcement, WebSockets and port conflicts on loopback.
-
-Run `npm run smoke:mobile` after building to exercise mobile CLI setup, authentication prompts, timers, private URL handling and removal with isolated user services. With Go installed, run `go test -tags=ts_omit_logtail,ts_omit_webclient ./...` from `apps/cli/mobile` to check proxy behavior. Set `TEST_AW` to a local AW address such as `127.0.0.1:3030` to include live unauthenticated checks.
-
-Run `AGENT_WORKBENCH_BROWSER_CHECK=scripts/mobile-browser-check.mjs npm run smoke:native` with the browser configuration below to test mobile login, installation metadata, touch navigation, terminal and Shell sharing with a desktop browser, and connection recovery.
-
-After building, run `node --import tsx scripts/projects-browser-check.mjs` with Chromium configured as below. This uses a temporary gateway and fictional agent profiles to check lazy loading, same-name folders, identical session IDs across agents, pinning, creation, mixed splits, activity, retry, mobile layouts and search across 5,000 entries.
-
-For folder picker browser checks, set `AGENT_WORKBENCH_BROWSER_CHECK=scripts/directory-browser-check.mjs` when running `npm run smoke:native`, using the browser configuration below. These checks use fictional temporary directories and cover live matching, cached filtering, exact folder selection, relative paths, hidden folders, Home, IME composition, stale responses and error recovery. Creation requests are intercepted without starting extra agents.
-
-With either native or Claude smoke tests, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/favorite-folders-browser-check.mjs` verifies favorite add/remove and deduplication, 12px checkbox selection/clearing and keyboard controls, four-row scrolling, long and Unicode paths, reopening/reload persistence, cross-tab updates, exact creation directories, stale responses, access errors, short windows and unavailable browser storage. It uses temporary directories, preserves their contents and checks that favorites never start an agent or add directory reads when saved or removed.
-
-`npm run smoke:skills` checks standard YAML, exact user-authored text, description limits, native directories, authenticated endpoints, concurrent and stale edits, supporting files, permissions and path/link isolation. `AGENT_WORKBENCH_BROWSER_CHECK=scripts/skills-browser-check.mjs` with either native or Claude smoke tests checks the separate libraries, the English default scaffold without a language selector, source editing, required description validation and draft preservation, exact native files, no Use button or CLI insertion, unchanged Prompts, no Shell input and old-gateway gating. All skill files and profiles live in temporary directories; no model is called.
-
-`AGENT_WORKBENCH_BROWSER_CHECK=scripts/card-details-browser-check.mjs` with either native or Claude smoke tests checks default collapsed cards, independent bulk and individual controls, context menus, saved browser preferences, cross-tab updates, backend isolation, native timestamps, unchanged Graph dimensions, collapsed drag and session opening, expanded status controls, and unavailable browser storage. The checks use fictional profiles and verify that display toggles never write native data or start agents.
-
-`npm run smoke:activity` checks native working/idle detection and transition-only notifications. With the same browser configuration, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/activity-browser-check.mjs` checks sidebar, Board and Graph indicators, view unmounting, one shared connection, stable geometry, reduced motion, approval/completion/exit, and zero DOM mutations or redundant state frames during 50 terminal repaints. Both native and Claude smoke harnesses use temporary fictional profiles and no model calls.
-
-Use `AGENT_WORKBENCH_BROWSER_CHECK=scripts/question-navigator-browser-check.mjs` with either native or Claude smoke tests to check hover opening, stable selection and full-question previews, scrolling, automatic collapse, keyboard/touch controls and preserved native input/history.
-
-Set `AGENT_WORKBENCH_BROWSER_CHECK=scripts/session-name-browser-check.mjs` with either `npm run smoke:native` or `npm run smoke:claude` to verify editable creation names, Rename, reload and Board persistence, default/blank names, duplicate clicks, creation retry, name-save failure recovery, and preservation of existing native session titles and transcripts.
-
-With the same browser configuration, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/handoff-history-browser-check.mjs` checks forty fictional history entries, long titles, scrolling, selection, shorter windows and the single pending count with either native or Claude smoke tests. These display checks never save or send handoffs.
-
-`AGENT_WORKBENCH_BROWSER_CHECK=scripts/terminal-composition-browser-check.mjs` with either `npm run smoke:native` or `npm run smoke:claude` checks synthetic dictation events, full-text accessibility keyboard payloads, both Option shortcut sequences, visible Chromium IME preedit and commits, ordinary keydown before composition starts, native-window focus without textarea blur, real browser-tab switches, immediate focus changes after dictation, delayed DOM updates, cancelled and interrupted compositions, whole-field replacement, rapid consecutive phrases, and repeated Chinese/English/punctuation edits without a reload. It also checks delayed completion replays, mixed key/text events, exact browser/native input counts, intentional repetition, normal typing, Shift+Enter, window-focus restoration, Shell IME isolation and focus ownership between Agent CLI, Shell and search. Mouse-drag selection followed by Backspace or Delete is checked with another browser IME edit without automatically restoring focus. Input tracing remains opt-in, bounded and excludes input text and credentials. No microphone or speech service is used in these tests; these checks do not replace validation with native desktop IMEs or a macOS dictation app.
-
-`AGENT_WORKBENCH_BROWSER_CHECK=scripts/shell-browser-check.mjs` with either native or Claude smoke tests checks Shell's plain/wrapped/OSC web links, Cmd-click, themed preview, new-tab navigation and source focus. It also checks separate Shell/Agent CLI font sizes, saved percentages, zoom limits, reload and collapse/reopen, with the same shell PID and no agent restart. All commands run in a fictional temporary project's shell.
-
-`npm run smoke:clipboard` checks the Codex PTY's clipboard-routing environment without changing its parent. With the browser configuration below, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/clipboard-browser-check.mjs npm run smoke:native` checks actual paste after both native host-copy forwarding and OSC 52 writes, consecutive copies, Unicode, HTTP fallback, blocked-copy retry, background tabs, reloads and Shell. These checks use fictional sessions and never read the server's desktop clipboard.
-
-For browser tag regressions, set `AGENT_WORKBENCH_BROWSER_CHECK=scripts/tags-browser-check.mjs` when running `npm run smoke:native`. Install `puppeteer-core` locally, or set `AGENT_WORKBENCH_PUPPETEER_MODULE` to its module path, and set `AGENT_WORKBENCH_CHROME_PATH` to a Chrome executable. The check exercises typing a new tag and saving directly, cross-session reuse, visible badges, rename/color edits, removal, failure/retry, reloads, filtering and global deletion against temporary data.
-
-With the same browser configuration, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/stacks-browser-check.mjs` checks Stack deletion from Graph and the editor, confirmation/cancellation, failure/retry, remaining/empty groups, reloads, and preservation of sessions, history, tags and Board positions.
-
-`AGENT_WORKBENCH_BROWSER_CHECK=scripts/graph-drag-browser-check.mjs` with either native or Claude smoke tests checks both nodes crossing the original left/top origin, background panning, negative-coordinate edge rendering and clicks, Handoff controls, zoom, final-pointer persistence, refresh and Auto layout. It uses fictional temporary profiles and verifies that Graph interactions never start or modify native sessions.
-
-`AGENT_WORKBENCH_BROWSER_CHECK=scripts/session-tabs-browser-check.mjs` checks new-tab navigation from all three session views using both context menus and three-dot buttons, keyboard activation, automatic session selection and terminal attachment, reloads, source-tab preservation and reuse of the same CLI process.
-
-`AGENT_WORKBENCH_BROWSER_CHECK=scripts/navigation-browser-check.mjs` checks Back/Forward, Board column scroll/search/tag restoration and reloads, session history, Graph group selection, backend changes, and leaving a pending session-open request without starting a hidden CLI.
-
-The Claude smoke check uses a mock CLI, temporary native transcripts and a separate store. With the browser configuration above, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/claude-browser-check.mjs npm run smoke:claude` also checks the session list, reloads, new tabs, question jumps, multiline input, Prompt Copy/Insert, Shell, Board, Graph, tags, folder selection and confirmed deletion.
-
-`npm run smoke:opencode` uses a fictional native SQLite database and mock executable in temporary directories. It checks read-only metadata discovery, database/WAL cache invalidation, a 5,003-session catalog, authenticated endpoints, lazy shared PTYs, exact native IDs and working directories, new/resumed sessions, private aliases, Board/Graph isolation, personal Skills, and confirmed deletion with descendant and failure handling. With the same browser configuration, `AGENT_WORKBENCH_BROWSER_CHECK=scripts/opencode-browser-check.mjs npm run smoke:opencode` checks the themed picker, keyboard controls, reloads, creation, independent Shell, visible-view activity indicators and deletion. No model is called or personal profile changed. `npm run smoke:cli` also verifies SQLite discovery through the packaged gateway.
-
-For an optional real CLI test, set `AGENT_WORKBENCH_TEST_CLAUDE_MODEL` to an already installed local Ollama model and run `npm run smoke:claude:local`. It creates and removes a separate Claude profile and fictional project; it does not use your saved conversations or provider credentials. Add `AGENT_WORKBENCH_TEST_CLAUDE_FULLSCREEN=1` to exercise fullscreen rendering, and `AGENT_WORKBENCH_BROWSER_CHECK=scripts/claude-real-browser-check.mjs` for real browser input/navigation checks.
-
-Additional legacy backend checks are available through `npm run smoke`.
+Smoke checks use temporary mock CLIs, fictional profiles, and temporary directories, so they never read saved conversations or provider credentials. Set `AGENT_WORKBENCH_BROWSER_CHECK` to a script under `scripts/` (for example `scripts/handoff-browser-check.mjs`, `scripts/directory-browser-check.mjs`, `scripts/shell-browser-check.mjs`, `scripts/clipboard-browser-check.mjs`, `scripts/terminal-composition-browser-check.mjs`, or `scripts/graph-drag-browser-check.mjs`) alongside a native or Claude smoke command; set `AGENT_WORKBENCH_CHROME_PATH` and optionally `AGENT_WORKBENCH_PUPPETEER_MODULE` for browser suites. Real-CLI opt-ins such as `npm run smoke:claude:local` and `npm run smoke:handoffs:claude:local` use temporary profiles that are removed afterward.
 
 </details>
 
-## Structure
+## Security & reliability invariants
 
-- `apps/web`: React, xterm.js, session browser, session board, native terminal views, and summaries.
-- `apps/server`: Fastify HTTP/WebSocket gateway, PTYs, and terminal screen snapshots.
-- `apps/cli`: `serve` and `doctor` commands.
-- `packages/core`: session metadata, Codex session-service integration, and persistence.
-- `packages/protocol`: shared request, response, and event types.
-- `packages/adapters`: coding-agent backend integrations.
+- **Loopback-first binding and constant-time Bearer auth.** The gateway binds `127.0.0.1:3030` by default; HTTP `Authorization: Bearer` and WebSocket auth are verified with SHA-256 digests and `timingSafeEqual`, using `AGENT_WORKBENCH_TOKEN` or an auto-generated local token.
+- **DNS-rebinding and CSWSH defense.** When bound to loopback (`127.0.0.1` / `::1`, the default), `isAllowedHost` enforces loopback hostnames (including IPv6 wildcard checks) and `isAllowedOrigin` checks same-host origins (`[::1]`, `:80`/`:443`, case-insensitive) on both HTTP and WebSocket upgrades; binding all interfaces (`0.0.0.0` / `::`) or explicitly opting into remote origins widens accepted hosts while keeping constant-time Bearer token auth enforced.
+- **Hardened headers and asset containment.** Responses set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a strict `Content-Security-Policy` with `script-src 'self'` and `frame-ancestors 'none'`; `/files/raw` is sandboxed and `/assets/*` resolves through realpath containment.
+- **Bounded WebSocket and terminal lifecycle.** The gateway uses `maxPayload: 256 KiB`, `perMessageDeflate: false`, bounded session file reads, lazy-loaded `node-pty`, and a hardened `TerminalManager` lifecycle.
+- **Private, bounded Activity Center state.** The activity journal is owner-only `0600`, opened with `O_NOFOLLOW`, capped at 1 MiB, and validated on load. Activity actions require Bearer auth, strict UUIDs and no unknown fields. Only titles, session IDs, profiles, timestamps and read/mute flags are persisted; commands, prompts and terminal output are never retained. External Codex turn metadata is read only from the status columns of a regular, non-symlinked `thread_history_1.sqlite` and its companions.
+- **Owner-only live restart rendezvous.** `aw restart` uses a private `0700` local directory, validates the requesting PID, accepts no executable path or network request, and rolls environment settings back when a replacement gateway fails to bind.
+- **Sanitized child processes and Git safety.** `sanitizedChildEnv` strips `AGENT_WORKBENCH_TOKEN` from spawned children; `GitClient` rejects option injection, enforces timeouts and buffers, and redacts credentials; realpath worktree containment is enforced by `isInsideDirectory`, and private `0700`/`0600` temp dirs hold Gemini ACP data.
+- **Crash-durable local store and redacted telemetry.** `~/.agent-workbench/store.json` uses atomic `0700`/`0600` writes, persisted session IDs are re-validated, logger output redacts tokens, systemd units refuse overwrite or symlink following, and the opt-in `&inputDebug=1` trace excludes text, tokens, and URLs.
+- **Supply-chain and package verification.** `npm run check:vendor` verifies `SHA-256` digests for all present vendored `@madronis/*` tarballs in `apps/web/vendor/MANIFEST.json` (at least `13` required, absent manifest entries skipped); `prepack` / `npm run check:package` enforce an allowlist of `22` fixed public file paths plus the two hashed asset patterns. There is no `preinstall` hook, so run `npm run check:vendor` explicitly before or after installing.
 
-Workbench metadata, including personal prompts, Stacks, dependencies, node layouts and tags, is stored in `~/.agent-workbench/store.json`. The local store, its backups, and private prompt, graph and tag exports are excluded by `.gitignore` when saved inside the repository. Codex remains responsible for its own session history. Terminal screen state is held in memory across managed gateway restarts. After a cold restart, selecting a session resumes it through Codex again.
+## Honest scope
 
-<details>
-<summary>Download and restore a private backup</summary>
+- **Public npm package tracks upstream.** `@agent-workbench/cli` on public npm points to upstream rather than this hardened fork, so install and build from source as shown in Quickstart.
+- **Local code-execution surface, not a sandbox or multi-user SaaS.** There is no multi-user RBAC; do not expose it directly to the public internet. Keep tokenized URLs private and prefer SSH port forwarding for remote access.
+- **Coding-agent CLIs are separate.** Codex CLI, Claude Code, OpenCode, and other agents are installed and authenticated independently and are not bundled with Mad Fleet View.
+- **Hidden legacy backends.** Gemini, Qwen, and GitHub Copilot entries are hidden in the default Agent Picker while their adapters and saved data remain intact.
+- **Platform service controls.** `aw start`/`stop`/`restart` manage a Linux `systemd` user service; live `restart` keeps the session host, while `stop` and `restart --cold` replace it. Use foreground `aw serve` on macOS, Windows, or hosts without `systemd --user`.
+- **Volatile terminal screen buffers.** Live screen snapshots live in gateway memory. A live restart keeps them in the same session host; after a cold restart, selecting a session resumes it cleanly through its native CLI.
 
-Save pending edits and let active tasks finish for the most consistent snapshot. Click **Settings → Backup → Download backup**. On supported browsers over HTTPS or localhost, choose a file name and folder on the device running the browser. Cancelling the picker leaves the backup unstarted. The suggested name starts with the selected agent and uses the browser’s local time down to the second, for example `codex-2026-12-20-07-14-08.tar.gz`. Each download covers **all supported agents** on this Workbench machine.
+## Documentation map
 
-- The archive includes Workbench metadata, prompts, shell commands, boards, graphs, Mix, Markdown notes, captures, saved Codex and Claude Code transcripts, OpenCode session data and personal `SKILL.md` files. Learn lessons and selected preferences come from this browser at this address. That browser data goes to your Workbench gateway for packaging.
-- Dedicated login and configuration files, project folders, running terminals and unsaved drafts are excluded. The archive is **unencrypted**. Messages, images and commands may contain sensitive information. Use a trusted connection and store the file privately.
-- If the browser cannot open a system save dialog, as on a plain HTTP LAN address, the same click downloads the finished archive using the browser’s download settings.
-- The progress bar shows bytes processed during compression. You can cancel or return to Settings in the same tab. For browser-managed downloads, follow the transfer in your browser’s downloads list.
-- Workbench creates the archive in a private temporary directory on demand. Allow space for the compressed file and a database snapshot. The download is single-use. Workbench removes temporary files after the transfer or if the download is left unclaimed for two minutes.
-- Extract in a new, private directory. Read **`RESTORE.md`** and check **`manifest.json`** before replacing any files. Restore server files with AW and the affected CLIs stopped. The optional SQL scripts are for matching, freshly initialized CLI databases. **Restore browser data** accepts the extracted `browser.json` file and only adds missing browser entries.
+| Document | Purpose |
+|---|---|
+| [`docs/architecture.md`](docs/architecture.md) | Upstream architecture notes on the gateway, orchestrator, adapters, and storage boundaries. |
+| [`docs/security.md`](docs/security.md) | Upstream threat model and default settings; see the invariants above for the hardened fork. |
+| [`docs/adapters.md`](docs/adapters.md) | Upstream adapter reference for Gemini, Codex, Claude Code, Qwen, and Copilot; predates OpenCode support and does not document the current environment variables. |
+| [`docs/data_model.md`](docs/data_model.md) | Upstream JSON store data model; predates the `better-sqlite3`-backed OpenCode catalog reading. |
+| [`docs/design.md`](docs/design.md) | Upstream design principles and product thesis; predates the `mad-core-ux` redesign. |
+| [`docs/product.md`](docs/product.md) | Upstream product scope and user workflows. |
+| [`docs/tech_stack.md`](docs/tech_stack.md) | Upstream stack overview; predates `mad-core-ux`, `better-sqlite3`, and OpenCode support. |
+| [`docs/session_native_direction.md`](docs/session_native_direction.md) | Upstream direction notes on native-session discovery and resume. |
+| [`docs/gemini_parity.md`](docs/gemini_parity.md) | Upstream Gemini backend parity notes. |
+| [`docs/implementation_plan.md`](docs/implementation_plan.md) | Upstream implementation milestones and sequencing. |
+| [`docs/roadmap.md`](docs/roadmap.md) | Upstream planned features and open work. |
+| [`docs/market_analysis.md`](docs/market_analysis.md) | Upstream positioning against adjacent tools. |
+| [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) | Required dependency licenses and copyright notices. |
 
-</details>
+## License
 
-Local state, credentials, environment files, logs, browser profiles, test reports, screenshots, dependencies, and build output are excluded from Git. Keep custom runtime data under `.agent-workbench/` or `data/` when storing it inside the checkout, and use sanitized `.env.example` templates for shared configuration. Private screenshots and exports are excluded from the npm package. Existing Git history is unaffected by ignore rules.
-
-The npm package uses an explicit list of public documents, preview images and built application files. A `prepack` check rejects unexpected files, including private README or LICENSE variants that npm would otherwise include automatically. Run `npm run check:package` to inspect release contents without publishing.
-
-The project uses the [MIT license](LICENSE). Required dependency licenses and copyright notices are included in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt), regenerated by `npm run build:package`. Coding-agent executables are installed separately and are not bundled with Workbench.
-
-Detailed design notes, including earlier worktree and review workflows, are in `docs/`.
+MIT License - see [`LICENSE`](LICENSE). Required dependency licenses and copyright notices are maintained in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) (regenerated by `npm run build:package`). Built by Madronis as a hardened, `mad-core-ux`-powered fork of [Agent Workbench](https://github.com/reidliu41/agent-workbench); coding-agent executables are installed separately and are not bundled.

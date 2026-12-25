@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import { promisify } from "node:util";
-import { findClaudeSession, readNativeCodexThread, type WorkbenchOrchestrator, type WorkbenchStore } from "@agent-workbench/core";
+import { findClaudeSession, readNativeCodexThread, sanitizedChildEnv, type WorkbenchOrchestrator, type WorkbenchStore } from "@agent-workbench/core";
 import { DEFAULT_HANDOFF_INSTRUCTIONS, formatHandoff, supportsSessionHandoffs, validateHandoffFields, type HandoffBackendId, type HandoffFields, type SessionHandoff, type NativeCliSession, type MoveSessionBoardRequest, type SessionBoardState } from "@agent-workbench/protocol";
 import { claudeHandoffSender, ClaudeHandoffError, ClaudeHandoffInbox } from "./claudeHandoffInbox.js";
 
@@ -13,7 +13,7 @@ function validate(fields: unknown, complete = true, context?: SessionHandoff): a
   try { validateHandoffFields(fields, complete, context); } catch (error) { throw failure((error as Error).message); }
 }
 const paths = new Map<string, { path?: string | null; at: number }>();
-export async function transcriptPath(id: string, backendId: HandoffBackendId = "codex"): Promise<string | undefined> {
+async function transcriptPath(id: string, backendId: HandoffBackendId = "codex"): Promise<string | undefined> {
   if (backendId === "claude") return (await findClaudeSession(id))?.filePath;
   const key = `${process.env.CODEX_CLI_COMMAND ?? "codex"}\0${process.env.CODEX_HOME ?? ""}\0${id}`;
   let cached = paths.get(key);
@@ -108,7 +108,7 @@ export class SessionHandoffs {
     const final = rows.filter((row) => row.type === "response_item").at(-1)?.payload;
     const lastComplete = rows.filter((row) => row.type === "event_msg" && row.payload.type === "task_complete").at(-1)?.payload;
     const finalText = Array.isArray(final?.content) ? final.content.filter((block: { type: string; text?: string }) => block.type === "output_text" && typeof block.text === "string").map((block: { text: string }) => block.text).join("\n") : "";
-    const git = async (args: string[]) => plain((await exec("git", ["-C", from.cwd, ...args], { timeout: 5000, maxBuffer: 65536 })).stdout.trim());
+    const git = async (args: string[]) => plain((await exec("git", ["-C", from.cwd, ...args], { env: sanitizedChildEnv(), timeout: 5000, maxBuffer: 65536 })).stdout.trim());
     const [branch, changes] = await Promise.all([
       git(["branch", "--show-current"]).then((value) => value || "Detached HEAD", () => "Not available"),
       git(["status", "--short"]).then((value) => value ? `Current workspace status (not attributed to a particular session):\n${value}` : "No uncommitted changes in the current workspace.", () => "Workspace changes could not be read."),
@@ -203,7 +203,7 @@ export class SessionHandoffs {
         await this.claude.send(current.target, to.cwd, sending.sentText!, current.id);
         next = { ...sending, status: "queued", warning: "Sent to Claude's local inbox. Its inbound rules may hold or refuse the message. Open the target to review any native approval; delivery is confirmed only when observed in its transcript." };
       } else {
-        const { stderr } = await exec(process.env.CODEX_CLI_COMMAND ?? "codex", ["queue", "--thread", current.target, "--message", sending.sentText!, "--resume"], { cwd: to.cwd, timeout: 30000, maxBuffer: 65536 });
+        const { stderr } = await exec(process.env.CODEX_CLI_COMMAND ?? "codex", ["queue", "--thread", current.target, "--message", sending.sentText!, "--resume"], { cwd: to.cwd, env: sanitizedChildEnv(), timeout: 30000, maxBuffer: 65536 });
         next = { ...sending, status: "queued", warning: stderr.trim() ? "Codex queued the message with a warning. Open the target session to check whether it resumed." : undefined };
       }
     } catch (error) {

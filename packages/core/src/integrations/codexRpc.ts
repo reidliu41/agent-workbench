@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { sanitizedChildEnv } from "../security/token.js";
 
 export interface CodexThread {
   id: string;
@@ -18,9 +19,10 @@ class CodexRpc {
   private nextId = 0;
   private stderr = "";
 
-  constructor(env?: NodeJS.ProcessEnv) {
+  constructor() {
     this.child = spawn(process.env.CODEX_CLI_COMMAND ?? "codex", ["app-server", "--listen", "stdio://"], {
-      stdio: ["pipe", "pipe", "pipe"], env,
+      env: sanitizedChildEnv(),
+      stdio: ["pipe", "pipe", "pipe"],
     });
     const lines = createInterface({ input: this.child.stdout });
     this.child.stderr.on("data", (chunk: Buffer) => { this.stderr = (this.stderr + chunk.toString()).slice(-2000); });
@@ -82,8 +84,8 @@ class CodexRpc {
   }
 }
 
-async function withCodexRpc<T>(operation: (rpc: CodexRpc) => Promise<T>, env?: NodeJS.ProcessEnv): Promise<T> {
-  const rpc = new CodexRpc(env);
+async function withCodexRpc<T>(operation: (rpc: CodexRpc) => Promise<T>): Promise<T> {
+  const rpc = new CodexRpc();
   try {
     await rpc.initialize();
     return await operation(rpc);
@@ -152,7 +154,11 @@ export async function deleteNativeCodexThread(id: string): Promise<void> {
   try {
     // The UI already confirmed this exact UUID. Use Codex's own deletion and
     // normal shared-daemon selection; never unlink history or project files.
-    await promisify(execFile)(process.env.CODEX_CLI_COMMAND ?? "codex", ["delete", id, "--force"], { timeout: 30_000, maxBuffer: 1024 * 1024 });
+    await promisify(execFile)(process.env.CODEX_CLI_COMMAND ?? "codex", ["delete", id, "--force"], {
+      timeout: 30_000,
+      maxBuffer: 1024 * 1024,
+      env: sanitizedChildEnv(),
+    });
   } catch (error) {
     const failure = error as Error & { stderr?: string };
     const message = failure.stderr?.trim() || failure.message;
@@ -165,15 +171,15 @@ export async function deleteNativeCodexThread(id: string): Promise<void> {
   }
 }
 
-export async function startNativeCodexThread(cwd: string, env?: NodeJS.ProcessEnv, model?: string): Promise<CodexThread> {
+export async function startNativeCodexThread(cwd: string): Promise<CodexThread> {
   const thread = await withCodexRpc(async (rpc) => {
-    const { thread } = await rpc.request<{ thread: CodexThread }>("thread/start", { cwd, ephemeral: false, model });
+    const { thread } = await rpc.request<{ thread: CodexThread }>("thread/start", { cwd, ephemeral: false });
     // Codex keeps a brand-new empty thread in memory until it has durable metadata.
     // Naming and unloading it flushes that metadata before the native TUI resumes it.
     await rpc.request("thread/name/set", { threadId: thread.id, name: "New session" });
     await rpc.request("thread/unsubscribe", { threadId: thread.id });
     return { ...thread, name: "New session" };
-  }, env);
+  });
   catalog = undefined;
   return thread;
 }

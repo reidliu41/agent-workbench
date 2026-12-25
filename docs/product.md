@@ -79,13 +79,35 @@ The current backend focus is native coding CLIs:
 
 Workbench does not try to reimplement every CLI feature in custom web controls. It keeps native terminal access available and adds review, dashboard, snapshots, and delivery around it.
 
-### Mix
+### Brainstorm Mix
 
-Mix brings local Codex CLI and Claude Code sessions into a shared discussion. Members have names and optional roles. A topic invites everyone to speak in order, while an `@mention` selects specific speakers. Messages are visible to the group and can be quoted or assigned as discussion tasks.
+Brainstorm Mix is the read-only multi-agent mode.
 
-Members can ask each other follow-up questions using explicit mentions. Users control the automatic reply limit, pause or stop replies, and can invite another round. Tasks have an owner and a status. Updating a status alone never requests a model turn.
+It is for questions like:
 
-Mix uses separate native sessions with each CLI’s own model and authentication settings. It is intended for analysis and planning. Workbench does not add a model API integration or run implementation and delivery actions for the group.
+- Which architecture should we choose?
+- How should a large feature be split into smaller PRs?
+- What are the risks in this repository?
+- Which implementation plan is strongest?
+
+Workbench owns the shared context and transcript. The selected CLIs are called as consultants with the same project context and user prompt. Their responses are saved under:
+
+```text
+~/.agent-workbench/brainstorm/<session-id>
+```
+
+Brainstorm Mix intentionally does not:
+
+- create a worktree branch,
+- attach a native terminal,
+- edit files,
+- run delivery,
+- apply patches,
+- open PRs.
+
+This keeps it useful for planning and review without confusing it with implementation sessions.
+
+Participants are chosen per round. A user can start with Codex and Gemini, add Claude or Qwen later, or target a specific selected participant with `@codex`, `@gemini`, `@claude`, `@qwen`, or `@copilot`. This makes Brainstorm Mix useful for lightweight comparison, second opinions, and focused follow-up without creating separate sessions.
 
 ### Voice And Screenshot Input
 
@@ -135,7 +157,7 @@ The user selects:
 
 The session branch is a real git branch checked out in one isolated Workbench worktree. A new implementation session should normally use a new branch name. Existing branches can be selected when the user intentionally wants to continue that branch in a new Workbench session.
 
-Mix creates a discussion group for a selected folder. The user chooses the members and roles.
+Brainstorm Mix is the exception: it creates a discussion session instead of an implementation worktree. The user selects participants and an optional topic instead of a branch.
 
 ### Import Native CLI Session
 
@@ -152,7 +174,7 @@ Imported sessions are linked to Workbench sessions and reopen with each CLI's na
 
 The session can use:
 
-- Mix group discussions,
+- Brainstorm Mix read-only multi-CLI discussion,
 - Gemini ACP structured backend,
 - attached native Gemini terminal,
 - attached native Codex terminal,
@@ -222,7 +244,7 @@ Current version includes:
 - local web app,
 - local token auth,
 - Gemini, Codex, Claude, Qwen, and GitHub Copilot native terminal workflows,
-- Mix with shared chat, member roles, targeted replies and discussion tasks,
+- Brainstorm Mix with per-round participant selection and `@agent` targeting,
 - git/worktree based isolation,
 - review/diff/snapshot/delivery workflow.
 

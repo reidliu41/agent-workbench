@@ -5,21 +5,52 @@
   "scripts": {
     "dev": "vite --host ${AGENT_WORKBENCH_WEB_HOST:-127.0.0.1} --port ${AGENT_WORKBENCH_WEB_PORT:-5173}",
     "build": "vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src vite.config.ts vitest.config.ts scripts",
+    "format": "biome check --write src vite.config.ts vitest.config.ts scripts",
+    "test": "vitest run",
+    "test:a11y": "vitest run -t a11y",
+    "check:vendor": "node scripts/check-vendor.mjs"
   },
   "dependencies": {
     "@agent-workbench/protocol": "0.1.0",
-    "@vitejs/plugin-react": "^4.4.1",
+    "@madronis/data-display": "file:./vendor/madronis-data-display-0.1.0.tgz",
+    "@madronis/forms": "file:./vendor/madronis-forms-0.1.0.tgz",
+    "@madronis/hooks": "file:./vendor/madronis-hooks-0.1.0.tgz",
+    "@madronis/icons": "file:./vendor/madronis-icons-0.1.0.tgz",
+    "@madronis/layouts": "file:./vendor/madronis-layouts-0.1.0.tgz",
+    "@madronis/motion": "file:./vendor/madronis-motion-0.1.0.tgz",
+    "@madronis/navigation": "file:./vendor/madronis-navigation-0.1.0.tgz",
+    "@madronis/primitives": "file:./vendor/madronis-primitives-0.1.0.tgz",
+    "@madronis/react": "file:./vendor/madronis-react-0.1.0.tgz",
+    "@madronis/themes": "file:./vendor/madronis-themes-0.1.0.tgz",
+    "@madronis/tokens": "file:./vendor/madronis-tokens-0.1.0.tgz",
+    "@madronis/utilities": "file:./vendor/madronis-utilities-0.1.0.tgz",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "marked": "^18.1.3",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "vite": "^6.3.4"
+    "lucide-react": "1.77.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "^19.1.2",
-    "@types/react-dom": "^19.1.2",
-    "typescript": "^5.8.3"
+    "@babel/core": "8.1.2",
+    "@biomejs/biome": "2.6.7",
+    "@madronis/typescript-config": "file:./vendor/madronis-typescript-config-0.1.0.tgz",
+    "@rolldown/plugin-babel": "0.3.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "axe-core": "4.14.1",
+    "babel-plugin-react-compiler": "1.0.0",
+    "jsdom": "31.0.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "^5.8.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
   }
 }

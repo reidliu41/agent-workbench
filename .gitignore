@@ -15,6 +15,7 @@ coverage/
 .eslintcache
 *.tsbuildinfo
 *.tgz
+!apps/web/vendor/*.tgz
 
 # Local environment and credentials. Only sanitized templates may be committed.
 .env*
@@ -77,10 +78,6 @@ id_ed25519*
 
 # Local agent state, histories, user settings, and runtime data.
 .agent-workbench/
-# Per-session Markdown when the AW store is placed in a checkout.
-notes/codex/
-notes/claude/
-notes/opencode/
 .codex/
 .claude/
 .opencode/
@@ -105,7 +102,7 @@ uploads/
 worktrees/
 sessions/
 snapshots/
-brainstorm/
+/brainstorm/
 transcripts/
 patches/
 backups/
@@ -116,9 +113,6 @@ store.json
 store.json.*
 codex-state.json
 codex-state.json.*
-models_cache.json
-models_cache.json.*
-agent-workbench.sqlite.*
 *.sqlite
 *.sqlite3
 *.sqlite-*
@@ -154,13 +148,6 @@ gateway-reload/
 *.sock
 
 # Local backups and temporary output may contain copied session data or secrets.
-aw-restore/
-aw-backup-*/
-/browser.json
-codex-????-??-??-??-??-??/
-claude-????-??-??-??-??-??/
-opencode-????-??-??-??-??-??/
-mix-????-??-??-??-??-??/
 *.bak
 *.bak.*
 *.backup
@@ -191,10 +178,6 @@ prompts.json.*
 prompts.private.*
 prompts.local.*
 prompt-exports/
-shell-commands.json
-shell-commands.json.*
-favorite-folders.json
-favorite-folders.json.*
 session-exports/
 session-board.json
 session-board.json.*
@@ -217,12 +200,6 @@ handoffs.json.*
 handoff-exports/
 handoff-drafts.json
 handoff-drafts.json.*
-
-# Local Mix exports and dated copies of the per-store conversation database.
-mix-exports/
-mix-rooms.json
-mix-rooms.json.*
-*.mix.sqlite.*
 
 # Custom local CLI profiles and copied live-session/inbox metadata.
 claude-profile/
@@ -257,23 +234,6 @@ workbench-report*.md
 workbench-report*.patch
 artifacts/
 screenshots/
-# Session captures, comparison images, local browser caches and exports.
-captures/
-.aw-captures/
-captures.sqlite.*
-.ready-????????-????-????-????-????????????
-# Media under a custom AGENT_WORKBENCH_CAPTURE_DIR, including interrupted writes.
-**/????????-????-????-????-????????????/screenshot.png
-**/????????-????-????-????-????????????/comparison.png
-**/????????-????-????-????-????????????/recording.webm
-**/????????-????-????-????-????????????/preview.png
-aw-capture-*/
-aw-capture-*.png
-aw-capture-*.webm
-capture-exports/
-capture-settings.json*
-ms-playwright/
-.local-browsers/
 recordings/
 storage-state*.json
 storageState*.json
@@ -283,37 +243,12 @@ codex-clipboard-*
 /agent-workbench.png
 /agent-workbench-*.png
 /aw-*.png
-/aw-*.webp
-# Session UI test screenshots can include titles and working directories.
-aw-sidebar-board-*.png
-aw-card-details-*.png
-aw-new-session-name-*.png
-aw-session-name-failure-*.png
-# Keep raw mobile captures and local exports separate from docs/assets/mobile-*.webp.
-mobile-screenshots/
-aw-phone-*.png
-aw-phone-*.webp
-aw-iphone-*/
-# Mix browser checks can write screenshots into the checkout.
-/mix-*.png
-/mix-*.webp
-mix-screenshots/
-# Local Learn exports can include private examples and notes.
-AW-Learn*.html
-aw-learn-*.png
-[Aa][Ww]-[Ll]earn*.mp4
-[Aa][Ww]-[Ll]earn*.webm
-# Split-session and Shell browser previews may be written to a custom directory.
-aw-split-preview/
-aw-split-*.png
-aw-shell-*.png
 # Manually saved terminal diagnostics may describe private input activity.
 terminal-input-trace*.json
 terminal-input-trace*.txt
 input-trace*.json
 input-trace*.txt
 aw-composition-*.json
-aw-terminal-scroll-*.json
 *.har
 *.trace
 *.dump
@@ -321,40 +256,7 @@ aw-terminal-scroll-*.json
 *.cpuprofile
 
 # Copied local service units contain machine-specific launch paths.
-agent-workbench.service
-agent-workbench.service.d/
-aw-tailscale.service
-aw-tailscale.service.*
-
-# Optional LAN HTTPS user service, private CA and exported trust certificates.
-aw-https.service
-aw-https.service.*
-aw-https/
-aw-root-ca.crt
-aw-root-ca.crt.*
-
-# Private mobile gateway binaries, device credentials, sign-in links and local copies.
-aw-tailscale
-aw-tailscale.lock
-tailscaled.state*
-tailscaled.log*
-*.ts.net.crt
-*.ts.net.crt.*
-*.ts.net.key.*
-acme-account.key.pem.*
-.mobile-*
-login.url
-login.url.*
-last-url
-last-url.*
-/apps/cli/mobile/aw-private
-/apps/cli/mobile/mobile
-# Running the standalone gateway from its source directory writes state here.
-/apps/cli/mobile/node/
-/apps/cli/mobile/url
-/apps/cli/mobile/target
-/apps/cli/mobile/status
-/apps/cli/mobile/deadline
+/agent-workbench.service
 
 # Personal editor settings, OS files, and temporary tool environments.
 .idea/
@@ -381,3 +283,10 @@ __pycache__/
 *.activity.json
 *.activity.json.*
 aw-activity-center-*.png
+# Session UI test screenshots can include titles and working directories.
+aw-sidebar-board-*.png
+aw-card-details-*.png
+aw-new-session-name-*.png
+aw-session-name-failure-*.png
+# Shell split browser previews may be written to a custom directory.
+aw-shell-*.png

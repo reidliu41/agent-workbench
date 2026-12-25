@@ -1,251 +1,64 @@
+import type { SessionQuestion, SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
+import { Alert, Badge, Button } from "@madronis/react";
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import type { Task } from "@agent-workbench/protocol";
-import { rememberShell } from "./shellFocus";
-import { PromptLibrary } from "./PromptLibrary";
-import { SkillLibrary } from "./SkillLibrary";
-import { StudyMenu, type StudyView } from "./StudyMenu";
+import { apiFetch } from "./auth";
 import { CaptureButton } from "./CaptureButton";
-import type { GatewayFeatures } from "./useGatewayFeatures";
+import { PromptLibrary } from "./PromptLibrary";
 import { SessionSummary } from "./SessionSummary";
-import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
-import { readSessionQuestions } from "./terminalQuestions";
-import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
-import { TerminalInputTrace } from "./TerminalInputTrace";
-import { useTerminalSession } from "./useTerminalSession";
-import { useTerminalLinkPreview } from "./TerminalLinkPopover";
-import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
-import { SideChatButton } from "./SideChatButton";
-import { TerminalShellAction } from "./TerminalShellAction";
-import { TerminalCommandSelector } from "./TerminalCommandSelector";
 import { ShellCommandLibrary } from "./ShellCommandLibrary";
-import { mobile } from "./mobile";
-import { MobileTerminalKeys } from "./MobileControls";
-import { agentCommands } from "./terminalShortcuts";
-import { supportsModelPreview, type AgentMenu, type MenuAction, type ModelMenu } from "./terminalMenus";
+import { SkillLibrary } from "./SkillLibrary";
+import { rememberShell } from "./shellFocus";
+import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
+import { TerminalCommandSelector } from "./TerminalCommandSelector";
+import { TerminalInputTrace } from "./TerminalInputTrace";
+import { useTerminalLinkPreview } from "./TerminalLinkPopover";
+import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
+import { TerminalShellAction } from "./TerminalShellAction";
+import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
+import { useTerminalSession } from "./useTerminalSession";
 
 const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
-const LearnPanel = React.lazy(() => import("./learn/LearnPanel"));
 const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
 
-function ModelPicker({ backend, menu, disabled, run, close }: {
-  backend: string; menu: ModelMenu; disabled: boolean; run: (action: MenuAction) => void; close: () => void;
-}) {
-  const [chooseVariant, setChooseVariant] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
-  const touchStart = useRef<{ y: number; top: number } | undefined>(undefined);
-  const lastWheel = useRef(-Infinity);
-  useEffect(() => {
-    list.current?.children[menu.selected]?.scrollIntoView({ block: "nearest" });
-  }, [menu]);
-  const models = menu.kind === "model";
-  const preview = supportsModelPreview(backend);
-  const adjusting = menu.kind === "effort" && menu.inlineEffort;
-  const title = models ? "Select model" : menu.title.replace(/^Select Reasoning Level for /, "Select effort for ");
-  // Scroll the visible list normally. At its edge, ask the CLI for the
-  // next screen only on a fresh gesture so momentum can't skip pages.
-  function browse(delta: number, startTop?: number) {
-    const el = list.current;
-    if (!preview || !el || disabled || !delta) return;
-    const top = startTop ?? el.scrollTop;
-    if (delta > 0 && menu.below && top + el.clientHeight >= el.scrollHeight - 1) run({ menu, page: 1 });
-    if (delta < 0 && menu.above && top <= 1) run({ menu, page: -1 });
-  }
-  return <div className="model-picker-shade" data-backend={backend} onMouseDown={event => event.preventDefault()}
-    onClick={event => { if (event.target === event.currentTarget && !disabled) close(); }}>
-    <section className="model-picker" role="dialog" aria-label="Model picker" aria-busy={disabled}>
-      <header>
-        <div>
-          <strong>{title}</strong>
-          {models && (backend === "codex" || menu.inlineEffort) && <small>Step 1 of 2{(menu.above || menu.below) && " · Scroll for more models"}</small>}
-          {menu.kind === "effort" && <small>Step 2 of 2 · {menu.sessionOnly ? "This session only" : "Use CLI settings"}</small>}
-          {menu.kind === "advanced" && <small>These levels consume usage limits faster.</small>}
-        </div>
-        <button className="secondary compact-button" type="button" disabled={disabled} onClick={close}
-          aria-label="Back or close model picker" title="Esc">{models ? "×" : "←"}</button>
-      </header>
-      {adjusting ? <div className="model-effort">
-        <button type="button" className="secondary" aria-label="Decrease effort" disabled={disabled}
-          onClick={() => run({ menu, adjust: -1 })}>−</button>
-        <strong aria-live="polite">{menu.inlineEffort}</strong>
-        <button type="button" className="secondary" aria-label="Increase effort" disabled={disabled}
-          onClick={() => run({ menu, adjust: 1 })}>+</button>
-        <button type="button" disabled={disabled} onClick={() => run({ menu, index: menu.selected })}>Apply</button>
-      </div> : <div className="model-picker-list" ref={list}
-        onWheel={event => {
-          if (event.ctrlKey || !event.deltaY) return;
-          if (event.timeStamp - lastWheel.current > 160) browse(event.deltaY);
-          lastWheel.current = event.timeStamp;
-        }}
-        onTouchStart={event => {
-          touchStart.current = event.touches.length === 1 ? { y: event.touches[0]!.clientY, top: event.currentTarget.scrollTop } : undefined;
-        }}
-        onTouchEnd={event => {
-          const start = touchStart.current;
-          touchStart.current = undefined;
-          if (start === undefined || !event.changedTouches.length) return;
-          const delta = start.y - event.changedTouches[0]!.clientY;
-          if (Math.abs(delta) > 36) browse(delta, start.top);
-        }}>
-        {menu.options.map((option, index) => <button type="button" key={index} disabled={disabled}
-          className="model-option" aria-label={option.name} aria-current={option.current}
-          data-highlighted={index === menu.selected} onClick={() => run({ menu, index, chooseVariant })}>
-          <span>{option.name}{option.detail && <small>{option.detail}</small>}</span>
-          {option.current ? <b>Current</b> : <span aria-hidden="true">›</span>}
-        </button>)}
-      </div>}
-      {!adjusting && backend !== "codex" && <footer>
-        {models && backend === "opencode" ?
-          <label><input type="checkbox" checked={chooseVariant} disabled={disabled}
-            onChange={event => setChooseVariant(event.target.checked)} /> Choose variant</label> :
-          <span>{menu.sessionOnly ? "This session only" : "Use CLI settings"}</span>}
-        {(menu.above || menu.below) && <div>
-          <button type="button" className="secondary compact-button" aria-label="Previous models" title="Previous models"
-            onClick={() => run({ menu, page: -1 })} disabled={disabled || !menu.above}>↑</button>
-          <button type="button" className="secondary compact-button" aria-label="More models" title="More models"
-            onClick={() => run({ menu, page: 1 })} disabled={disabled || !menu.below}>↓</button>
-        </div>}
-      </footer>}
-    </section>
-  </div>;
+function terminalStatusTone(status: string): "ok" | "warning" | "danger" | "neutral" {
+  if (status === "running" || status === "connected") return "ok";
+  if (status === "connecting" || status === "reconnecting") return "warning";
+  if (status === "error" || status === "exited" || status === "detached") return "danger";
+  return "neutral";
 }
 
-function AgentShortcuts({ backend, disabled, run, menu, container }: {
-  backend: string; disabled: boolean; run: (command: MenuAction) => Promise<string | undefined> | undefined;
-  menu?: AgentMenu; container: React.RefObject<HTMLDivElement | null>;
-}) {
-  const [pending, setPending] = useState<MenuAction>();
-  const [notice, setNotice] = useState<string>();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const openTimer = useRef<number | undefined>(undefined);
-  const [preview, setPreview] = useState<"inside" | "outside">();
-  const hovering = !!preview;
-  function cancelOpen() {
-    window.clearTimeout(openTimer.current);
-    openTimer.current = undefined;
-  }
-  useEffect(() => cancelOpen, [disabled, menu, pending]);
-  useEffect(() => {
-    if (!hovering) return;
-    // A shorter effort list can move out from under a stationary pointer.
-    // Only actual mouse movement out of the picker should dismiss it.
-    let inside = true;
-    const track = (next: boolean) => {
-      if (inside === next) return;
-      inside = next;
-      setPreview(inside ? "inside" : "outside");
-    };
-    const move = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse") return;
-      const el = event.target;
-      track(el instanceof Element && !!(trigger.current?.contains(el) || el.closest(".model-picker")));
-    };
-    const exit = (event: PointerEvent) => { if (!event.relatedTarget) track(false); };
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerout", exit);
-    return () => {
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerout", exit);
-    };
-  }, [hovering]);
-  useEffect(() => {
-    if (!preview || pending || disabled) return;
-    if (!menu || menu.kind === "status") { setPreview(undefined); return; }
-    if (preview === "inside") return;
-    const timer = window.setTimeout(() => {
-      setPreview(undefined);
-      void act("dismiss-models");
-    }, 200);
-    return () => window.clearTimeout(timer);
-  }, [preview, pending, disabled, menu]);
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(undefined), 3200);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-  const commands = agentCommands(backend);
-  if (!commands.length) return null;
-  async function act(action: MenuAction) {
-    setNotice(undefined);
-    setPending(action);
-    try {
-      const message = await run(action);
-      if (action !== "preview-models" && action !== "dismiss-models") setNotice(message);
-    }
-    finally { setPending(undefined); }
-  }
-  return <div className="agent-shortcuts" role="group" aria-label="CLI shortcuts">
-    {commands.map(command => {
-      const status = command === "/status";
-      const active = !!menu && (menu.kind === "status") === status;
-      const keepOpen = !status && preview && active;
-      return <button className="secondary compact-button" type="button" key={command} ref={status ? undefined : trigger}
-        disabled={disabled || !!pending} aria-busy={pending === command} aria-pressed={active}
-        onPointerEnter={event => {
-          if (mobile || status || !supportsModelPreview(backend) || event.pointerType !== "mouse" || event.buttons || disabled || pending || menu) return;
-          cancelOpen();
-          openTimer.current = window.setTimeout(() => {
-            setPreview("inside");
-            void act("preview-models");
-          }, 320);
-        }}
-        onPointerLeave={cancelOpen}
-        title={keepOpen ? "Click to keep open" : active ? "Back or close (Esc)" : `${status ? "View status" : "Switch model"} (${command})`}
-        onMouseDown={event => event.preventDefault()} onClick={() => {
-          cancelOpen();
-          setPreview(undefined);
-          if (keepOpen) return;
-          void act(command);
-        }}>
-        {!mobile && <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-          {status ? <><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5m0-8v.2" /></> : <path d="m10 2 8 4.5-8 4.5-8-4.5L10 2Zm-8 8 8 4.5 8-4.5M2 13.5l8 4.5 8-4.5" />}
-        </svg>}
-        {status ? "Status" : "Model"}
-      </button>;
-    })}
-    {menu && menu.kind !== "status" && menu.selected >= 0 && container.current?.parentElement && createPortal(
-      <ModelPicker backend={backend} menu={menu} disabled={disabled || !!pending} run={act}
-        close={() => act(commands[1]!)} />, container.current.parentElement)}
-    {notice && <span className="agent-shortcut-notice" role="status">{notice}</span>}
-  </div>;
-}
-
-export default function NativeTerminalWorkspace({ task, token, features, network, onSaveSummary, onTaskUpdated, visible = true }: {
-  network?: string;
-  visible?: boolean;
+export default function NativeTerminalWorkspace({
+  task,
+  token,
+  onSaveSummary,
+  onTaskUpdated,
+  onToggleSplit,
+  splitActive = false,
+}: {
   task: Task;
   token: string;
-  features: GatewayFeatures;
   onSaveSummary: (summary: string) => Promise<Task>;
   onTaskUpdated: (task: Task) => void;
+  onToggleSplit?: () => void;
+  splitActive?: boolean;
 }): React.JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const outputRef = useRef<HTMLDivElement>(null);
-  const supportsSkills = ["codex", "claude", "opencode"].includes(task.backendId);
   const draggingRef = useRef(false);
-  const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
-  const [panel, setPanel] = useState<"shell" | StudyView>();
+  const [zoom, setZoom] = useTerminalZoom(terminalZoomKey);
+  const [shellOpen, setShellOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const sideOpen = shellOpen || notesOpen;
   const [revealShell, setRevealShell] = useState<{ id: string }>();
-  function showCommandShell(id?: string) {
-    if (id) {
-      rememberShell(task.id, id);
-      setRevealShell({ id });
-    }
-    setPanel("shell");
-  }
-  const [studyWidth, setStudyWidth] = useState<number>();
-  const study = panel === "shell" ? undefined : panel;
-  const dividerLabel = study ? `Close ${study}` : panel ? "Collapse shell" : "Expand shell";
-  const minSideWidth = study ? 300 : 160;
-  const sideOpen = !!panel;
-  const toggleSide = () => setPanel(panel ? undefined : "shell");
-  const [toolsOpen, setToolsOpen] = useState(false);
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
-    const saved = Number(window.localStorage.getItem(shellWidthKey));
-    return Number.isFinite(saved) && saved >= 160 ? Math.min(saved, 1200) : 400;
+    try {
+      const saved = Number(window.localStorage.getItem(shellWidthKey));
+      return Number.isFinite(saved) && saved >= 160 ? Math.min(saved, 1200) : 400;
+    } catch {
+      return 400;
+    }
   });
   const [dragging, setDragging] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
@@ -253,71 +66,168 @@ export default function NativeTerminalWorkspace({ task, token, features, network
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
-  const { containerRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const {
+    containerRef,
+    connectionRef,
+    status,
+    error,
+    isAtBottom,
+    questionEntries,
+    clipboardState,
+    selection,
+    selectionBox,
+    selectionError,
+    captureVersion,
+  } = useTerminalSession({
+    task,
+    token,
+    channel: "terminal",
+    fontSize: (13 * zoom) / 100,
+    onTaskUpdated,
+    linkHandler,
+    selectionActions: true,
+  });
+  const updateQuestionsRef = useRef<(questions: SessionQuestion[]) => void>((questions) => {
+    connectionRef.current?.updateQuestions(questions);
+  });
+  updateQuestionsRef.current = (questions) => {
+    connectionRef.current?.updateQuestions(questions);
+  };
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
-  const sideWidth = Math.min(study ? studyWidth ?? Math.max(420, Math.round(workspaceWidth * .42)) : shellWidth, maxShellWidth);
-  const setSideWidth = study ? setStudyWidth : setShellWidth;
+  const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
+  const [shellPanes, setShellPanes] = useState<number>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/health", { signal: controller.signal, cache: "no-store" })
+      .then((response) => response.json())
+      .then((health: { features?: { shellPanes?: number } }) => {
+        if (!controller.signal.aborted) setShellPanes(health.features?.shellPanes);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const workspace = workspaceRef.current;
-    if (mobile || !workspace) return;
+    if (!workspace) return;
     const observer = new ResizeObserver(() => setWorkspaceWidth(workspace.clientWidth));
     observer.observe(workspace);
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
-    if (!mobile) window.localStorage.setItem(shellWidthKey, String(shellWidth));
+    try {
+      window.localStorage.setItem(shellWidthKey, String(shellWidth));
+    } catch {
+      /* Keep the terminal usable when browser storage is unavailable. */
+    }
   }, [shellWidth]);
 
   useEffect(() => {
     if (!questionsOpen || !["codex", "claude", "opencode"].includes(task.backendId)) return;
     const controller = new AbortController();
     let timer: number | undefined;
+    let stopped = false;
     async function refresh(): Promise<void> {
+      if (stopped) return;
+      if (document.visibilityState !== "visible") {
+        timer = window.setTimeout(() => void refresh(), 4000);
+        return;
+      }
       setQuestionsLoading(true);
       try {
-        const questions = await readSessionQuestions(task.id, token, controller.signal);
+        const response = await apiFetch(
+          `/api/sessions/${task.id}/questions`,
+          { signal: controller.signal },
+          token,
+        );
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          stopped = true;
+          if (!controller.signal.aborted) {
+            setQuestionsError(
+              response.status === 404
+                ? "Questions are not available for this session."
+                : "Questions are no longer authorized for this session.",
+            );
+          }
+          return;
+        }
+        if (!response.ok) throw new Error("Could not load questions. Please try again.");
+        const result = (await response.json()) as SessionQuestionListResponse;
         if (!controller.signal.aborted) {
-          connectionRef.current?.updateQuestions(questions);
+          updateQuestionsRef.current(result.questions);
           setQuestionsError(undefined);
         }
       } catch (failure) {
-        if (!controller.signal.aborted) setQuestionsError(failure instanceof Error ? failure.message : String(failure));
+        if (!controller.signal.aborted) {
+          setQuestionsError(failure instanceof Error ? failure.message : String(failure));
+        }
       } finally {
         if (!controller.signal.aborted) {
           setQuestionsLoading(false);
-          timer = window.setTimeout(() => void refresh(), 4000);
+          if (!stopped) timer = window.setTimeout(() => void refresh(), 4000);
         }
       }
     }
     void refresh();
-    return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
+    return () => {
+      stopped = true;
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [questionsOpen, task.id, task.backendId, token]);
+
+  function showCommandShell(id?: string): void {
+    if (id) {
+      rememberShell(task.id, id);
+      setRevealShell({ id });
+    }
+    setNotesOpen(false);
+    setShellOpen(true);
+  }
+
+  function toggleShell(): void {
+    setNotesOpen(false);
+    setShellOpen((open) => !open);
+  }
+
+  function toggleNotes(): void {
+    setShellOpen(false);
+    setNotesOpen((open) => !open);
+  }
+
+  function toggleSide(): void {
+    setNotesOpen(false);
+    setShellOpen((open) => notesOpen || !open);
+  }
 
   function resizeShell(clientX: number): void {
     const bounds = workspaceRef.current?.getBoundingClientRect();
     if (!bounds) return;
     const width = bounds.right - clientX;
-    if (width < 64) setPanel(undefined);
-    else {
-      if (!panel) setPanel("shell");
-      setSideWidth(Math.max(minSideWidth, Math.min(width, maxShellWidth)));
-    }
+    if (width < 64) setNotesOpen(false);
+    setShellOpen(width >= 64 && !notesOpen);
+    if (width >= 64) setShellWidth(Math.max(160, Math.min(width, maxShellWidth)));
   }
 
   function finishResize(event: React.PointerEvent<HTMLDivElement>): void {
     if (!draggingRef.current) return;
     draggingRef.current = false;
     setDragging(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   }
 
   return (
-    <div className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
-      ref={workspaceRef} data-shell-open={sideOpen}
-      style={{ gridTemplateColumns: mobile ? "minmax(0, 1fr)" : `minmax(0, 1fr) var(--shell-divider-width) ${sideOpen ? sideWidth : 0}px` }}>
-      <section className="native-session-output" hidden={mobile && sideOpen} data-tools-open={mobile ? toolsOpen : undefined}>
+    <div
+      className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
+      ref={workspaceRef}
+      style={{
+        gridTemplateColumns: `minmax(0, 1fr) 12px ${sideOpen ? visibleShellWidth : 0}px`,
+      }}
+    >
+      <section className="native-session-output">
         <header className="native-session-heading">
           <div>
             <h2>{task.title}</h2>
@@ -326,85 +236,206 @@ export default function NativeTerminalWorkspace({ task, token, features, network
           </div>
         </header>
         <SessionSummary onSave={onSaveSummary} task={task} />
-        <nav className="session-tabs native-session-controls" aria-label="Session tabs">
-          <button aria-current="page" className="selected" onClick={() => connectionRef.current?.focus()} type="button">
-            {mobile && <span className={`terminal-status ${status}`} role="img" aria-label={status} title={status} />}
+        <nav aria-label="Session tabs" className="session-tabs native-session-controls">
+          <Button
+            aria-current="page"
+            className="selected h-auto min-h-[30px] px-2.5 py-1 text-xs"
+            onClick={() => connectionRef.current?.focus()}
+            size="sm"
+            variant="secondary"
+          >
             Agent CLI
-          </button>
-          <AgentShortcuts key={task.id} backend={task.backendId} disabled={status !== "running" || selectingCommands}
-            menu={agentMenu} container={containerRef}
-            run={command => connectionRef.current?.runCommand(command)} />
+          </Button>
           <div className="native-agent-controls">
             <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
-            {supportsSkills && features.capture === 1 && <CaptureButton task={task} token={token}
-              version={captureVersion} insert={content => {
-                if (status !== "running" || !connectionRef.current) throw new Error("Reconnect the agent before inserting a request.");
-                connectionRef.current.insertPrompt(content, false, true);
-              }} />}
-            <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={showCommandShell} onSelect={() => {
-                connectionRef.current?.cancelCommandSelection(); setSelectingCommands((value) => !value);
-              }} />
-            {supportsSkills ? <SkillLibrary task={task} token={token} features={features} /> : null}
-            <PromptLibrary token={token} canInsert={status === "running"} onInsert={(content, submit) => {
-              if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
-              connectionRef.current.insertPrompt(content, submit);
-            }} />
-            {!mobile && <span className={`terminal-status ${status}`}>{status}</span>}
-            <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Resume" : "Reconnect"}</button>
-            <button className="danger compact-button" disabled={status !== "running"} onClick={() => connectionRef.current?.stop()} type="button">Stop</button>
-            {supportsSkills && visible && <StudyMenu active={study} select={view => {
-              setToolsOpen(false);
-              setPanel(view === study ? undefined : view);
-            }} />}
-            <button aria-label="Toggle shell" aria-expanded={panel === "shell"} className="secondary compact-button" onClick={() => setPanel(panel === "shell" ? undefined : "shell")} type="button">Shell</button>
-            {mobile && <button className="secondary mobile-tools" aria-expanded={toolsOpen} type="button" onClick={() => {
-              setQuestionsOpen(false);
-              setSelectingCommands(false);
-              connectionRef.current?.cancelCommandSelection();
-              setToolsOpen(open => !open);
-            }}>Tools {toolsOpen ? "▴" : "▾"}</button>}
+            {["codex", "claude", "opencode", "hermes"].includes(task.backendId) ? (
+              <CaptureButton
+                insert={(content) => {
+                  if (status !== "running" || !connectionRef.current) {
+                    throw new Error("Reconnect the agent before inserting a capture request.");
+                  }
+                  connectionRef.current.insertPrompt(content, false);
+                }}
+                task={task}
+                token={token}
+                version={captureVersion}
+              />
+            ) : null}
+            <ShellCommandLibrary
+              key={task.id}
+              onOpenShell={showCommandShell}
+              onSelect={() => {
+                connectionRef.current?.cancelCommandSelection();
+                setSelectingCommands((value) => !value);
+              }}
+              selecting={selectingCommands}
+              task={task}
+              token={token}
+            />
+            {["codex", "claude", "opencode", "hermes"].includes(task.backendId) ? (
+              <SkillLibrary task={task} token={token} />
+            ) : null}
+            <PromptLibrary
+              canInsert={status === "running"}
+              onInsert={(content, submit) => {
+                if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
+                connectionRef.current.insertPrompt(content, submit);
+              }}
+              token={token}
+            />
+            <Badge
+              className={`terminal-status ${status} px-2 py-[3px] text-[11px] font-semibold`}
+              tone={terminalStatusTone(status)}
+            >
+              {status}
+            </Badge>
+            <Button
+              className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              onClick={() => connectionRef.current?.reconnect()}
+              size="sm"
+              variant="secondary"
+            >
+              {status === "exited" ? "Resume" : "Reconnect"}
+            </Button>
+            <Button
+              className="danger compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              disabled={status !== "running"}
+              onClick={() => connectionRef.current?.stop()}
+              size="sm"
+              variant="danger"
+            >
+              Stop
+            </Button>
+            <Button
+              aria-expanded={notesOpen}
+              aria-label="Toggle notes"
+              className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              onClick={toggleNotes}
+              size="sm"
+              variant="secondary"
+            >
+              Notes
+            </Button>
+            <Button
+              aria-expanded={shellOpen}
+              aria-label="Toggle shell"
+              className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+              onClick={toggleShell}
+              size="sm"
+              variant="secondary"
+            >
+              Shell
+            </Button>
+            {onToggleSplit ? (
+              <Button
+                aria-label={splitActive ? "Close split view" : "Compare sessions"}
+                aria-pressed={splitActive}
+                className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
+                onClick={onToggleSplit}
+                size="sm"
+                variant="secondary"
+              >
+                {splitActive ? "Unsplit" : "Split"}
+              </Button>
+            ) : null}
           </div>
         </nav>
-        {error ? <div className="error" role="alert">{error}</div> : null}
-        <div aria-label="Session terminal output" className="native-terminal-output" ref={outputRef}>
+        {error ? (
+          <Alert className="mx-3 my-2 py-2.5 text-[13px]" description={error} tone="danger" />
+        ) : null}
+        <section aria-label="Session terminal output" className="native-terminal-output">
           <div className="native-terminal-cli">
-          <div className="native-terminal-surface" ref={containerRef} />
-          <TerminalCommandSelector enabled={selectingCommands} box={selectionBox} error={selectionError}
-            onStart={(x, y) => connectionRef.current?.startCommandSelection(x, y)} onMove={(x, y) => connectionRef.current?.moveCommandSelection(x, y)}
-            onFinish={(x, y) => { const done = connectionRef.current?.finishCommandSelection(x, y) ?? false; if (done) setSelectingCommands(false); return done; }}
-            onCancel={() => { connectionRef.current?.cancelCommandSelection(); setSelectingCommands(false); connectionRef.current?.focus(); }} />
-          {linkPreview}
-          <TerminalShellAction sessionId={task.id} sessionTitle={task.title} token={token} selection={selection}
-            onOpenShell={showCommandShell} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
-          <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
-          <TerminalQuestionNavigator enabled={["codex", "claude", "opencode"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
-            onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
-            actions={<>
-              {task.backendId === "codex" && <SideChatButton key={task.id} taskId={task.id} token={token} host={outputRef}
-                selection={textSelection} dismiss={setTextSelection} visible={visible && !selectingCommands && !(mobile && sideOpen)}
-                unavailable={features.sideChat !== 1 ? "Restart the Workbench gateway when it is safe to interrupt running tasks."
-                  : network && network !== "auto" ? "Side Chat requires a Codex session with Connection set to Auto."
-                  : status !== "running" ? "Reconnect Codex to ask a side question." : undefined} />}
-              <TerminalZoomControls zoom={zoom} setZoom={setZoom} />
-            </>} />
+            <div className="native-terminal-surface" ref={containerRef} />
+            <TerminalCommandSelector
+              box={selectionBox}
+              enabled={selectingCommands}
+              error={selectionError}
+              onCancel={() => {
+                connectionRef.current?.cancelCommandSelection();
+                setSelectingCommands(false);
+                connectionRef.current?.focus();
+              }}
+              onFinish={(x, y) => {
+                const done = connectionRef.current?.finishCommandSelection(x, y) ?? false;
+                if (done) setSelectingCommands(false);
+                return done;
+              }}
+              onMove={(x, y) => connectionRef.current?.moveCommandSelection(x, y)}
+              onStart={(x, y) => connectionRef.current?.startCommandSelection(x, y)}
+            />
+            {linkPreview}
+            <TerminalShellAction
+              onDismissSelection={() => connectionRef.current?.cancelCommandSelection()}
+              onFocusTerminal={() => connectionRef.current?.focus()}
+              onOpenShell={showCommandShell}
+              selection={selection}
+              sessionId={task.id}
+              sessionTitle={task.title}
+              token={token}
+            />
+            <TerminalClipboardNotice
+              onCopy={() => connectionRef.current?.copyClipboard()}
+              onDismiss={() => connectionRef.current?.dismissClipboard()}
+              state={clipboardState}
+            />
+            <TerminalQuestionNavigator
+              actions={<TerminalZoomControls setZoom={setZoom} zoom={zoom} />}
+              enabled={["codex", "claude", "opencode"].includes(task.backendId)}
+              error={questionsError}
+              loading={questionsLoading}
+              onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false}
+              onToggle={setQuestionsOpen}
+              open={questionsOpen}
+              questions={questionEntries}
+            />
+            {!isAtBottom ? (
+              <Button
+                aria-label="Back to bottom"
+                className="native-terminal-scroll-bottom h-auto px-2.5 py-[5px] text-xs"
+                onClick={() => connectionRef.current?.scrollToBottom()}
+                size="sm"
+                variant="secondary"
+              >
+                ↓ Back to bottom <kbd>Esc</kbd>
+              </Button>
+            ) : null}
           </div>
-        </div>
-        {mobile && <MobileTerminalKeys disabled={status !== "running"} send={key => connectionRef.current?.sendKey(key)} />}
+        </section>
       </section>
-      <div aria-label={`Resize ${study ?? "shell"}`} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
-        aria-valuenow={sideOpen ? Math.round(sideWidth) : 0} className="native-terminal-divider" role="separator" tabIndex={0}
-        onDoubleClick={(event) => { if (event.target === event.currentTarget) toggleSide(); }}
+      {/* biome-ignore lint/a11y/useSemanticElements: WAI-ARIA focusable window splitter separator wraps the collapse button; <hr> is a void element */}
+      <div
+        aria-label={`Resize ${notesOpen ? "notes" : "shell"}`}
+        aria-orientation="vertical"
+        aria-valuemax={Math.round(maxShellWidth)}
+        aria-valuemin={0}
+        aria-valuenow={sideOpen ? Math.round(visibleShellWidth) : 0}
+        className="native-terminal-divider"
+        onDoubleClick={(event) => {
+          if (event.target === event.currentTarget) toggleSide();
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            const next = (sideOpen ? sideWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
-            if (next < minSideWidth && sideOpen) setPanel(undefined);
-            else if (!sideOpen && event.key === "ArrowLeft") setPanel("shell");
-            setSideWidth(Math.min(maxShellWidth, Math.max(minSideWidth, next)));
-          } else if (event.key === "Home") { event.preventDefault(); setPanel(undefined); }
-          else if (event.key === "Enter") { event.preventDefault(); toggleSide(); }
+            const next =
+              (sideOpen ? visibleShellWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
+            if (notesOpen && next < 160) setNotesOpen(false);
+            else setShellOpen(next >= 160 || (!sideOpen && event.key === "ArrowLeft"));
+            setShellWidth(Math.min(maxShellWidth, Math.max(160, next)));
+          } else if (event.key === "Home") {
+            event.preventDefault();
+            setNotesOpen(false);
+            setShellOpen(false);
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            toggleSide();
+          }
         }}
+        onLostPointerCapture={() => {
+          draggingRef.current = false;
+          setDragging(false);
+        }}
+        onPointerCancel={finishResize}
         onPointerDown={(event) => {
           if (event.button !== 0 || event.target !== event.currentTarget) return;
           event.preventDefault();
@@ -412,32 +443,48 @@ export default function NativeTerminalWorkspace({ task, token, features, network
           setDragging(true);
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
-        onPointerMove={(event) => { if (draggingRef.current) resizeShell(event.clientX); }}
-        onPointerUp={finishResize} onPointerCancel={finishResize}
-        onLostPointerCapture={() => { draggingRef.current = false; setDragging(false); }}>
-        <button aria-label={dividerLabel} aria-expanded={sideOpen}
-          onClick={toggleSide} title={dividerLabel} type="button">{sideOpen ? "›" : "‹"}</button>
+        onPointerMove={(event) => {
+          if (draggingRef.current) resizeShell(event.clientX);
+        }}
+        onPointerUp={finishResize}
+        role="separator"
+        tabIndex={0}
+      >
+        <Button
+          aria-expanded={sideOpen}
+          aria-label={sideOpen ? "Collapse side panel" : "Expand side panel"}
+          className="h-12 min-h-12 w-3 rounded-[var(--radius-sm)] border-0 bg-[var(--aw-elevated)] p-0 text-lg text-[color:var(--aw-accent)]"
+          onClick={toggleSide}
+          size="sm"
+          title={sideOpen ? "Collapse side panel" : "Expand side panel"}
+          variant="ghost"
+        >
+          {sideOpen ? "›" : "‹"}
+        </Button>
       </div>
-      {study && visible && <aside aria-label={study} className={`native-project-terminal ${study === "Learn" ? "learn-panel" : "notes-panel"}`}>
-        <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close {study}</button>}>
-          {study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} /> :
-          <LearnPanel key={task.id} taskId={task.id} token={token} enabled={features.learn === 1}
-            codex={task.backendId === "codex" ? { shared: !network || network === "auto", running: status === "running", sample: features.sideChat === 1 } : undefined}
-            selection={selection?.text} close={toggleSide} sendToMain={task.backendId === "codex" ? undefined : (text, signal) => {
-              if (!connectionRef.current || status !== "running") throw new Error("Reconnect the agent before asking Learn.");
-              if (selectingCommands || agentMenu) throw new Error("Close the CLI menu or finish selecting commands first.");
-              return connectionRef.current.sendLesson(text, signal);
-            }} />}
-        </React.Suspense>
-      </aside>}
-      {visible && panel === "shell" ? <aside aria-label="Shell" className="native-project-terminal">
-        {mobile && <button type="button" className="secondary mobile-close-shell" onClick={() => setPanel(undefined)}>‹ Agent CLI</button>}
-        <React.Suspense fallback={null}>
-          <ProjectShellPanel key={task.id} task={task} token={token} enabled={features.shellPanes === 1}
-            reveal={revealShell} onClose={() => setPanel(undefined)}
-            maxWidth={maxShellWidth} onExpand={width => setShellWidth(Math.min(maxShellWidth, width))} />
-        </React.Suspense>
-      </aside> : null}
+      {shellOpen ? (
+        <aside aria-label="Shell" className="native-project-terminal">
+          <React.Suspense fallback={null}>
+            <ProjectShellPanel
+              enabled={shellPanes === 1}
+              key={task.id}
+              maxWidth={maxShellWidth}
+              onClose={() => setShellOpen(false)}
+              onExpand={(width) => setShellWidth(Math.min(maxShellWidth, width))}
+              reveal={revealShell}
+              task={task}
+              token={token}
+            />
+          </React.Suspense>
+        </aside>
+      ) : null}
+      {notesOpen ? (
+        <aside aria-label="Notes" className="native-project-terminal notes-panel">
+          <React.Suspense fallback={<p className="p-3 text-sm">Loading notes…</p>}>
+            <NotesPanel close={toggleNotes} key={task.id} taskId={task.id} token={token} />
+          </React.Suspense>
+        </aside>
+      ) : null}
     </div>
   );
 }

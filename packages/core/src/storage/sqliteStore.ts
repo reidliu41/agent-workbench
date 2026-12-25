@@ -12,10 +12,8 @@ import type {
   Project,
   SessionSnapshot,
   SessionBoardState,
-  BoardSession,
   MoveSessionBoardRequest,
   SessionCustomization,
-  SessionLaunch,
   UpdateSessionCustomizationRequest,
   Task,
   SavedPrompt,
@@ -185,18 +183,6 @@ export class SqliteStore implements WorkbenchStore {
     return rows.map((row) => parseJson<Project>(row.json));
   }
 
-  async listProjectPins(): Promise<string[]> {
-    const rows = this.open().prepare("SELECT value FROM meta WHERE key LIKE 'project-pin:%'").all() as { value: string }[];
-    return rows.map(row => row.value);
-  }
-
-  async setProjectPin(path: string, pinned: boolean): Promise<string[]> {
-    const key = "project-pin:" + path;
-    if (pinned) this.open().prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(key, path);
-    else this.open().prepare("DELETE FROM meta WHERE key = ?").run(key);
-    return this.listProjectPins();
-  }
-
   async upsertProject(project: Project): Promise<Project> {
     this.open().prepare("INSERT OR REPLACE INTO projects (id, path, updated_at, json) VALUES (?, ?, ?, ?)").run(
       project.id,
@@ -236,7 +222,7 @@ export class SqliteStore implements WorkbenchStore {
     return row ? parseJson<SessionBoardState>(row.value) : { todo: [], doing: [], done: [] };
   }
 
-  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly BoardSession[]): Promise<SessionBoardState> {
+  async moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly import("@agent-workbench/protocol").BoardSession[]): Promise<SessionBoardState> {
     return this.open().transaction(() => {
       const key = `session_board:${move.backendId}`;
       const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
@@ -263,7 +249,7 @@ export class SqliteStore implements WorkbenchStore {
     return row ? parseJson<Record<string, SessionCustomization>>(row.value) : {};
   }
 
-  async deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]> {
+  async deleteNativeSessions(backendId: string, sessionIds: string[], profile?: string): Promise<string[]> {
     const ids = new Set(sessionIds);
     return this.open().transaction(() => {
       const db = this.open();
@@ -273,7 +259,8 @@ export class SqliteStore implements WorkbenchStore {
         const records = parseJson<SessionHandoff[]>(handoffRow.value).filter((item) => item.backendId !== backendId || !ids.has(item.source) && !ids.has(item.target));
         db.prepare("UPDATE meta SET value = ? WHERE key = 'handoffs'").run(JSON.stringify(records));
       }
-      const taskIds = tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id)).map((task) => task.id);
+      const taskIds = tasks.filter((task) => task.backendId === backendId && ids.has(task.agentSessionId ?? task.id) &&
+        (backendId !== "hermes" || task.agentSessionProfile === profile)).map((task) => task.id);
       for (const id of taskIds) {
         db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
         for (const table of ["events", "approvals", "diffs", "snapshots"]) db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
@@ -299,14 +286,8 @@ export class SqliteStore implements WorkbenchStore {
     })();
   }
 
-  async getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined> {
-    const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(`launch_default:${backendId}`) as { value: string } | undefined;
-    return row ? parseJson<SessionLaunch>(row.value) : undefined;
-  }
-
   async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
     return this.open().transaction(() => {
-      if (input.launch && input.saveDefault) this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(`launch_default:${input.backendId}`, JSON.stringify(input.launch));
       const key = `session_customizations:${input.backendId}`;
       const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
       const entries = row ? parseJson<Record<string, SessionCustomization>>(row.value) : {};
@@ -425,12 +406,6 @@ export class SqliteStore implements WorkbenchStore {
         }
         for (const [backendId, entries] of Object.entries(data.sessionCustomizations)) {
           db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`session_customizations:${backendId}`, JSON.stringify(entries));
-        }
-        for (const path of data.projectPins) {
-          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run("project-pin:" + path, path);
-        }
-        for (const [backendId, launch] of Object.entries(data.launchDefaults)) {
-          db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(`launch_default:${backendId}`, JSON.stringify(launch));
         }
         for (const prompt of data.prompts) {
           db.prepare("INSERT OR IGNORE INTO prompts (id, created_at, json) VALUES (?, ?, ?)").run(prompt.id, prompt.createdAt, JSON.stringify(prompt));
