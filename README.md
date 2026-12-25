@@ -6,6 +6,10 @@
 > Licensed under the [MIT License](LICENSE), with regenerated dependency licenses and
 > notices in [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt).
 
+[![CI](https://github.com/madronis/mad-fleet-view/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/madronis/mad-fleet-view/actions/workflows/ci.yml)
+[![Workflow security](https://github.com/madronis/mad-fleet-view/actions/workflows/zizmor.yml/badge.svg?branch=main)](https://github.com/madronis/mad-fleet-view/actions/workflows/zizmor.yml)
+[![Scorecard](https://github.com/madronis/mad-fleet-view/actions/workflows/scorecard.yml/badge.svg?branch=main)](https://github.com/madronis/mad-fleet-view/actions/workflows/scorecard.yml)
+[![CodeQL](https://github.com/madronis/mad-fleet-view/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/madronis/mad-fleet-view/actions/workflows/codeql.yml)
 ![React 19.3 + Compiler](https://img.shields.io/badge/React-19.3%20%2B%20Compiler-4C1D95?style=flat-square&logo=react&logoColor=white)
 ![Vite 8.3 / Tailwind v4](https://img.shields.io/badge/Vite%208.3-Tailwind%20v4-6D28D9?style=flat-square&logo=vite&logoColor=white)
 ![Design System: mad-core-ux v1.0 (13 pkgs)](https://img.shields.io/badge/Design%20System-mad--core--ux%20v1.0%20(13%20pkgs)-6D28D9?style=flat-square)

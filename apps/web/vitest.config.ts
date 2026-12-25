@@ -11,6 +11,9 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Component/axe rendering and temp-directory teardown in upstream-sync-security.test.ts can exceed default 5s/10s timeouts on 2-vCPU CI runners.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     globals: false,
     setupFiles: ["./src/testing/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],

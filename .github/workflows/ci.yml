@@ -5,20 +5,37 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS runner image
+        required: false
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-15-intel
+          - macos-26
+          - macos-15
 
 permissions: {}
 
+# Main runs are never cancelled; elsewhere the newest run replaces older ones.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
-    name: Verify workspace and package
+    name: Verify workspace (Node ${{ matrix.node }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['20', '22']
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,7 +45,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '22'
+          node-version: ${{ matrix.node }}
           cache: 'npm'
 
       - name: Verify vendored design-system digests
@@ -52,7 +69,7 @@ jobs:
       - name: Verify package allowlist
         run: npm run check:package
 
-      - name: Run offline mock-CLI smoke checks
+      - name: Run offline mock-CLI and CLI smoke checks
         run: |
           npm run smoke:hermes
           npm run smoke:shell-commands
@@ -66,3 +83,144 @@ jobs:
           npm run smoke:skills
           npm run smoke:prompts
           npm run smoke:cli
+
+  verify-macos:
+    name: Verify package (macOS)
+    runs-on: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-26-intel' }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verify vendored design-system digests
+        run: npm run check:vendor
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build package artifacts
+        run: npm run build:package
+
+      - name: Verify package allowlist
+        run: npm run check:package
+
+      - name: Run CLI smoke checks
+        run: npm run smoke:cli
+
+  security:
+    name: Security & Secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Audit committed dependency lockfile
+        run: npm audit --package-lock-only --audit-level=high
+
+      - name: Scan working tree for secrets
+        env:
+          REPOSITORY_PATH: ${{ github.workspace }}
+        run: |
+          docker run --rm \
+            --network none \
+            --cap-drop ALL \
+            --volume "${REPOSITORY_PATH}:/repo:ro" \
+            --workdir /repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            dir . --config .gitleaks.toml --no-banner --redact --exit-code 1
+
+      - name: Scan event commit range for secrets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
+          DISPATCH_COMMIT: ${{ github.sha }}
+          REPOSITORY_PATH: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          zero="0000000000000000000000000000000000000000"
+          report="${RUNNER_TEMP}/gitleaks.log"
+          validate_sha() { [[ "$1" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "Invalid commit SHA: $1" >&2; exit 1; }; }
+
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            validate_sha "${PULL_REQUEST_BASE}"
+            validate_sha "${PULL_REQUEST_HEAD}"
+            range=("${PULL_REQUEST_BASE}..${PULL_REQUEST_HEAD}")
+          elif [[ "${EVENT_NAME}" == "push" && "${PUSH_BEFORE}" != "${zero}" && "${PUSH_BEFORE}" =~ ^[0-9a-fA-F]{40}$ ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            validate_sha "${PUSH_AFTER}"
+            range=("${PUSH_BEFORE}..${PUSH_AFTER}")
+          else
+            if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+              target_sha="${DISPATCH_COMMIT}"
+            elif [[ "${EVENT_NAME}" == "push" ]]; then
+              target_sha="${PUSH_AFTER}"
+            else
+              echo "Unsupported event for commit-range scan: ${EVENT_NAME}" >&2
+              exit 1
+            fi
+            validate_sha "${target_sha}"
+            range=(-n 200 "${target_sha}")
+          fi
+
+          commits="$(git rev-list --count --first-parent "${range[@]}")"
+          echo "Commits to scan: ${commits}"
+          docker run --rm \
+            --network none \
+            --cap-drop ALL \
+            --volume "${REPOSITORY_PATH}:/repo:ro" \
+            --workdir /repo \
+            --env GIT_CONFIG_COUNT=1 \
+            --env GIT_CONFIG_KEY_0=safe.directory \
+            --env GIT_CONFIG_VALUE_0=/repo \
+            "${GITLEAKS_IMAGE}" \
+            git . --config .gitleaks.toml --no-banner --no-color --redact --exit-code 1 \
+            --log-opts="--first-parent ${range[*]}" \
+            2>&1 | tee "${report}"
+          if grep -qE ' (ERR|FTL) ' "${report}"; then
+            echo "::error::gitleaks reported an error, so not every commit was scanned"
+            exit 1
+          fi
+
+  all-checks:
+    name: All required checks pass
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    if: always()
+    needs: [verify, verify-macos, security]
+    steps:
+      - name: Verify all required jobs succeeded
+        env:
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          VERIFY_MACOS_RESULT: ${{ needs.verify-macos.result }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+        run: |
+          test "${VERIFY_RESULT}" = "success"
+          test "${VERIFY_MACOS_RESULT}" = "success"
+          test "${SECURITY_RESULT}" = "success"
