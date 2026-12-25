@@ -279,6 +279,59 @@
     width: 14px;
     height: 14px;
   }
+  .activity-trigger {
+    position: relative;
+    display: grid;
+    flex: 0 0 32px;
+    place-items: center;
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+  .activity-trigger svg {
+    width: 18px;
+    height: 18px;
+  }
+  .activity-trigger[aria-expanded="true"] {
+    border-color: var(--aw-accent);
+    color: var(--aw-accent);
+  }
+  .activity-trigger .activity-pulse {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--aw-accent);
+    box-shadow: 0 0 0 2px var(--aw-sidebar);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .activity-trigger .activity-pulse {
+      animation: session-working-pulse 1.4s ease-in-out infinite;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .activity-trigger .activity-pulse {
+      animation: none;
+    }
+  }
+  .activity-trigger b {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 17px;
+    padding: 0 4px;
+    border-radius: 10px;
+    background: var(--aw-accent);
+    box-shadow: 0 0 0 2px var(--aw-sidebar);
+    color: var(--aw-accent-ink);
+    font:
+      700 11px / 17px system-ui,
+      sans-serif;
+  }
   .theme-toggle {
     display: inline-grid;
     place-items: center;

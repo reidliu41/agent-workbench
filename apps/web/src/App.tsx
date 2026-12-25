@@ -1,4 +1,5 @@
 import type {
+  ActivityEntry,
   AgentEvent,
   BackendStatus,
   BrainstormParticipantId,
@@ -32,10 +33,19 @@ import {
   type SessionMenuAnchor,
   type SessionMenuHandler,
 } from "./SessionActions";
-import { SessionActivityProvider } from "./SessionActivity";
+import { ActivityButton, SessionActivityProvider } from "./SessionActivity";
 import { SessionBoard } from "./SessionBoard";
 import { useSessionCardDetails } from "./SessionCardDetails";
 import { SessionPane } from "./SessionPane";
+import {
+  taskMatchesRoute as matchesTaskRoute,
+  nativeSessionKey,
+  paneMatchesActivity,
+  planActivityOpen,
+  sameAgentProfile,
+  sessionMatchesIdentity,
+  taskMatchesSession,
+} from "./sessionIdentity";
 import { Sidebar } from "./shell/Sidebar";
 import { WorkspaceCommandPalette } from "./shell/WorkspaceCommandPalette";
 import { TagEditor } from "./TagEditor";
@@ -54,6 +64,7 @@ function sessionPageUrl(session: NativeCliSession): string {
   const url = new URL(window.location.pathname, window.location.origin);
   url.searchParams.set("backend", session.backendId);
   url.searchParams.set("session", session.id);
+  if (session.profile) url.searchParams.set("profile", session.profile);
   return url.href;
 }
 
@@ -140,7 +151,7 @@ export function mergeAgentEvents(current: AgentEvent[], incoming: AgentEvent[]):
 
 export function App(): React.JSX.Element {
   const navigation = useWorkspaceNavigation();
-  const { backendId, view, sessionId, tags: selectedTags } = navigation.route;
+  const { backendId, view, sessionId, profile, tags: selectedTags } = navigation.route;
   const organization = useSessionOrganization(backendId, token);
   const sidebarCards = useSessionCardDetails("sidebar", backendId);
   const boardCards = useSessionCardDetails("board", backendId);
@@ -286,25 +297,24 @@ export function App(): React.JSX.Element {
     if (!sessionId || !catalogLoaded) {
       return;
     }
-    const key = `${backendId}:${sessionId}`;
+    const key = nativeSessionKey(backendId, sessionId, profile);
     if (openingRef.current === key || attemptedRestore.current === key) {
       return;
     }
     const task = selectedTaskRef.current;
-    if (
-      task?.backendId === backendId &&
-      (task.agentSessionId === sessionId || task.id === sessionId)
-    ) {
+    if (matchesTaskRoute(task, backendId, sessionId, profile)) {
       return;
     }
     attemptedRestore.current = key;
-    const session = sessions.find((item) => item.id === sessionId || item.taskId === sessionId);
+    const session = sessions.find((item) =>
+      sessionMatchesIdentity(item, backendId, sessionId, profile),
+    );
     if (!session) {
-      navigateRef.current({ sessionId: undefined }, { replace: true });
+      navigateRef.current({ sessionId: undefined, profile: undefined }, { replace: true });
       return;
     }
     void openSessionRef.current(session, true);
-  }, [view, sessionId, sessions, catalogLoaded, backendId]);
+  }, [view, sessionId, sessions, catalogLoaded, backendId, profile]);
 
   const refreshSessionsRef = useRef(refreshSessions);
   refreshSessionsRef.current = refreshSessions;
@@ -434,6 +444,7 @@ export function App(): React.JSX.Element {
     navigation.navigate({
       backendId: value,
       sessionId: undefined,
+      profile: undefined,
       stackId: undefined,
       tags: [],
       view: view === "settings" ? "session" : view,
@@ -442,32 +453,20 @@ export function App(): React.JSX.Element {
   }
 
   async function openSession(session: NativeCliSession, restoring = false): Promise<void> {
-    if (
-      splitTask?.backendId === session.backendId &&
-      (splitTask.agentSessionId ?? splitTask.id) === session.id &&
-      (session.backendId !== "hermes" || splitTask.agentSessionProfile === session.profile)
-    ) {
-      closeSplit();
-    }
+    if (taskMatchesSession(splitTask, session)) closeSplit();
     if (!restoring) {
       navigation.navigate({
         backendId: session.backendId,
         view: "session",
         sessionId: session.id,
+        profile: session.profile,
         returnView: undefined,
       });
     }
     const task = selectedTaskRef.current;
-    if (
-      task?.backendId === session.backendId &&
-      (task.agentSessionId === session.id || task.id === session.taskId)
-    ) {
-      return;
-    }
-    const key = `${session.backendId}:${session.id}`;
-    if (openingRef.current === key) {
-      return;
-    }
+    if (taskMatchesSession(task, session)) return;
+    const key = nativeSessionKey(session.backendId, session.id, session.profile);
+    if (openingRef.current === key) return;
     openingRef.current = key;
     attemptedRestore.current = key;
     const version = ++selectionVersion.current;
@@ -488,7 +487,9 @@ export function App(): React.JSX.Element {
         version !== selectionVersion.current ||
         current.view !== "session" ||
         current.backendId !== session.backendId ||
-        (current.sessionId !== session.id && current.sessionId !== session.taskId)
+        (current.sessionId !== session.id && current.sessionId !== session.taskId) ||
+        !sameAgentProfile(session.backendId, current.profile, session.profile) ||
+        !sameAgentProfile(session.backendId, opened.agentSessionProfile, session.profile)
       ) {
         return;
       }
@@ -499,7 +500,8 @@ export function App(): React.JSX.Element {
       if (
         version === selectionVersion.current &&
         current.view === "session" &&
-        (current.sessionId === session.id || current.sessionId === session.taskId)
+        (current.sessionId === session.id || current.sessionId === session.taskId) &&
+        sameAgentProfile(session.backendId, current.profile, session.profile)
       ) {
         setError(failure instanceof Error ? failure.message : String(failure));
       }
@@ -510,6 +512,48 @@ export function App(): React.JSX.Element {
       }
     }
   }
+
+  async function openActivity(entry: ActivityEntry): Promise<void> {
+    const plan = planActivityOpen(entry, sessions, splitTask);
+    if (plan.target === "split") {
+      setActivePane("split");
+      setSplitChooser(false);
+    } else {
+      await openSession(plan.session);
+      setActivePane("primary");
+      setSplitChooser(false);
+    }
+    window.requestAnimationFrame(() =>
+      window.requestAnimationFrame(() => {
+        const panes = [...document.querySelectorAll<HTMLElement>(".session-pane")].filter((item) =>
+          paneMatchesActivity(
+            {
+              agent: item.dataset.agent,
+              sessionId: item.dataset.sessionId,
+              profile: item.dataset.profile,
+            },
+            entry,
+          ),
+        );
+        const pane = panes.find((item) => item.dataset.active === "true") ?? panes[0];
+        if (!pane) return;
+        pane.scrollIntoView({ block: "nearest", inline: "nearest" });
+        pane
+          .querySelector(".native-terminal-surface")
+          ?.dispatchEvent(new Event("aw-show-activity"));
+      }),
+    );
+  }
+
+  const activity = (
+    <ActivityButton
+      onChange={(input) =>
+        api<void>("/api/activity", { method: "PATCH", body: JSON.stringify(input) })
+      }
+      onOpen={(entry) => void openActivity(entry)}
+      sessions={sessions}
+    />
+  );
 
   function closeSplit(): void {
     splitVersion.current++;
@@ -525,10 +569,7 @@ export function App(): React.JSX.Element {
       setError("Open an agent session before choosing a comparison.");
       return;
     }
-    const same = (task: Task | undefined) =>
-      task?.backendId === session.backendId &&
-      (task.agentSessionId ?? task.id) === session.id &&
-      (session.backendId !== "hermes" || task.agentSessionProfile === session.profile);
+    const same = (task: Task | undefined) => taskMatchesSession(task, session);
     if (same(primary)) {
       setError("That session is already open in the primary pane.");
       return;
@@ -640,6 +681,7 @@ export function App(): React.JSX.Element {
           backendId: task.backendId,
           view: "session",
           sessionId: id,
+          profile: task.agentSessionProfile,
           returnView: undefined,
         });
       }
@@ -819,26 +861,32 @@ export function App(): React.JSX.Element {
       )
     : undefined;
   const selectedSession = selectedTask
-    ? sessions.find(
-        (session) =>
-          session.id === selectedTask.agentSessionId || session.taskId === selectedTask.id,
+    ? sessions.find((session) =>
+        sessionMatchesIdentity(
+          session,
+          selectedTask.backendId,
+          selectedTask.agentSessionId ?? selectedTask.id,
+          selectedTask.agentSessionProfile,
+        ),
       )
     : undefined;
-  const taskMatchesRoute = Boolean(
-    sessionId &&
-      selectedTask?.backendId === backendId &&
-      (selectedTask.agentSessionId === sessionId || selectedTask.id === sessionId),
+  const selectedTaskMatchesRoute = Boolean(
+    sessionId && matchesTaskRoute(selectedTask, backendId, sessionId, profile),
   );
-  const activeTask = view !== "session" || taskMatchesRoute ? selectedTask : undefined;
-  const restoringSession = Boolean(view === "session" && sessionId && !taskMatchesRoute && !error);
+  const activeTask = view !== "session" || selectedTaskMatchesRoute ? selectedTask : undefined;
+  const restoringSession = Boolean(
+    view === "session" && sessionId && !selectedTaskMatchesRoute && !error,
+  );
   const notes = <SessionNotesPanel key={selectedTask?.id} onSave={saveNotes} task={selectedTask} />;
   const routeSession =
     catalogLoaded && sessionId
-      ? sessions.find((session) => session.id === sessionId || session.taskId === sessionId)
+      ? sessions.find((session) => sessionMatchesIdentity(session, backendId, sessionId, profile))
       : undefined;
+  const routeTitle =
+    routeSession?.displayName ?? (selectedTaskMatchesRoute ? selectedTask?.title : undefined);
   const tabTitle =
     view === "session"
-      ? (routeSession?.displayName ?? (taskMatchesRoute ? selectedTask?.title : undefined))
+      ? routeTitle
       : { settings: "Settings", graph: "Graph", board: "Board", projects: "Projects" }[view];
 
   useEffect(() => {
@@ -859,6 +907,7 @@ export function App(): React.JSX.Element {
         </button>
       ) : (
         <Sidebar
+          activitySlot={activity}
           backendId={backendId}
           backends={backends}
           creating={creating}
@@ -1239,8 +1288,12 @@ export function App(): React.JSX.Element {
               onRefresh={projectCatalog.refresh}
               sessions={projectCatalog.sessions.filter(
                 (session) =>
-                  session.backendId !== activeTask.backendId ||
-                  (session.id !== activeTask.agentSessionId && session.taskId !== activeTask.id),
+                  !sessionMatchesIdentity(
+                    session,
+                    activeTask.backendId,
+                    activeTask.agentSessionId ?? activeTask.id,
+                    activeTask.agentSessionProfile,
+                  ),
               )}
             />
           </section>

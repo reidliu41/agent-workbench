@@ -19,8 +19,8 @@ that unifies a React 19 + React Compiler, Vite 8, Tailwind CSS v4, and `mad-core
 (`DESIGN.md` v1.0) frontend with a Fastify 5 HTTP/WebSocket gateway and a lazy-loaded
 `node-pty` multiplexer for managing native coding-agent sessions (**Mad Hermes**, Codex CLI,
 Claude Code, OpenCode, and Brainstorm Mix) across **Session**, **Board**, **Graph**,
-**Projects**, and **Settings** views, plus on-demand **Handoffs**, **Captures**, and
-**Notes** panels. Sessions stay attached to their original working directories and native
+**Projects**, and **Settings** views, plus on-demand **Handoffs**, **Captures**, **Notes**,
+and a global **Activity Center**. Sessions stay attached to their original working directories and native
 stores, while every HTTP, WebSocket, terminal, and Git action crosses explicit Bearer-token,
 `Host`/`Origin`, CSP, environment-sanitization, and worktree-containment boundaries.
 
@@ -59,11 +59,12 @@ aw status
 aw stop
 aw start
 aw restart
+aw restart --cold
 aw doctor
 aw --version
 ```
 
-`status` hides the token; `url` deliberately prints private, tokenized access links. `stop` and `restart` affect the whole service, including running session terminals. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
+`status` hides the token; `url` deliberately prints private, tokenized access links. `aw restart` loads the new gateway routes while preserving running CLI and Shell processes, terminal buffers, working directories, drafts, and pending approvals. It verifies the replacement before switching and keeps the old gateway when the new one cannot start. Refresh the browser tab to load a new frontend. `aw stop` and `aw restart --cold` intentionally stop running session terminals. The first restart of a service created before the session host must use `--cold`. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
 
 Foreground mode, for any platform or a host without `systemd --user`:
 
@@ -139,10 +140,10 @@ _All screenshots above are captured against synthetic temporary fixtures (`herme
 
 | Area | Current status |
 |---|---|
-| Upstream base | Fork of [`reidliu41/agent-workbench`](https://github.com/reidliu41/agent-workbench) (`@agent-workbench/cli@0.3.4`), incorporating upstream `v0.3.4` features (OpenCode native sessions, Native Skill Library, Saved Shell Commands, Favorite Folders, live session activity, Handoffs, Captures, Notes, Backups, Projects, split panes) plus native **Mad Hermes** fleet support, the `mad-core-ux` `DESIGN.md` v1.0 redesign, and security hardening. |
+| Upstream base | Fork of [`reidliu41/agent-workbench`](https://github.com/reidliu41/agent-workbench) (`@agent-workbench/cli@0.3.4`), incorporating upstream features (OpenCode native sessions, Native Skill Library, Saved Shell Commands, Favorite Folders, live session activity, global Activity Center, session-preserving gateway reload, Handoffs, Captures, Notes, Backups, Projects, split panes) plus native **Mad Hermes** fleet support, the `mad-core-ux` `DESIGN.md` v1.0 redesign, and security hardening. |
 | Monorepo workspaces | 6 npm workspaces (`apps/cli`, `apps/server`, `apps/web`, `packages/protocol`, `packages/core`, `packages/adapters`) on Node.js `>=20.19.0` and TypeScript `5.8`. |
 | Design system | `13` active `@madronis/*` packages vendored under `apps/web/vendor/` from `16` entries in `apps/web/vendor/MANIFEST.json` (`DESIGN.md` v1.0 Cyber Obsidian `#0E091C`, Pure White `#FFFFFF`, Madronis Purple `#6C5CE7`, canonical emblem, `SHA-256` and `SHA-512` metadata). `npm run check:vendor` verifies the `SHA-256` digests of all present tarballs. |
-| Frontend quality | Biome `2.6.7` (`86` files checked, `0` errors / `0` warnings) and Vitest `5.1.1` + `axe-core` (`8` test files, `62` passing tests). |
+| Frontend quality | Biome `2.6.7` (`89` files checked, `0` errors / `0` warnings) and Vitest `5.1.1` + `axe-core` (`9` test files, `67` passing tests). |
 | Smoke & security coverage | `20` smoke scripts (`smoke` plus `19` `smoke:*` scripts) in `package.json`, including `smoke:hermes`, `smoke:security`, `smoke:cli`, `smoke:native`, `smoke:claude`, `smoke:opencode`, `smoke:handoffs`, `smoke:handoffs:claude`, `smoke:graph`, `smoke:skills`, `smoke:prompts`, `smoke:clipboard`, `smoke:links`, `smoke:directories`, `smoke:questions`, `smoke:activity`, and `smoke:shell-commands`. |
 | Packaging hygiene | `prepack` / `npm run check:package` (`scripts/check-package-contents.mjs`) enforces an explicit allowlist of public release files plus hashed Vite asset patterns, rejecting unexpected or missing files. Auto-generated [`THIRD_PARTY_NOTICES.txt`](THIRD_PARTY_NOTICES.txt) is bundled. |
 | Repository screenshots | Updated `DESIGN.md` v1.0 mosaic and preview PNGs under `docs/assets/` showcase the native Mad Hermes fleet in both Cyber Obsidian dark and Pure White light themes. |
@@ -237,6 +238,7 @@ flowchart LR
 | Capability area | Components | Highlights |
 |---|---|---|
 | **Native coding-agent sessions** | **Mad Hermes**, Codex CLI, Claude Code, OpenCode, Brainstorm Mix | Mad Hermes discovers read-only SQLite session catalogs across default and named profiles (`HERMES_HOME`, `HERMES_CLI_COMMAND`), supports native personal/project skills, and detects self-evolution capability; OpenCode, Claude Code, and Codex CLI likewise resume by native ID and original `cwd`. |
+| **Global Activity Center** | Bell, filters, read state and per-session mute | Tracks working, approval, input, finished and failed turns across Codex (managed and external), Claude Code, OpenCode, profile-scoped Mad Hermes, and the local Brainstorm Mix session runner. Upstream `MixRooms` P2P lifecycle hooks are intentionally omitted, so no peer-to-peer listener, proxy, or exposure path is added. Live decisions stay in memory; the private bounded journal stores titles, IDs, timestamps, read state and mute choices only. |
 | **Session Board & Stacks** | 3-column To do / Doing / Done Kanban | Reusable tags, pins, custom names/icons, independent expand/collapse controls, and native session timestamps. |
 | **Dependency Graph & Handoffs** | Pan / Fit / Auto layout, Review and Auto handoff modes | Saved negative and positive node coordinates, editable message instructions, handoff history, and native receipt tracking. |
 | **Terminal & Independent Shell** | `xterm.js 6` plus headless serialization | Lazy PTY attach, Select commands to editable Run in Shell preview with empty-prompt readiness check, independent 80%-200% zoom, and hyperlink preview popover. |
@@ -244,13 +246,22 @@ flowchart LR
 | **Input & Accessibility** | Dictation/IME unified composition pipeline | `&inputDebug=1` privacy-safe Input trace, OSC 52 browser clipboard forwarding, and `axe-core` verified dialogs with focus restoration. |
 | **Dual-mode `mad-core-ux` UI** | Dark / Light / System themes | High-Contrast and Density tokens, `Ctrl/Cmd+K` Command Palette, and a hover/keyboard themed Agent Picker. |
 
+<details>
+<summary>Activity Center across agents</summary>
+
+The bell in the sidebar shows live turns and unread results across Codex, Claude Code, OpenCode, Mad Hermes, and local Brainstorm Mix sessions. Hermes profiles remain distinct even when two profiles reuse a native session ID. Upstream `MixRooms` P2P rooms are intentionally omitted, so no peer-to-peer lifecycle, listener, or proxy is exposed. **Needs you** keeps approval and input decisions visible without answering them. **Working** follows managed PTYs, plus listed Codex conversations resumed in another terminal when the local turn index is available. A nonzero unexpected CLI exit is **Failed**; an idle indicator alone is never treated as success.
+
+Activity reuses the existing authenticated WebSocket. The list is sent only while the panel is open, unchanged polls produce no frames, and terminal output is never retained. **Mark all read** affects finished and failed history only. Per-session mute silences both bell indicators without changing CLI approvals. The last 100 results, read state, and mute choices are shared by browsers using that gateway. The private journal beside the store is bounded and metadata-only.
+
+</details>
+
 ## Workspace package map
 
 | Workspace | Purpose | Key guarantees |
 |---|---|---|
-| `apps/cli` | `serve`, `start`, `stop`, `restart`, `status`, `doctor`, and systemd user-service controls | Refuses unit overwrite and configuration symlinks; keeps service credentials owner-only. |
-| `apps/server` | Fastify 5 HTTP/WebSocket gateway, PTYs, terminal snapshots, handoffs | Token auth, `Host`/`Origin` checks, hardened headers, bounded WS payloads. |
-| `apps/web` | React 19 frontend: Session, Board, Graph, Settings, Handoffs | React Compiler, Tailwind v4, `mad-core-ux`, Biome and Vitest coverage. |
+| `apps/cli` | `serve`, `start`, `stop`, `restart`, `restart --cold`, `status`, `doctor`, and systemd user-service controls | Refuses unit overwrite and configuration symlinks; keeps service credentials owner-only; validates live replacements and rolls back failed binds. |
+| `apps/server` | Fastify 5 HTTP/WebSocket gateway, PTYs, terminal snapshots, handoffs, Activity Center | Token auth, `Host`/`Origin` checks, hardened headers, bounded WS payloads, private metadata-only activity state. |
+| `apps/web` | React 19 frontend: Session, Board, Graph, Settings, Handoffs, Activity Center | React Compiler, Tailwind v4, `mad-core-ux`, Biome and Vitest coverage. |
 | `apps/web/vendor/` | Vendored `@madronis/*` design-system tarballs | `16` manifest entries record `SHA-256` and `SHA-512` metadata; the `13` active tarballs are installed by `apps/web/package.json`, and their `SHA-256` digests are checked by `npm run check:vendor`. |
 | `packages/protocol` | Shared request, response, and event types | Single typed contract between web and gateway. |
 | `packages/core` | Orchestrator, local store, Git client, security helpers | Atomic private writes, sanitized child env, worktree containment, redacted output. |
@@ -325,7 +336,7 @@ Terminal input reconciles composition and browser text edits through one path, p
 
 For intermittent input issues, append `&inputDebug=1` to a tokenized session URL to enable an in-memory **Input trace** of event types, text lengths, and focus state. Reports exclude input text, audio, printable key characters, URLs, tokens, and session IDs; they are not saved to browser storage or sent to the server. Remove the parameter to disable tracing.
 
-Codex copies are forwarded to the attached browser over the terminal clipboard protocol, including when the server has its own desktop clipboard. Its PTY receives a remote-terminal hint and does not inherit an enclosing tmux/screen identity. This startup change requires a gateway update and a newly started Codex PTY; a gateway restart stops running terminals.
+Codex copies are forwarded to the attached browser over the terminal clipboard protocol, including when the server has its own desktop clipboard. Its PTY receives a remote-terminal hint and does not inherit an enclosing tmux/screen identity. This startup change applies to newly started Codex PTYs. A live `aw restart` preserves existing PTYs; use `aw restart --cold` only when a full process restart is acceptable.
 
 </details>
 
@@ -367,6 +378,8 @@ Smoke checks use temporary mock CLIs, fictional profiles, and temporary director
 - **DNS-rebinding and CSWSH defense.** When bound to loopback (`127.0.0.1` / `::1`, the default), `isAllowedHost` enforces loopback hostnames (including IPv6 wildcard checks) and `isAllowedOrigin` checks same-host origins (`[::1]`, `:80`/`:443`, case-insensitive) on both HTTP and WebSocket upgrades; binding all interfaces (`0.0.0.0` / `::`) or explicitly opting into remote origins widens accepted hosts while keeping constant-time Bearer token auth enforced.
 - **Hardened headers and asset containment.** Responses set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a strict `Content-Security-Policy` with `script-src 'self'` and `frame-ancestors 'none'`; `/files/raw` is sandboxed and `/assets/*` resolves through realpath containment.
 - **Bounded WebSocket and terminal lifecycle.** The gateway uses `maxPayload: 256 KiB`, `perMessageDeflate: false`, bounded session file reads, lazy-loaded `node-pty`, and a hardened `TerminalManager` lifecycle.
+- **Private, bounded Activity Center state.** The activity journal is owner-only `0600`, opened with `O_NOFOLLOW`, capped at 1 MiB, and validated on load. Activity actions require Bearer auth, strict UUIDs and no unknown fields. Only titles, session IDs, profiles, timestamps and read/mute flags are persisted; commands, prompts and terminal output are never retained. External Codex turn metadata is read only from the status columns of a regular, non-symlinked `thread_history_1.sqlite` and its companions.
+- **Owner-only live restart rendezvous.** `aw restart` uses a private `0700` local directory, validates the requesting PID, accepts no executable path or network request, and rolls environment settings back when a replacement gateway fails to bind.
 - **Sanitized child processes and Git safety.** `sanitizedChildEnv` strips `AGENT_WORKBENCH_TOKEN` from spawned children; `GitClient` rejects option injection, enforces timeouts and buffers, and redacts credentials; realpath worktree containment is enforced by `isInsideDirectory`, and private `0700`/`0600` temp dirs hold Gemini ACP data.
 - **Crash-durable local store and redacted telemetry.** `~/.agent-workbench/store.json` uses atomic `0700`/`0600` writes, persisted session IDs are re-validated, logger output redacts tokens, systemd units refuse overwrite or symlink following, and the opt-in `&inputDebug=1` trace excludes text, tokens, and URLs.
 - **Supply-chain and package verification.** `npm run check:vendor` verifies `SHA-256` digests for all present vendored `@madronis/*` tarballs in `apps/web/vendor/MANIFEST.json` (at least `13` required, absent manifest entries skipped); `prepack` / `npm run check:package` enforce an allowlist of `22` fixed public file paths plus the two hashed asset patterns. There is no `preinstall` hook, so run `npm run check:vendor` explicitly before or after installing.
@@ -377,8 +390,8 @@ Smoke checks use temporary mock CLIs, fictional profiles, and temporary director
 - **Local code-execution surface, not a sandbox or multi-user SaaS.** There is no multi-user RBAC; do not expose it directly to the public internet. Keep tokenized URLs private and prefer SSH port forwarding for remote access.
 - **Coding-agent CLIs are separate.** Codex CLI, Claude Code, OpenCode, and other agents are installed and authenticated independently and are not bundled with Mad Fleet View.
 - **Hidden legacy backends.** Gemini, Qwen, and GitHub Copilot entries are hidden in the default Agent Picker while their adapters and saved data remain intact.
-- **Platform service controls.** `aw start`/`stop`/`restart` manage a Linux `systemd` user service; use foreground `aw serve` on macOS, Windows, or hosts without `systemd --user`.
-- **Volatile terminal screen buffers.** Live screen snapshots live in gateway memory; after a gateway restart, selecting a session resumes it cleanly through its native CLI.
+- **Platform service controls.** `aw start`/`stop`/`restart` manage a Linux `systemd` user service; live `restart` keeps the session host, while `stop` and `restart --cold` replace it. Use foreground `aw serve` on macOS, Windows, or hosts without `systemd --user`.
+- **Volatile terminal screen buffers.** Live screen snapshots live in gateway memory. A live restart keeps them in the same session host; after a cold restart, selecting a session resumes it cleanly through its native CLI.
 
 ## Documentation map
 

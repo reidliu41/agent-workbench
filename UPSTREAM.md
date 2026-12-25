@@ -4,11 +4,11 @@
 
 - Upstream: `reidliu41/agent-workbench`
 - Branch: `main`
-- Synced commit: `843c3f52d95006b8202f320d14cbd5540f5bb847`
-- Reviewed range: `2da5ca4..843c3f5`
-- Madronis baseline: `0b8d59936525b0e22c679ba9c72d6a5aa9cbe7de`
+- Synced commit: `6c32a113e1c5139f2e278b604c61cfacc3502e7f`
+- Reviewed range: `843c3f5..6c32a11`
+- Madronis integration baseline: `2977898`
 
-The port retains the Madronis `mad-core-ux` React 19 and Tailwind v4 purple theme, the native Mad Hermes adapter, sessions, profiles, skills and UI, and the existing gateway authentication and path hardening. All additions use TypeScript or React and existing dependencies.
+The port retains the Madronis `mad-core-ux` React 19 and Tailwind v4 purple theme, the native Mad Hermes adapter, sessions, profiles, skills and UI, and the existing gateway authentication and path hardening. Activity Center tracks managed and external Codex, Claude Code, OpenCode, and profile-scoped Mad Hermes sessions, and follows the local Brainstorm Mix session runner. Upstream `MixRooms` P2P rooms and their lifecycle hooks are intentionally omitted with `fa333ad`. The managed gateway preserves the session host across live restarts and requires an explicit cold restart for legacy services. All additions use TypeScript or React and existing dependencies.
 
 ## Commit-by-commit disposition
 
@@ -27,16 +27,20 @@ The port retains the Madronis `mad-core-ux` React 19 and Tailwind v4 purple them
 | `be35b3a` | Local backups and new-session board options | Ported. To-do placement follows newer activity while preserving deliberate ordering; new sessions can select a lane. Backup export is bounded JSON with recursive credential redaction, private file permissions and no cookie/token download flow. The upstream archive dependency and out-of-scope browser/Learn/P2P payloads are not introduced. |
 | `65eed8c` | Create missing directories during new-session launch | Ported with fail-closed validation: absolute paths only, no null/control bytes, no `..`, bounded total and missing depth, one-directory-at-a-time creation, and rejection of symbolic-link or non-directory components. Browsing a missing path never creates it. |
 | `843c3f5` | Projects view, cross-agent grouping and split-pane refinements | Ported. Normalized `cwd` grouping spans Claude, Codex, OpenCode and Mad Hermes, including profile-aware session identity, with `mad-core-ux` styling and split comparison actions. |
+| `6c32a11` | Global Activity Center and session-preserving gateway reload | Ported. Adds Bearer-authenticated read/mute updates, a bounded private activity journal, managed PTY and external Codex turn tracking, and profile-scoped Hermes entries. Activity Center tracks Codex (managed and external), Claude Code, OpenCode, and Mad Hermes (profile-scoped), plus the local Brainstorm Mix session runner. Upstream `MixRooms` P2P lifecycle hooks are intentionally omitted alongside `fa333ad`; no P2P listener, proxy, or exposure path is added. Codex turn metadata is read from the local SQLite index without transcripts or commands. The managed gateway stages a replacement router, preserves existing PTYs and WebSockets, closes every previous listener when the address changes, and rolls back on failed binding. Restart requests use a private owner-only rendezvous with no network route or executable input. |
 
 ## Security boundaries
 
-- The existing `/api/*` Bearer middleware covers captures, notes and backups. Public health output does not disclose storage paths.
+- The existing `/api/*` Bearer middleware covers activity, captures, notes and backups. Activity actions accept only strict UUIDs and reject unknown fields. Public health output does not disclose storage paths.
+- Activity entries project only title, backend, profile, native session ID, timestamp, state and read/mute flags. Commands, prompts, paths and terminal output are never stored. Persisted state is capped at 100 history rows and 1 MiB, opened with `O_NOFOLLOW`, validated on load and written with `0600`.
+- Codex external activity reads only bounded turn status columns from `thread_history_1.sqlite` in read-only mode. It refuses symlinked directories, index files, and companion files, never reads transcript text, never launches a CLI and ignores unknown session IDs.
 - Capture artifacts are indexed by opaque UUID, scoped by validated backend and native session identity, kept below the configured capture root, and limited per artifact and by aggregate quota. Symlinked or hard-linked media and directories are rejected.
 - Notes use backend-derived IDs and a private notes root. Clients cannot supply filesystem paths, raw note content is bounded to 8 MiB, and saves are revision checked.
 - Backups read only the configured Workbench state file, apply recursive credential redaction, reject linked inputs and destinations, and write private output through an exclusive descriptor. No arbitrary source path is accepted from the browser.
 - New-session creation creates directories only on an explicit new-session request. Existing-session opens and missing-directory browsing do not gain write privileges.
+- Live restart uses an argv-free local file rendezvous under a `0700` owner-only directory. The managed process validates the requesting PID, preserves the saved token, stages and authenticates the replacement before switching, and restores the environment file if the new listener fails. No shell interpolation or token logging is introduced.
 - No package manifest or lockfile dependency was added.
 
-## Host verification gates
+## Verification gates
 
-The container is intentionally not used for dependency, build, lint or test execution. The host should run the repository build, type checks, Biome checks and Vitest suite, followed by `smoke:hermes` and `smoke:security`. The added coverage is in `apps/web/src/testing/upstream-sync-security.test.ts`.
+Verified against full workspace typecheck, Biome lint, vendored package integrity check, Vitest unit suite, packaged CLI artifact check, `smoke:activity`, `smoke:security`, `smoke:hermes`, `smoke:cli`, and `smoke:shell-commands`. The added backend coverage lives in `scripts/activity-smoke.mjs`, with authentication, schema strictness, and rollback checks in `scripts/security-hardening-smoke.mjs` and `scripts/cli-smoke.mjs`.

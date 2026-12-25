@@ -7,6 +7,7 @@ export interface WorkspaceRoute {
   backendId: string;
   view: WorkspaceView;
   sessionId?: string;
+  profile?: string;
   stackId?: string;
   tags: string[];
   returnView?: WorkspaceView;
@@ -75,6 +76,7 @@ function readRoute(): WorkspaceRoute {
         ? view
         : "session",
     sessionId: params.get("session") || undefined,
+    profile: params.get("profile") || undefined,
     stackId: params.get("stack") || undefined,
     tags: [...new Set((params.get("tags") ?? "").split(",").filter(Boolean).slice(0, 100))],
     returnView:
@@ -92,6 +94,7 @@ function routeUrl(route: WorkspaceRoute): URL {
   const values = {
     view: route.view === "session" ? undefined : route.view,
     session: route.sessionId,
+    profile: route.profile,
     stack: route.stackId,
     tags: route.tags.join(",") || undefined,
     returnView: route.view === "board" || route.view === "graph" ? route.returnView : undefined,

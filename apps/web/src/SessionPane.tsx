@@ -24,6 +24,9 @@ export function SessionPane({
       aria-label={`Session pane: ${task.title}`}
       className="session-pane"
       data-active={active}
+      data-agent={task.backendId}
+      data-profile={task.agentSessionProfile ?? ""}
+      data-session-id={task.agentSessionId ?? task.id}
       onFocusCapture={() => {
         if (split && !active) onFocus();
       }}

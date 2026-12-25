@@ -144,6 +144,7 @@ codex-state.json.*
 *.pid
 *.pid.lock
 gateway-service.lock
+gateway-reload/
 *.sock
 
 # Local backups and temporary output may contain copied session data or secrets.
@@ -277,3 +278,8 @@ Desktop.ini
 venv/
 __pycache__/
 *.py[cod]
+
+# Private Activity history, mute settings, temporary writes and saved copies.
+*.activity.json
+*.activity.json.*
+aw-activity-center-*.png

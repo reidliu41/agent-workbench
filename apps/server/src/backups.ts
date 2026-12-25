@@ -6,11 +6,11 @@ import { createBackup } from "@agent-workbench/core";
 
 const agents = new Set(["codex", "claude", "opencode", "hermes", "brainstorm-mix", "gemini", "gemini-acp", "qwen", "copilot", "generic-pty"]);
 
-export function registerBackups(app: FastifyInstance, store: string): void {
-  let writing = false;
-  app.addHook("onClose", async () => {
-    writing = false;
-  });
+export interface BackupState {
+  busy: boolean;
+}
+
+export function registerBackups(app: FastifyInstance, store: string, state: BackupState): void {
   app.post<{ Params: { agent: string } }>("/api/backups/:agent", {
     bodyLimit: 1024,
   }, async (request, reply) => {
@@ -21,13 +21,13 @@ export function registerBackups(app: FastifyInstance, store: string): void {
         statusCode: 400,
       });
     }
-    if (writing) {
+    if (state.busy) {
       throw Object.assign(new Error("A backup is already in progress."), {
         code: "BACKUP_ERROR",
         statusCode: 409,
       });
     }
-    writing = true;
+    state.busy = true;
     let directory: string | undefined;
     try {
       directory = await mkdtemp(join(tmpdir(), "aw-backup-"));
@@ -40,7 +40,7 @@ export function registerBackups(app: FastifyInstance, store: string): void {
       reply.header("x-backup-redactions", String(result.redactions));
       return reply.type("application/json").send(content);
     } finally {
-      writing = false;
+      state.busy = false;
       if (directory) await rm(directory, { recursive: true, force: true });
     }
   });

@@ -821,6 +821,31 @@ async function main() {
     const connectSrc = csp.split(";").map((directive) => directive.trim()).find((directive) => directive.startsWith("connect-src"));
     assert.equal(connectSrc, "connect-src 'self' ws: wss:", "CSP must not permit arbitrary HTTP(S) connections");
 
+    const activityUnauthenticated = await fetch(`http://127.0.0.1:${port}/api/activity`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "readAll" }),
+    });
+    assert.equal(activityUnauthenticated.status, 401, "Activity state must require the Bearer token");
+    const activityInvalid = await fetch(`http://127.0.0.1:${port}/api/activity`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: "read", id: "../../other" }),
+    });
+    assert.equal(activityInvalid.status, 400, "Activity actions must use a strict UUID");
+    const activityInvalidExtra = await fetch(`http://127.0.0.1:${port}/api/activity`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: "readAll", path: "/etc/passwd" }),
+    });
+    assert.equal(activityInvalidExtra.status, 400, "Activity actions must reject unknown fields");
+    const activityReadAll = await fetch(`http://127.0.0.1:${port}/api/activity`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: "readAll" }),
+    });
+    assert.equal(activityReadAll.status, 200);
+
     // F-14: prototype keys and JSON null bodies are data, never inherited objects or 500s.
     const prototypeEvents = await fetch(`http://127.0.0.1:${port}/api/tasks/constructor/events`, {
       headers: { authorization: `Bearer ${token}` },

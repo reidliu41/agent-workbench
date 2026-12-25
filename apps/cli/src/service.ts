@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, watch } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,7 +12,7 @@ const exec = promisify(execFile);
 const unitName = "agent-workbench.service";
 const marker = "# Managed by Agent Workbench";
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-export interface ServiceOptions { host?: string; port?: number }
+export interface ServiceOptions { host?: string; port?: number; cold?: boolean }
 export interface ServiceStatus { state: string; substate: string; pid: number; installed: boolean; host: string; port: number }
 
 // Background management delegates process ownership to the user's service
@@ -20,6 +20,7 @@ export interface ServiceStatus { state: string; substate: string; pid: number; i
 export class WorkbenchService {
   private readonly directory = join(homedir(), ".agent-workbench");
   private readonly envPath = join(this.directory, "gateway-service.env");
+  private readonly control = join(this.directory, "gateway-reload");
   private readonly unitPath = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", unitName);
   constructor(private readonly entry: string) {}
 
@@ -60,10 +61,114 @@ export class WorkbenchService {
   async restart(options: ServiceOptions = {}): Promise<ServiceStatus> {
     return this.lock(async () => {
       const current = await this.status();
+      if (!options.cold && (current.state === "active" || current.state === "activating")) {
+        if (current.pid <= 0) throw new Error("The Workbench service has no live main process. Run aw restart --cold.");
+        const unit = await this.unit();
+        if (!this.isManagedUnit(unit)) {
+          throw new Error("This running service cannot preserve sessions yet. Once its CLI and Shell work can stop, run aw restart --cold once to enable session-preserving restarts.");
+        }
+        const previous = await this.readOwned(this.envPath, true);
+        try {
+          await this.prepare(options, current);
+          await this.requestReload(current.pid);
+        } catch (error) {
+          await this.atomicWrite(this.envPath, previous, 0o600);
+          throw error;
+        }
+        // Do not use started(): its failure path stops the entire service.
+        return this.waitFor("active");
+      }
       await this.prepare(options, current);
       await this.systemctl(["restart", unitName]);
       return this.started();
     });
+  }
+
+  // Local, owner-only rendezvous. There is no restart route on the network.
+  // A new request cannot target a later process or supply an executable path.
+  private async controlDirectory(): Promise<void> {
+    await mkdir(this.control, { recursive: true, mode: 0o700 });
+    const info = await lstat(this.control);
+    const uid = process.getuid?.();
+    if (!info.isDirectory() || (uid !== undefined && info.uid !== uid) || (info.mode & 0o077)) {
+      throw new Error("Workbench needs a private service control directory.");
+    }
+  }
+
+  private async requestReload(pid: number): Promise<void> {
+    if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("The Workbench service has no live main process.");
+    await this.controlDirectory();
+    const id = randomUUID();
+    const request = join(this.control, "request");
+    const result = join(this.control, "result");
+    await this.atomicWrite(request, JSON.stringify({ id, pid }), 0o600);
+    try {
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        const reply = await this.readOwned(result, true);
+        if (reply === id + ":ok") return;
+        if (reply === id + ":error") throw new Error("The new gateway could not start. The previous gateway and its sessions are still running. Check the build and bind address.");
+        await pause(100);
+      }
+      throw new Error("Gateway restart was not confirmed. No processes were stopped. Check aw status.");
+    } finally {
+      await unlink(request).catch(() => undefined);
+      await unlink(result).catch(() => undefined);
+    }
+  }
+
+  async watchRestarts(
+    reload: (host: string, port: number, current: () => Promise<boolean>) => Promise<void>,
+  ) {
+    await this.controlDirectory();
+    const request = join(this.control, "request");
+    let last = "";
+    const handle = async () => {
+      const data = await this.readOwned(request, true);
+      if (!data || data === last) return;
+      let input: { id?: unknown; pid?: unknown };
+      try {
+        input = JSON.parse(data) as { id?: unknown; pid?: unknown };
+      } catch {
+        return;
+      }
+      if (typeof input.id !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.id) ||
+          input.pid !== process.pid) return;
+      const id = input.id;
+      last = data;
+      const current = async () => {
+        try {
+          return (await this.readOwned(request, true)) === data;
+        } catch {
+          return false;
+        }
+      };
+      let outcome = "error";
+      try {
+        const env = await this.environment();
+        if (env.AGENT_WORKBENCH_TOKEN !== process.env.AGENT_WORKBENCH_TOKEN) {
+          throw new Error("Token change requires a cold restart.");
+        }
+        if (!env.AGENT_WORKBENCH_HOST) throw new Error("The service has no saved bind address.");
+        await reload(env.AGENT_WORKBENCH_HOST, servicePort(env.AGENT_WORKBENCH_PORT ?? "3030"), current);
+        outcome = "ok";
+      } catch {
+        console.error("Workbench could not activate the new gateway. Existing sessions were kept.");
+      }
+      if (await current()) await this.atomicWrite(join(this.control, "result"), id + ":" + outcome, 0o600);
+    };
+    let pending = Promise.resolve();
+    const watcher = watch(this.control, { persistent: false }, (_, file) => {
+      if (file === "request") pending = pending.then(handle).catch(() => console.error("Could not process the local gateway restart request."));
+    });
+    watcher.on("error", () => watcher.close());
+    try {
+      // Avoid a startup race when a request arrived before the watcher opened.
+      await handle();
+    } catch {
+      // A stale request is ignored. The next owned request can still proceed.
+    }
+    return watcher;
   }
 
   async urls(): Promise<string[]> {
@@ -93,6 +198,11 @@ export class WorkbenchService {
     const environmentFiles = [...content.matchAll(/^EnvironmentFile=(.+)$/gm)].map((match) => match[1]!.trim());
     if (environmentFiles.some((file) => file !== this.envPath && file !== quoteUnit(this.envPath))) throw new Error("This service uses a custom EnvironmentFile. Keep managing it with systemctl or migrate its settings explicitly.");
     return content;
+  }
+
+  private isManagedUnit(content: string): boolean {
+    const expected = `${quoteUnit(this.entry, true)} serve --managed`;
+    return content.split("\n").some((line) => line.startsWith("ExecStart=") && line.endsWith(expected));
   }
 
   private async environment(): Promise<Record<string, string>> {
@@ -137,14 +247,14 @@ export class WorkbenchService {
     if (!host || !/^[A-Za-z0-9_.:[\]-]+$/.test(host)) throw new Error("Choose a valid host address without whitespace or control characters.");
     const port = servicePort(options.port ?? (previous.installed ? previous.port : process.env.AGENT_WORKBENCH_PORT ?? previous.port));
     const env = await this.environment();
-    for (const key of ["PATH", "SHELL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_COMMAND", "CODEX_CLI_COMMAND", "CLAUDE_CODE_COMMAND", "QWEN_CODE_COMMAND", "COPILOT_CLI_COMMAND", ...Object.keys(process.env).filter((key) => /^AGENT_WORKBENCH_[A-Za-z0-9_]+$/.test(key))]) {
+    for (const key of ["PATH", "SHELL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_COMMAND", "CODEX_CLI_COMMAND", "CLAUDE_CODE_COMMAND", "OPENCODE_CLI_COMMAND", "OPENCODE_CONFIG_DIR", "OPENCODE_DB", "HERMES_CLI_COMMAND", "HERMES_HOME", "QWEN_CODE_COMMAND", "COPILOT_CLI_COMMAND", ...Object.keys(process.env).filter((key) => /^AGENT_WORKBENCH_[A-Za-z0-9_]+$/.test(key))]) {
       if (env[key] === undefined && process.env[key] !== undefined) env[key] = process.env[key]!;
     }
     env.AGENT_WORKBENCH_TOKEN ||= createLocalToken();
     env.AGENT_WORKBENCH_HOST = host;
     env.AGENT_WORKBENCH_PORT = String(port);
     const content = await this.unit();
-    const execLine = `ExecStart=${quoteUnit(process.execPath, true)} ${quoteUnit(this.entry, true)} serve`;
+    const execLine = `ExecStart=${quoteUnit(process.execPath, true)} ${quoteUnit(this.entry, true)} serve --managed`;
     let unit: string;
     if (content) {
       unit = content.replace(/^ExecStart=.*$/m, execLine);

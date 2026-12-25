@@ -13,6 +13,7 @@ import { SessionTimestamp } from "../SessionTimestamp";
 import type { WorkspaceView } from "../useWorkspaceNavigation";
 
 export interface SidebarProps {
+  activitySlot?: React.ReactNode;
   backendId: string;
   backends: BackendStatus[];
   creating: boolean;
@@ -39,6 +40,7 @@ export interface SidebarProps {
 }
 
 export function Sidebar({
+  activitySlot,
   backendId,
   backends,
   creating,
@@ -75,6 +77,7 @@ export function Sidebar({
               Agent <span>Workbench</span>
             </h1>
             <div className="flex items-center gap-1">
+              {activitySlot}
               <button
                 aria-label="Open command palette"
                 className="secondary compact-button"

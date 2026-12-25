@@ -174,7 +174,7 @@ The session catalog reads only native metadata from `HERMES_HOME/state.db`, defa
 
 Each SQLite connection uses read-only mode, `fileMustExist`, and a 100 ms busy timeout. Queries select only allowlisted metadata columns and use `LIMIT 500`. Workbench does not read transcript bodies, provider settings, credentials, or tool payloads during discovery. Native deletion requires exact session confirmation and runs through the Mad Hermes CLI rather than modifying SQLite directly.
 
-Native skills are discovered from `HERMES_HOME/skills` and the workspace `.hermes/skills` directory. Skill paths use the same realpath containment, regular-file checks, and symbolic-link refusal as the other native skill libraries. Mad Hermes also appears in agent selection, Board, Graph, native session activity, settings, and doctor checks.
+Native skills are discovered from `HERMES_HOME/skills` and the workspace `.hermes/skills` directory. Skill paths use the same realpath containment, regular-file checks, and symbolic-link refusal as the other native skill libraries. Mad Hermes also appears in agent selection, Board, Graph, native session activity, the global Activity Center with profile-scoped identity, settings, and doctor checks.
 
 Run the deterministic integration smoke with:
 

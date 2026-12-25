@@ -714,8 +714,16 @@ export function useTerminalSession({
         send("stop");
       },
     };
+    // Reveal existing local scrollback without typing or sending keys to the CLI.
+    const revealActivity = () => {
+      wheel.reset();
+      terminal.scrollToBottom();
+      if (!window.matchMedia("(max-width: 720px)").matches) terminal.focus();
+    };
+    if (channel === "terminal") container.addEventListener("aw-show-activity", revealActivity);
     connect();
     return () => {
+      container.removeEventListener("aw-show-activity", revealActivity);
       cancelLinkRequest();
       cancelNavigation(true);
       disposed = true;

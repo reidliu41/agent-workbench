@@ -4,7 +4,7 @@ import { Check, ChevronDown } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-const agents = [
+export const agents = [
   { id: "codex", name: "Codex CLI" },
   { id: "claude", name: "Claude Code" },
   { id: "opencode", name: "OpenCode" },

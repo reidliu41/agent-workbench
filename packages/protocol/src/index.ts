@@ -954,6 +954,31 @@ export interface SessionActivity {
   taskId: string;
 }
 
+export type ActivityState = "working" | "approval" | "input" | "finished" | "failed";
+export interface ActivityEntry {
+  id: string;
+  backendId: SessionActivity["backendId"] | "brainstorm-mix";
+  sessionId: string;
+  profile?: string;
+  title: string;
+  state: ActivityState;
+  at: string;
+  read: boolean;
+  muted: boolean;
+}
+
+export type ActivityAction =
+  | { action: "readAll" }
+  | { action: "read" | "unread" | "mute" | "unmute"; id: string };
+
+export interface ActivityUpdate {
+  unread: number;
+  working?: number;
+  reset?: boolean;
+  entries?: ActivityEntry[];
+  removed?: string[];
+}
+
 export interface ServerMessage {
   type:
     | "event"
@@ -964,6 +989,7 @@ export interface ServerMessage {
     | "shell.output"
     | "shell.status"
     | "session.activity"
+    | "activity.center"
     | "capture.ready"
     | "error";
   error?: string;
@@ -974,6 +1000,7 @@ export interface ServerMessage {
   terminal?: TerminalStatusMessage;
   data?: string;
   activity?: SessionActivity[];
+  center?: ActivityUpdate;
 }
 
 export interface ClientMessage {
@@ -995,6 +1022,7 @@ export interface ClientMessage {
     | "shell.stop";
   taskId?: string;
   backendId?: string;
+  center?: "badge" | "open";
   approvalId?: string;
   decision?: ApprovalDecision;
   command?: string;

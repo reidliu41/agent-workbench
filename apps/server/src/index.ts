@@ -31,18 +31,21 @@ import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectio
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
-import { registerBackups } from "./backups.js";
+import { registerBackups, type BackupState } from "./backups.js";
 import { registerCaptures } from "./captures.js";
 import { registerStudyNotes } from "./studyNotes.js";
+import { ActivityCenter } from "./activityCenter.js";
 import { AgentActivity } from "./agentActivity.js";
+import { attachBrainstormActivity } from "./brainstormActivity.js";
 import { SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, type DeleteSkillRequest, type SaveSkillRequest } from "@agent-workbench/protocol";
 import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { EventBus, captureTaskScope, GitClient, HERMES_SESSION_ID, hermesSessionResumeArgs, OPENCODE_SESSION_ID, prepareSessionDirectory, validateHermesProfile, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
+import { CodexTurnActivity, EventBus, captureTaskScope, GitClient, HERMES_SESSION_ID, hermesSessionResumeArgs, OPENCODE_SESSION_ID, prepareSessionDirectory, validateHermesProfile, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, HermesTerminalBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
+  ActivityAction,
   ClientMessage,
   SavePromptRequest,
   SaveShellCommandRequest,
@@ -66,6 +69,7 @@ import type {
   ImportNativeCliSessionRequest,
   NativeCliBackendId,
   NativeCliProjectSession,
+  NativeCliSession,
   MoveSessionBoardRequest,
   UpdateSessionCustomizationRequest,
   OpenNativeCliSessionRequest,
@@ -145,14 +149,12 @@ export const workbenchLoggerOptions = {
   },
 };
 
-export async function createWorkbenchServer(options: ServerOptions = {}): Promise<StartedServer> {
-  const host = options.host ?? process.env.AGENT_WORKBENCH_HOST ?? "127.0.0.1";
-  const port = options.port ?? numberFromEnv("AGENT_WORKBENCH_PORT", 3030);
-  const token = options.token ?? process.env.AGENT_WORKBENCH_TOKEN ?? createLocalToken();
-  const storePath = options.storePath ?? process.env.AGENT_WORKBENCH_STORE_PATH;
+// Session state lives for the lifetime of the host. Only the HTTP routes and
+// handlers for newly connected sockets change during a managed restart.
+export async function createSessionHost(options: ServerOptions = {}) {
   const worktreeRoot = options.worktreeRoot ?? process.env.AGENT_WORKBENCH_WORKTREE_ROOT ?? join(homedir(), ".agent-workbench", "worktrees");
   const eventBus = new EventBus();
-  const store = createWorkbenchStore(storePath);
+  const store = createWorkbenchStore(options.storePath ?? process.env.AGENT_WORKBENCH_STORE_PATH);
   const orchestrator = new WorkbenchOrchestrator({
     store,
     git: new GitClient(),
@@ -162,22 +164,95 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   });
   await orchestrator.init();
   const skills = new NativeSkillLibrary(options.skillHome);
-  const terminals = new TerminalManager(orchestrator);
+  const center = new ActivityCenter(store.path + ".activity.json");
+  const terminals = new TerminalManager(orchestrator, center);
   const handoffs = new SessionHandoffs(store, orchestrator, (id) => terminals.ensureClaudeHandoffTarget(id));
-  await handoffs.init();
+  await Promise.all([handoffs.init(), center.init()]);
+  // Brainstorm Mix is the local multi-participant runner. Upstream MixRooms
+  // P2P lifecycle hooks are intentionally absent from this build.
+  const brainstormActivity = attachBrainstormActivity({
+    eventBus,
+    center,
+    listTasks: () => store.listTasks(),
+  });
+  await brainstormActivity.seed();
+  const backups: BackupState = { busy: false };
+  const handoffTimer = setInterval(() => { void handoffs.observeReplies().catch(() => undefined); }, 5000);
+  handoffTimer.unref();
+  let closed = false;
+  return {
+    worktreeRoot,
+    eventBus,
+    store,
+    orchestrator,
+    skills,
+    center,
+    brainstormActivity,
+    terminals,
+    handoffs,
+    backups,
+    async close() {
+      if (closed) return;
+      closed = true;
+      clearInterval(handoffTimer);
+      brainstormActivity.stop();
+      await terminals.close();
+      await center.close();
+    },
+  };
+}
 
+export async function createWorkbenchServer(options: ServerOptions = {}): Promise<StartedServer> {
+  const host = options.host ?? process.env.AGENT_WORKBENCH_HOST ?? "127.0.0.1";
+  const port = options.port ?? numberFromEnv("AGENT_WORKBENCH_PORT", 3030);
+  const token = options.token ?? process.env.AGENT_WORKBENCH_TOKEN ?? createLocalToken();
+  const sessions = await createSessionHost(options);
+  let app: FastifyInstance | undefined;
+  try {
+    const prepared = await prepareGateway(sessions, { ...options, host, port, token }, false);
+    app = prepared.app;
+    app.addHook("onClose", () => sessions.close());
+    prepared.activate();
+    await app.listen({ host, port });
+    const urls = createAccessUrls(host, port, token);
+    return {
+      app,
+      host,
+      port,
+      token,
+      url: urls.network[0] ?? urls.local[0] ?? `http://${formatUrlHost(host)}:${port}/?token=${encodeURIComponent(token)}`,
+      urls,
+    };
+  } catch (error) {
+    await app?.close().catch(() => undefined);
+    await sessions.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function prepareGateway(
+  sessions: Awaited<ReturnType<typeof createSessionHost>>,
+  options: ServerOptions & { host: string; port: number; token: string },
+  managed: boolean,
+) {
+  const { host, port, token } = options;
+  const { worktreeRoot, eventBus, store, orchestrator, skills, center, brainstormActivity, terminals, handoffs, backups } = sessions;
   const loggerEnabled = options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1";
-  const app = Fastify({ logger: loggerEnabled ? workbenchLoggerOptions : false });
+  // Fastify's default AJV `removeAdditional: true` silently strips unknown fields, defeating
+  // every `additionalProperties: false` schema; strict validation must fail closed with 400.
+  const app = Fastify({
+    logger: loggerEnabled ? workbenchLoggerOptions : false,
+    ajv: { customOptions: { removeAdditional: false } },
+  });
   await app.register(websocket, {
     options: {
       maxPayload: 256 * 1024,
       perMessageDeflate: false,
+      // A retired router must never close established terminal and approval sockets.
+      ...(managed ? { clientTracking: false } : {}),
     },
   });
-  app.addHook("onClose", () => terminals.close());
-  const handoffTimer = setInterval(() => { void handoffs.observeReplies().catch(() => undefined); }, 5000);
-  handoffTimer.unref();
-  app.addHook("onClose", async () => { clearInterval(handoffTimer); });
+
 
   app.setErrorHandler((error, request, reply) => {
     const normalized = normalizeApiError(error);
@@ -214,10 +289,27 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, nativeOpenCode: 1, nativeHermes: 1, capture: 1, studyNotes: 1, backups: 1 },
+    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, activityCenter: 1, shellCommands: 1, nativeOpenCode: 1, nativeHermes: 1, capture: 1, studyNotes: 1, backups: 1 },
   }));
 
   app.get("/api/storage/status", async () => store.health());
+
+  app.patch("/api/activity", {
+    bodyLimit: 4096,
+    schema: { body: {
+      type: "object", required: ["action"], additionalProperties: false,
+      properties: {
+        action: { type: "string", enum: ["readAll", "read", "unread", "mute", "unmute"] },
+        id: { type: "string", pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" },
+      },
+    } },
+  }, async (request, reply) => {
+    const input = request.body as ActivityAction;
+    if (input.action !== "readAll" && !input.id) return reply.code(400).send({ message: "Select an activity." });
+    center.apply(input);
+    reply.header("cache-control", "private, no-store");
+    return { ok: true };
+  });
 
   app.get("/api/slash-commands", async (): Promise<SlashCommandInfo[]> => orchestrator.listNativeSlashCommands());
 
@@ -409,6 +501,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const taskIds = (await orchestrator.listTasks()).filter((task) => task.projectId === params.id).map((task) => task.id);
     const result = await orchestrator.deleteProject(params.id);
     for (const taskId of taskIds) {
+      brainstormActivity.forget(taskId);
       terminals.remove(taskId);
     }
     return { ok: true, ...result };
@@ -492,9 +585,9 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (!task) throw new Error("Session not found.");
     return task;
   };
-  terminals.captures = await registerCaptures(app, store.path, skills, skillTask, (item) => terminals.captureReady(item.backend, item.session));
+  const captures = await registerCaptures(app, store.path, skills, skillTask, (item) => terminals.captureReady(item.backend, item.session));
   registerStudyNotes(app, store.path, skillTask);
-  registerBackups(app, store.path);
+  registerBackups(app, store.path, backups);
   app.get("/api/sessions/:id/skills", async (request, reply) => {
     reply.header("cache-control", "no-store");
     return skills.list(await skillTask((request.params as { id: string }).id));
@@ -576,7 +669,10 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     schema: { querystring: { type: "object", properties: { backendId: boardBackendSchema } } },
   }, async (request) => {
     const query = request.query as { backendId?: string; refresh?: string };
-    return orchestrator.listNativeSessions(query.backendId ?? "codex", query.refresh === "1");
+    const backend = query.backendId ?? "codex";
+    const catalog = await orchestrator.listNativeSessions(backend, query.refresh === "1");
+    if (backend === "codex") terminals.observeCodex(catalog.sessions);
+    return catalog;
   });
 
   app.delete("/api/native-sessions/codex/:sessionId", {
@@ -588,7 +684,10 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const { sessionId } = request.params as { sessionId: string };
     const { confirmedSessionId } = request.body as { confirmedSessionId: string };
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
-    return terminals.deleteCodexSession(sessionId);
+    const result = await terminals.deleteCodexSession(sessionId);
+    for (const id of result.deletedSessionIds) terminals.forgetCodex(id);
+    center.remove("codex", result.deletedSessionIds);
+    return result;
   });
 
   app.delete("/api/native-sessions/claude/:sessionId", {
@@ -602,6 +701,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     await terminals.stopClaudeSession(sessionId);
     const result = await orchestrator.deleteNativeClaudeSession(sessionId);
+    center.remove("claude", result.deletedSessionIds);
     for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
@@ -616,6 +716,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     const { confirmedSessionId } = request.body as { confirmedSessionId: string };
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     const result = await orchestrator.deleteNativeOpenCodeSession(sessionId);
+    center.remove("opencode", result.deletedSessionIds);
     for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
@@ -634,6 +735,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     validateHermesProfile(profile);
     const result = await orchestrator.deleteNativeHermesSession(sessionId, profile);
+    center.remove("hermes", result.deletedSessionIds, profile);
     for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
@@ -692,7 +794,12 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
         pinned: { type: "boolean" },
       },
     } },
-  }, async (request) => orchestrator.updateNativeSessionCustomization(request.body as UpdateSessionCustomizationRequest));
+  }, async (request) => {
+    const input = request.body as UpdateSessionCustomizationRequest;
+    const result = await orchestrator.updateNativeSessionCustomization(input);
+    if (input.name !== undefined) terminals.renameActivity(input.backendId, input.sessionId, result.name);
+    return result;
+  });
   app.get("/api/session-board", {
     schema: { querystring: { type: "object", required: ["backendId"], properties: { backendId: boardBackendSchema } } },
   }, async (request) => {
@@ -1065,6 +1172,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.post("/api/sessions/:id/discard", async (request) => {
     const params = request.params as { id: string };
     await orchestrator.deleteSession(params.id);
+    brainstormActivity.forget(params.id);
     terminals.remove(params.id);
     return { ok: true };
   });
@@ -1072,6 +1180,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
   app.delete("/api/sessions/:id", async (request) => {
     const params = request.params as { id: string };
     await orchestrator.deleteSession(params.id);
+    brainstormActivity.forget(params.id);
     terminals.remove(params.id);
     return { ok: true };
   });
@@ -1167,7 +1276,7 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
       try {
         const message = JSON.parse(raw.toString()) as ClientMessage;
         if (message.type === "subscribe.activity") {
-          terminals.watchActivity(connection, message.backendId);
+          terminals.watchActivity(connection, message.backendId, query.activity === "1" ? message.center : undefined);
           return;
         }
         if (query.activity === "1") return;
@@ -1248,16 +1357,11 @@ export async function createWorkbenchServer(options: ServerOptions = {}): Promis
     });
   });
 
-  await app.listen({ host, port });
-  const urls = createAccessUrls(host, port, token);
-
   return {
     app,
-    host,
-    port,
-    token,
-    url: urls.network[0] ?? urls.local[0] ?? `http://${formatUrlHost(host)}:${port}/?token=${encodeURIComponent(token)}`,
-    urls,
+    activate() {
+      terminals.captures = captures;
+    },
   };
 }
 
@@ -1377,6 +1481,8 @@ function simplifyServerError(value: string): string {
 interface TerminalHandle {
   activity?: AgentActivity;
   privateCodex?: boolean;
+  stopping?: boolean;
+  displayName?: string;
   working?: boolean;
   shellId: string;
   inputRevision: number;
@@ -1415,6 +1521,16 @@ class TerminalOpenAbortedError extends Error {
   }
 }
 
+type ActivitySink = Pick<ActivityCenter, "watch" | "detach" | "transition" | "rename" | "remove" | "close">;
+const noActivity: ActivitySink = {
+  watch() {},
+  detach() {},
+  transition() {},
+  rename() {},
+  remove() {},
+  async close() {},
+};
+
 export class TerminalManager {
   captures?: Awaited<ReturnType<typeof registerCaptures>>;
   private closed = false;
@@ -1423,11 +1539,30 @@ export class TerminalManager {
   private readonly sessions = new Map<string, TerminalHandle>();
   private readonly pendingAgentOpens = new Map<string, Promise<TerminalHandle>>();
   private readonly activitySubscribers = new Map<TerminalSocket, string>();
+  private codexCatalog = new Map<string, { title: string; taskId?: string }>();
+  private readonly externalWorking = new Set<string>();
+  private readonly codexTurns = new CodexTurnActivity(id => {
+    if (!this.codexCatalog.has(id)) return false;
+    // A managed PTY has richer signals, including decisions and interruptions.
+    for (const handle of this.sessions.values()) {
+      if (handle.channel === "agent" && handle.task.backendId === "codex" &&
+          handle.task.agentSessionId === id && !handle.exited && !handle.obsolete) return false;
+    }
+    return true;
+  }, (id, state) => {
+    const source = this.codexCatalog.get(id);
+    if (!source) return;
+    const before = this.externalWorking.size;
+    if (state === "working") this.externalWorking.add(id);
+    else this.externalWorking.delete(id);
+    if (this.externalWorking.size !== before) this.publishActivity("codex");
+    this.center.transition({ backendId: "codex", sessionId: id, title: source.title }, state);
+  });
   private readonly codexHistory = new CodexHistoryBridge();
   private readonly shellInputrc = new ShellInputrc();
   private readonly selectionRequests = new Map<string, { signature: string; result: Promise<{ sent: true }> }>();
 
-  constructor(private readonly orchestrator: WorkbenchOrchestrator) {}
+  constructor(private readonly orchestrator: WorkbenchOrchestrator, private readonly center: ActivitySink = noActivity) {}
 
   captureReady(backend: string, session: string): void {
     for (const [key, handle] of this.sessions) {
@@ -1475,6 +1610,9 @@ export class TerminalManager {
     }
     this.pendingAgentOpens.clear();
     this.activitySubscribers.clear();
+    this.codexTurns.close();
+    this.externalWorking.clear();
+    this.codexCatalog.clear();
     for (const [key, handle] of [...this.sessions]) {
       this.disposeHandle(key, handle, true);
     }
@@ -1498,26 +1636,87 @@ export class TerminalManager {
     return tracked;
   }
 
-  watchActivity(socket: TerminalSocket, backendId?: string): void {
-    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode" && backendId !== "hermes") return;
-    this.activitySubscribers.set(socket, backendId);
-    this.send(socket, this.activitySnapshot(backendId));
+  watchActivity(socket: TerminalSocket, backendId?: string, mode?: ClientMessage["center"]): void {
+    const centerMode = mode === "badge" || mode === "open" ? mode : undefined;
+    if (centerMode) this.center.watch(socket, centerMode);
+    else this.center.detach(socket);
+    if (backendId !== "codex" && backendId !== "claude" && backendId !== "opencode" &&
+        backendId !== "hermes" && backendId !== "all") {
+      this.activitySubscribers.delete(socket);
+      if (centerMode) this.send(socket, { type: "session.activity", activity: [] });
+      return;
+    }
+    if (!centerMode || this.activitySubscribers.get(socket) !== backendId) {
+      this.activitySubscribers.set(socket, backendId);
+      this.send(socket, this.activitySnapshot(backendId));
+    }
+  }
+
+  observeCodex(sessions: NativeCliSession[]): void {
+    // Reuse the normal catalog. Do not keep previews or refresh the CLI for Activity.
+    const present = new Map<string, { title: string; taskId?: string }>();
+    let added = false;
+    for (const session of sessions) {
+      if (!this.codexCatalog.has(session.id)) added = true;
+      present.set(session.id, {
+        title: session.customization?.name || session.displayName || session.id.slice(0, 8),
+        taskId: session.taskId,
+      });
+    }
+    for (const id of this.externalWorking) if (!present.has(id)) this.forgetCodex(id);
+    this.codexCatalog = present;
+    if (sessions.length) this.codexTurns.start(added);
+    else this.codexTurns.close();
+  }
+
+  forgetCodex(id: string): void {
+    const title = this.codexCatalog.get(id)?.title || id.slice(0, 8);
+    this.codexCatalog.delete(id);
+    this.codexTurns.forget(id);
+    if (this.externalWorking.delete(id)) {
+      this.center.transition({ backendId: "codex", sessionId: id, title }, "idle");
+      this.publishActivity("codex");
+    }
+  }
+
+  renameActivity(backend: string, sessionId: string, name?: string): void {
+    const entry = backend === "codex" ? this.codexCatalog.get(sessionId) : undefined;
+    if (entry) entry.title = name || sessionId.slice(0, 8);
+    let title = name;
+    for (const handle of this.sessions.values()) {
+      if (handle.channel !== "agent" || handle.task.backendId !== backend || handle.task.agentSessionId !== sessionId) continue;
+      handle.displayName = name;
+      title ??= handle.task.title;
+    }
+    this.center.rename(backend, sessionId, title || sessionId.slice(0, 8));
   }
 
   private activitySnapshot(backendId: string): ServerMessage {
     const activity: SessionActivity[] = [];
+    const all = backendId === "all";
+    if (all || backendId === "codex") {
+      for (const sessionId of this.externalWorking) activity.push({
+        backendId: "codex", sessionId, taskId: this.codexCatalog.get(sessionId)?.taskId ?? sessionId,
+      });
+    }
     for (const handle of this.sessions.values()) {
-      if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || handle.task.backendId !== backendId) continue;
-      if (backendId === "codex" || backendId === "claude" || backendId === "opencode" || backendId === "hermes") activity.push({ backendId, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
+      const backend = handle.task.backendId;
+      if (!handle.working || handle.exited || handle.obsolete || handle.channel !== "agent" || (!all && backend !== backendId)) continue;
+      if (backend === "codex" || backend === "claude" || backend === "opencode" || backend === "hermes") {
+        activity.push({ backendId: backend, taskId: handle.task.id, sessionId: handle.task.agentSessionId ?? handle.task.id });
+      }
     }
     return { type: "session.activity", activity };
   }
 
   private publishActivity(backendId: string): void {
-    let payload: string | undefined;
-    for (const [socket, backend] of this.activitySubscribers) if (backend === backendId) {
-      payload ??= JSON.stringify(this.activitySnapshot(backendId));
-      try { socket.send(payload); } catch { this.activitySubscribers.delete(socket); }
+    for (const [socket, backend] of this.activitySubscribers) {
+      if (backend !== backendId && backend !== "all") continue;
+      try {
+        socket.send(JSON.stringify(this.activitySnapshot(backend)));
+      } catch {
+        this.activitySubscribers.delete(socket);
+      }
     }
   }
 
@@ -1599,7 +1798,13 @@ export class TerminalManager {
     if (existing && !existing.exited) return existing;
     this.checkCodexDeletion(context.task.backendId, context.task.agentSessionId);
     this.assertActiveOpen(key, startEpoch);
-    return this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
+    const displayName = context.task.agentSessionId
+      ? await this.orchestrator.nativeSessionName(context.task.backendId, context.task.agentSessionId)
+      : undefined;
+    this.assertActiveOpen(key, startEpoch);
+    const handle = this.start(key, "agent", taskId, context.task, context.worktreePath, cols, rows, command, nativeArgs);
+    handle.displayName = displayName;
+    return handle;
   }
 
   remove(taskId: string): void {
@@ -1608,6 +1813,9 @@ export class TerminalManager {
       this.bumpEpoch(key);
       this.pendingAgentOpens.delete(key);
       const handle = this.sessions.get(key);
+      if (handle && channel === "agent") {
+        this.center.remove(handle.task.backendId, [handle.task.agentSessionId ?? handle.task.id], handle.task.agentSessionProfile);
+      }
       if (handle) this.disposeHandle(key, handle, true);
     }
   }
@@ -1673,10 +1881,12 @@ export class TerminalManager {
     if (!handle || handle.exited) {
       return;
     }
+    handle.stopping = true;
     handle.process.kill();
   }
 
   detach(socket: TerminalSocket): void {
+    this.center.detach(socket);
     this.activitySubscribers.delete(socket);
     for (const [key, handle] of [...this.sessions]) {
       handle.subscribers.delete(socket);
@@ -1941,10 +2151,25 @@ export class TerminalManager {
     };
     this.sessions.set(key, handle);
     if (channel === "agent" && (task.backendId === "codex" || task.backendId === "claude" || task.backendId === "opencode" || task.backendId === "hermes")) {
+      const activityBackend = task.backendId as SessionActivity["backendId"];
+      const sessionId = task.agentSessionId!;
       handle.activity = new AgentActivity(screen, (working) => {
         handle.working = working;
         this.publishActivity(task.backendId);
-      }, task.backendId === "opencode" ? () => openCodeSessionWorking(task.agentSessionId ?? "") : undefined);
+      }, task.backendId === "opencode" ? () => openCodeSessionWorking(task.agentSessionId ?? "") : undefined, state => {
+        if (!nativeAgent || (handle.stopping && state !== "idle")) return;
+        if (activityBackend === "codex" && this.externalWorking.delete(sessionId)) {
+          this.codexTurns.forget(sessionId);
+          this.publishActivity("codex");
+        }
+        this.center.transition({
+          backendId: activityBackend,
+          sessionId,
+          title: handle.displayName || task.title,
+          profile: task.agentSessionProfile,
+        }, state);
+      });
+      if (nativeAgent && task.backendId === "codex") handle.activity.watchCodex();
     }
     screen.onData((data) => {
       if (!handle.exited && !handle.obsolete) processHandle.write(data);
@@ -1979,7 +2204,7 @@ export class TerminalManager {
     processHandle.onExit(({ exitCode }) => {
       if (handle.obsolete || this.sessions.get(key) !== handle) return;
       handle.exited = { exitCode };
-      handle.activity?.dispose();
+      handle.activity?.dispose(exitCode !== 0 && !handle.stopping);
       if (handle.diffRefresh) {
         clearTimeout(handle.diffRefresh);
         handle.diffRefresh = undefined;

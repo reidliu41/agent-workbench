@@ -32,6 +32,20 @@ async function freePort() {
   const socket = net.createServer(); await new Promise((done) => socket.listen(0, "127.0.0.1", done));
   const port = socket.address().port; await new Promise((done) => socket.close(done)); return port;
 }
+async function assertPortClosed(port, label) {
+  await assert.rejects(
+    new Promise((resolve, reject) => {
+      const socket = net.createConnection({ host: "127.0.0.1", port });
+      socket.once("connect", () => { socket.destroy(); resolve(); });
+      socket.once("error", reject);
+    }),
+    (error) => {
+      assert.equal(error.code, "ECONNREFUSED");
+      return true;
+    },
+    label,
+  );
+}
 let foreign;
 try {
   await mkdir(home); await mkdir(bin);
@@ -66,6 +80,7 @@ try {
     assert.equal((await lstat(dirname(envPath))).mode & 0o077, 0);
     const unit = await readFile(unitPath, "utf8");
     assert.ok(unit.includes("StandardOutput=null")); assert.equal(unit.includes("npm"), false); assert.equal(unit.includes(saved.AGENT_WORKBENCH_TOKEN), false);
+    assert.match(unit, /serve --managed/, "new services use the session-preserving host");
     const status = (await command(["status"])).stdout;
     assert.ok(status.includes(String(first.pid))); assert.equal(status.includes(saved.AGENT_WORKBENCH_TOKEN), false);
     const urls = (await command(["url"])).stdout;
@@ -77,12 +92,44 @@ try {
     assert.equal((await state()).pid, first.pid);
     const response = await fetch(`http://127.0.0.1:${port}/api/prompts`, { method: "POST", headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ title: "Fictional CLI test", content: "Keep this private test prompt across service restarts." }) });
     assert.equal(response.status, 200, await response.text());
+    await writeFile(unitPath, unit.replace("serve --managed", "serve"));
+    assert.match((await command(["restart"], false)).stderr, /restart --cold/, "a legacy service must not be interrupted without explicit consent");
+    assert.equal((await state()).pid, first.pid);
+    await writeFile(unitPath, unit);
     await command(["restart", "--port", String(otherPort)]);
-    const restarted = await state(); assert.notEqual(restarted.pid, first.pid); assert.equal((await variables()).AGENT_WORKBENCH_TOKEN, saved.AGENT_WORKBENCH_TOKEN);
+    const restarted = await state(); assert.equal(restarted.pid, first.pid, "a live restart keeps the service process and its sessions"); assert.equal((await variables()).AGENT_WORKBENCH_TOKEN, saved.AGENT_WORKBENCH_TOKEN);
     const prompts = await fetch(`http://127.0.0.1:${otherPort}/api/prompts`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } }).then((r) => r.json());
     assert.ok(JSON.stringify(prompts).includes("Fictional CLI test"));
+    await assertPortClosed(port, "the first live address change closes listener A");
+    let thirdPort = await freePort();
+    while (thirdPort === port || thirdPort === otherPort) thirdPort = await freePort();
+    await command(["restart", "--port", String(thirdPort)]);
+    const secondRestart = await state();
+    assert.equal(secondRestart.pid, first.pid, "a second live restart keeps the same service process and sessions");
+    assert.equal((await variables()).AGENT_WORKBENCH_PORT, String(thirdPort));
+    const promptsAfterSecond = await fetch(`http://127.0.0.1:${thirdPort}/api/prompts`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } }).then((r) => r.json());
+    assert.ok(JSON.stringify(promptsAfterSecond).includes("Fictional CLI test"));
+    await assertPortClosed(port, "a second live address change keeps listener A closed");
+    await assertPortClosed(otherPort, "a second live address change closes listener B");
+    const controlPath = join(home, ".agent-workbench/gateway-reload");
+    assert.equal((await lstat(controlPath)).mode & 0o077, 0, "the local reload rendezvous stays owner-only");
+    const occupiedReload = createServer();
+    await new Promise((done) => occupiedReload.listen(0, "127.0.0.1", done));
+    try {
+      const failedRestart = await command(["restart", "--port", String(occupiedReload.address().port)], false);
+      assert.match(failedRestart.stderr, /previous gateway/, "a bind failure keeps the previous gateway alive");
+      assert.equal(failedRestart.stderr.includes(saved.AGENT_WORKBENCH_TOKEN), false);
+      assert.equal((await variables()).AGENT_WORKBENCH_PORT, String(thirdPort), "failed reload settings are rolled back");
+      const stillRunning = await fetch(`http://127.0.0.1:${thirdPort}/api/prompts`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } });
+      assert.equal(stillRunning.status, 200, "failed reload leaves the old listener and sessions reachable");
+    } finally {
+      await new Promise((done) => occupiedReload.close(done));
+    }
+    const beforeCold = (await state()).pid;
+    await command(["restart", "--cold"]);
+    assert.notEqual((await state()).pid, beforeCold, "cold restart explicitly replaces the service process");
     await command(["stop"]); await command(["stop"]); assert.equal((await state()).running, false);
-    await command(["start"]); assert.equal((await variables()).AGENT_WORKBENCH_PORT, String(otherPort));
+    await command(["start"]); assert.equal((await variables()).AGENT_WORKBENCH_PORT, String(thirdPort));
     await command(["stop"]);
     // Existing manually configured Workbench services retain their address,
     // token, data directory, PATH and extra environment settings on adoption.

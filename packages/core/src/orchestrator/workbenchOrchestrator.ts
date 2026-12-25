@@ -1123,6 +1123,9 @@ export class WorkbenchOrchestrator {
         throw new Error("Brainstorm Mix needs at least one participant.");
       }
       const context = await this.buildBrainstormProjectContext(project);
+      if (!this.isActiveTurn(task.id, turnId)) {
+        return;
+      }
       const contextSummary = context.split("\n").slice(0, 12).join("\n");
       const startedAt = new Date().toISOString();
       await this.emit({
@@ -1621,6 +1624,10 @@ export class WorkbenchOrchestrator {
       throw new Error("Session notes must be 20000 characters or fewer.");
     }
     return this.updateTask({ ...task, notes, updatedAt: new Date().toISOString() });
+  }
+
+  async nativeSessionName(backendId: string, sessionId: string): Promise<string | undefined> {
+    return (await this.options.store.getSessionCustomizations(backendId))[sessionId]?.name;
   }
 
   async updateNativeSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
