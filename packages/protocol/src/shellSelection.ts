@@ -12,6 +12,7 @@ export interface SavedShellCommand {
 export type SaveShellCommandRequest = Pick<SavedShellCommand, "title" | "content">;
 
 export interface ShellSelectionTarget {
+  paneId?: string;
   state: "new" | "ready" | "blocked";
   cwd: string;
   shellId: string | null;

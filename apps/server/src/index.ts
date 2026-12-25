@@ -27,6 +27,8 @@ import { trackMouseEncoding } from "./terminalMouseEncoding.js";
 import { ShellInputrc } from "./shellInputrc.js";
 import { inspectSelectionShell } from "./shellSelection.js";
 import { ShellPromptReadiness } from "./shellPrompt.js";
+import { ShellLayouts } from "./shellLayouts.js";
+import { shellLeaves, type ShellChange, type ShellResult } from "@agent-workbench/protocol";
 import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
@@ -289,7 +291,7 @@ export async function prepareGateway(
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, activityCenter: 1, shellCommands: 1, nativeOpenCode: 1, nativeHermes: 1, capture: 1, studyNotes: 1, backups: 1 },
+    features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, activityCenter: 1, shellCommands: 1, shellPanes: terminals.shellLayouts ? 1 : undefined, nativeOpenCode: 1, nativeHermes: 1, capture: 1, studyNotes: 1, backups: 1 },
   }));
 
   app.get("/api/storage/status", async () => store.health());
@@ -643,9 +645,41 @@ export async function prepareGateway(
     return orchestrator.listSessionQuestions(id);
   });
 
+  // A hot gateway upgrade can still be using the previous single-Shell host.
+  if (terminals.shellLayouts) {
+    app.get("/api/sessions/:id/shell/layout", async (request) =>
+      terminals.shellLayouts.get((request.params as { id: string }).id));
+    app.post("/api/sessions/:id/shell/layout", {
+      bodyLimit: 2048,
+      schema: { body: { type: "object", required: ["action", "id"], additionalProperties: false, properties: {
+        id: { type: "string", minLength: 1, maxLength: 64 },
+        action: { enum: ["tab", "right", "down", "rename", "resize", "close"] },
+        name: { type: "string", minLength: 1, maxLength: 48, pattern: "^[^\\x00-\\x1f\\x7f]+$" },
+        ratio: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 1 },
+        confirm: { type: "object", required: ["shellId", "revision"], additionalProperties: false, properties: {
+          shellId: { type: "string" }, revision: { type: "integer", minimum: 0 },
+        } },
+      } } },
+    }, async request => {
+      const change = request.body as ShellChange;
+      if ((change.action === "resize" && change.ratio === undefined) || (change.action === "rename" && !change.name))
+        throw Object.assign(new Error("Missing Shell layout value."), { statusCode: 400 });
+      return terminals.changeShellLayout((request.params as { id: string }).id, change);
+    });
+  }
+
   app.get("/api/sessions/:id/shell/selection", async (request) => {
     const { id } = request.params as { id: string };
-    return terminals.selectionTarget(id);
+    const { paneId, choose } = request.query as { paneId?: string; choose?: string };
+    if (!terminals.shellLayouts) {
+      if (paneId) throw new Error("This session host only supports one Shell.");
+      return terminals.selectionTarget(id);
+    }
+    const panes = terminals.shellLayouts.get(id).tabs.flatMap(shellLeaves);
+    if (choose && paneId && !panes.some(p => p.id === paneId))
+      return { panes, state: "blocked", reason: "This Shell was closed. Choose another terminal." };
+    const target = await terminals.selectionTarget(id, paneId ?? panes[0]!.id);
+    return choose ? { ...target, panes } : target;
   });
 
   app.post("/api/sessions/:id/shell/selection", {
@@ -656,13 +690,15 @@ export async function prepareGateway(
         requestId: { type: "string", pattern: "^[a-zA-Z0-9-]{1,80}$" },
         content: { type: "string", minLength: 1, maxLength: SHELL_SELECTION_LIMIT, pattern: PROMPT_CONTROL_PATTERN.replace("[", "^[^") + "*$" },
         target: { type: "object", required: ["shellId", "revision", "cwd"], properties: {
-          shellId: { type: ["string", "null"] }, revision: { type: "integer", minimum: 0 }, cwd: { type: "string", minLength: 1 },
+          paneId: { type: "string", minLength: 1, maxLength: 64 }, shellId: { type: ["string", "null"] }, revision: { type: "integer", minimum: 0 }, cwd: { type: "string", minLength: 1 },
         } },
       },
     } },
   }, async (request) => {
     const { id } = request.params as { id: string };
-    return terminals.runSelection(id, request.body as RunShellSelectionRequest);
+    const input = request.body as RunShellSelectionRequest;
+    if (input.target.paneId && !terminals.shellLayouts) throw new Error("This session host only supports one Shell.");
+    return terminals.runSelection(id, input);
   });
 
   app.get("/api/native-sessions", {
@@ -1257,7 +1293,7 @@ export async function prepareGateway(
       return;
     }
 
-    const query = request.query as { token?: string; activity?: string };
+    const query = request.query as { token?: string; activity?: string; shellOnly?: string };
     const provided = extractToken({
       authorization: request.headers.authorization,
       queryToken: query.token,
@@ -1268,7 +1304,7 @@ export async function prepareGateway(
       return;
     }
 
-    const unsubscribe = query.activity === "1" ? () => undefined : eventBus.onMessage((message: ServerMessage) => {
+    const unsubscribe = query.activity === "1" || query.shellOnly === "1" ? () => undefined : eventBus.onMessage((message: ServerMessage) => {
       connection.send(JSON.stringify(message));
     });
 
@@ -1318,11 +1354,16 @@ export async function prepareGateway(
         if (message.type === "terminal.stop" && message.taskId) {
           terminals.stop(message.taskId);
         }
+        if (message.paneId !== undefined && message.type.startsWith("shell.")) {
+          if (!terminals.shellLayouts || typeof message.paneId !== "string" || !/^(main|[a-f0-9-]{36})$/.test(message.paneId))
+            throw new Error("Invalid Shell pane.");
+        }
         if (message.type === "shell.open" && message.taskId) {
           void terminals.openProjectShell(message.taskId, connection, {
+            startExited: message.startExited,
             cols: message.cols,
             rows: message.rows,
-          }).catch((error: unknown) => {
+          }, message.paneId).catch((error: unknown) => {
             connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
           });
         }
@@ -1330,21 +1371,21 @@ export async function prepareGateway(
           void terminals.restartProjectShell(message.taskId, connection, {
             cols: message.cols,
             rows: message.rows,
-          }).catch((error: unknown) => {
+          }, message.paneId).catch((error: unknown) => {
             connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
           });
         }
         if (message.type === "shell.clear" && message.taskId) {
-          terminals.clearProjectShell(message.taskId);
+          terminals.clearProjectShell(message.taskId, message.paneId);
         }
         if (message.type === "shell.input" && message.taskId && typeof message.data === "string") {
-          terminals.writeProjectShell(message.taskId, message.data);
+          terminals.writeProjectShell(message.taskId, message.data, message.paneId);
         }
         if (message.type === "shell.resize" && message.taskId) {
-          terminals.resizeProjectShell(message.taskId, message.cols, message.rows);
+          terminals.resizeProjectShell(message.taskId, message.cols, message.rows, message.paneId);
         }
         if (message.type === "shell.stop" && message.taskId) {
-          terminals.stopProjectShell(message.taskId);
+          terminals.stopProjectShell(message.taskId, message.paneId);
         }
       } catch {
         connection.send(JSON.stringify({ type: "error", error: "Invalid client message." }));
@@ -1391,6 +1432,7 @@ export function rejectSocket(connection: RejectableSocket, reason: string, timeo
 
 interface TerminalSocket {
   send(data: string): void;
+  readyState?: number;
 }
 
 interface WorkbenchApiError {
@@ -1484,6 +1526,7 @@ interface TerminalHandle {
   stopping?: boolean;
   displayName?: string;
   working?: boolean;
+  paneId?: string;
   shellId: string;
   inputRevision: number;
   shellPrompt?: ShellPromptReadiness;
@@ -1539,6 +1582,7 @@ export class TerminalManager {
   private readonly sessions = new Map<string, TerminalHandle>();
   private readonly pendingAgentOpens = new Map<string, Promise<TerminalHandle>>();
   private readonly activitySubscribers = new Map<TerminalSocket, string>();
+  readonly shellLayouts = new ShellLayouts();
   private codexCatalog = new Map<string, { title: string; taskId?: string }>();
   private readonly externalWorking = new Set<string>();
   private readonly codexTurns = new CodexTurnActivity(id => {
@@ -1618,6 +1662,7 @@ export class TerminalManager {
     }
     this.sessions.clear();
     this.selectionRequests.clear();
+    this.shellLayouts.clearAll();
     await Promise.all([this.codexHistory.close(), this.shellInputrc.close()]);
   }
 
@@ -1808,16 +1853,20 @@ export class TerminalManager {
   }
 
   remove(taskId: string): void {
-    for (const channel of ["agent", "project-shell"] as const) {
-      const key = terminalKey(taskId, channel);
+    const agent = terminalKey(taskId, "agent");
+    this.bumpEpoch(agent);
+    this.pendingAgentOpens.delete(agent);
+    const handle = this.sessions.get(agent);
+    if (handle) {
+      this.center.remove(handle.task.backendId, [handle.task.agentSessionId ?? handle.task.id], handle.task.agentSessionProfile);
+      this.disposeHandle(agent, handle, true);
+    }
+    for (const pane of this.shellLayouts.get(taskId).tabs.flatMap(shellLeaves)) {
+      const key = terminalKey(taskId, "project-shell", pane.id);
       this.bumpEpoch(key);
       this.pendingAgentOpens.delete(key);
-      const handle = this.sessions.get(key);
-      if (handle && channel === "agent") {
-        this.center.remove(handle.task.backendId, [handle.task.agentSessionId ?? handle.task.id], handle.task.agentSessionProfile);
-      }
-      if (handle) this.disposeHandle(key, handle, true);
     }
+    this.closeProjectShells(taskId);
   }
 
   private disposeHandle(key: string, handle: TerminalHandle, kill: boolean): void {
@@ -1951,26 +2000,85 @@ export class TerminalManager {
     });
   }
 
-  async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
-    const key = terminalKey(taskId, "project-shell");
+  async changeShellLayout(taskId: string, change: ShellChange): Promise<ShellResult> {
+    if (change.action !== "resize") this.shellLayouts.require(taskId, change.id);
+    const key = terminalKey(taskId, "project-shell", change.id);
+    const handle = this.sessions.get(key);
+    if (change.action !== "resize" && !handle) await this.orchestrator.sessionTerminalContext(taskId);
+    let cwd: string | undefined;
+    if (handle && !handle.exited && change.action !== "rename") {
+      const revision = handle.inputRevision;
+      const info = await inspectSelectionShell(handle.process, change.action === "close").catch(() => undefined);
+      if (change.action === "close") {
+        // A competing input, a draft or an unknown foreground program is
+        // never safe to discard without confirming that exact PTY/revision.
+        const confirmed = change.confirm?.shellId === handle.shellId && change.confirm.revision === handle.inputRevision;
+        if (!confirmed && !handle.exited && (!info?.idle || info.jobs || !handle.shellPrompt?.ready() || handle.inputRevision !== revision))
+          return { layout: this.shellLayouts.get(taskId), confirm: { shellId: handle.shellId, revision: handle.inputRevision } };
+      } else cwd = info?.cwd;
+    }
+    if (this.sessions.get(key) !== handle) throw Object.assign(new Error("Shell changed. Try again."), { statusCode: 409 });
+    const before = this.shellLayouts.get(taskId);
+    const result = this.shellLayouts.change(taskId, change, cwd);
+    const subscribers = new Set<TerminalSocket>();
+    for (const pane of before.tabs.flatMap(shellLeaves)) {
+      const current = this.sessions.get(terminalKey(taskId, "project-shell", pane.id));
+      if (current) for (const socket of current.subscribers) subscribers.add(socket);
+    }
+    if (change.action === "close") this.disposeShell(key);
+    for (const socket of subscribers) {
+      if (socket.readyState === 1) this.send(socket, { type: "shell.layout", taskId, shellLayout: result.layout });
+    }
+    return result;
+  }
+
+  private disposeShell(key: string): void {
+    const handle = this.sessions.get(key);
+    if (!handle || handle.disposed) return;
+    handle.disposed = true;
+    handle.obsolete = true;
+    this.sessions.delete(key);
+    if (!handle.exited) {
+      handle.process.onExit(({ exitCode }) => {
+        handle.exited = { exitCode };
+        this.broadcastStatus(handle.task.id, handle);
+      });
+      handle.process.kill();
+    }
+    handle.screen.dispose();
+  }
+
+  closeProjectShells(taskId: string): void {
+    for (const pane of this.shellLayouts.get(taskId).tabs.flatMap(shellLeaves))
+      this.disposeShell(terminalKey(taskId, "project-shell", pane.id));
+    this.shellLayouts.forget(taskId);
+  }
+
+  async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number; startExited?: boolean } = {}, paneId = "main"): Promise<void> {
+    const key = terminalKey(taskId, "project-shell", paneId);
     const startEpoch = this.epoch(key);
     let handle: TerminalHandle;
     try {
-      handle = await this.projectShell(taskId, size);
+      // Showing a hidden split again must not relaunch a stopped command.
+      const previous = this.sessions.get(key);
+      handle = previous?.exited && size.startExited === false ? previous : await this.projectShell(taskId, paneId, size, socket);
     } catch (error) {
       if (error instanceof TerminalOpenAbortedError) return;
       throw error;
     }
     if (this.isStale(key, startEpoch) || handle.obsolete || this.sessions.get(key) !== handle) return;
     await this.attachSocket(taskId, handle, socket);
+    const layout = this.shellLayouts.get(taskId);
+    if (layout.version && socket.readyState === 1) this.send(socket, { type: "shell.layout", taskId, shellLayout: layout });
   }
 
-  private async projectShell(taskId: string, size: { cols?: number; rows?: number } = {}): Promise<TerminalHandle> {
-    const key = terminalKey(taskId, "project-shell");
+  private async projectShell(taskId: string, paneId: string, size: { cols?: number; rows?: number } = {}, socket?: TerminalSocket): Promise<TerminalHandle> {
+    const key = terminalKey(taskId, "project-shell", paneId);
     const startEpoch = this.epoch(key);
     this.assertActiveOpen(key, startEpoch);
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     this.assertActiveOpen(key, startEpoch);
+    this.shellLayouts.require(taskId, paneId);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
     let existing = this.sessions.get(key);
@@ -1978,18 +2086,30 @@ export class TerminalManager {
     const command = process.env.AGENT_WORKBENCH_PROJECT_SHELL_COMMAND?.trim() || `exec ${shellQuote(shell)} -l`;
     const inputrc = existing && !existing.exited ? undefined : await this.shellInputrc.path();
     this.assertActiveOpen(key, startEpoch);
+    const inherited = this.shellLayouts.directory(paneId);
+    const cwd = inherited && await access(inherited).then(() => true, () => false) ? inherited : context.worktreePath;
+    this.shellLayouts.require(taskId, paneId);
     // A simultaneous socket attachment and confirmed run must share one PTY.
     existing = this.sessions.get(key);
-    const handle = existing && !existing.exited ? existing : this.start(key, "project-shell", taskId, context.task, context.worktreePath, cols, rows, command, undefined, { INPUTRC: inputrc! });
-    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows);
+    const viewers = existing && existing.exited ? [...existing.subscribers] : undefined;
+    const handle = existing && !existing.exited ? existing : this.start(key, "project-shell", taskId, context.task, cwd, cols, rows, command, undefined, { INPUTRC: inputrc! });
+    handle.paneId = paneId;
+    if (viewers) {
+      for (const viewer of viewers) { if (viewer !== socket && viewer.readyState === 1) handle.subscribers.add(viewer); }
+      this.broadcastStatus(taskId, handle);
+    }
+    this.shellLayouts.started(paneId);
+    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows, paneId);
     return handle;
   }
 
-  async selectionTarget(taskId: string): Promise<ShellSelectionTarget> {
+  async selectionTarget(taskId: string, paneId = "main"): Promise<ShellSelectionTarget> {
+    if (typeof paneId !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(paneId)) throw Object.assign(new Error("Invalid Shell pane."), { statusCode: 400 });
     const context = await this.orchestrator.sessionTerminalContext(taskId);
-    const handle = this.sessions.get(terminalKey(taskId, "project-shell"));
-    if (!handle || handle.exited) return { state: "new", cwd: context.worktreePath, shellId: null, revision: 0 };
-    const target: ShellSelectionTarget = { state: "blocked", cwd: handle.cwd, shellId: handle.shellId, revision: handle.inputRevision };
+    this.shellLayouts.require(taskId, paneId);
+    const handle = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
+    if (!handle || handle.exited) return { state: "new", paneId, cwd: this.shellLayouts.directory(paneId) ?? context.worktreePath, shellId: null, revision: 0 };
+    const target: ShellSelectionTarget = { state: "blocked", paneId, cwd: handle.cwd, shellId: handle.shellId, revision: handle.inputRevision };
     try {
       const inspected = await inspectSelectionShell(handle.process);
       target.cwd = inspected.cwd;
@@ -2018,20 +2138,21 @@ export class TerminalManager {
   private async sendSelection(taskId: string, { content, target }: RunShellSelectionRequest): Promise<{ sent: true }> {
     const reject = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 409 }); };
     if (!content.trim() || content.length > SHELL_SELECTION_LIMIT || new RegExp(PROMPT_CONTROL_PATTERN).test(content)) reject("Select commands without terminal control characters.");
-    let current = await this.selectionTarget(taskId);
+    const paneId = target.paneId ?? "main";
+    let current = await this.selectionTarget(taskId, paneId);
     if (current.shellId !== target.shellId || current.revision !== target.revision || current.cwd !== target.cwd) reject("Shell changed since this preview. Review the updated destination before running.");
     if (current.state === "blocked") reject(current.reason!);
-    const handle = current.state === "new" ? await this.projectShell(taskId) : this.sessions.get(terminalKey(taskId, "project-shell"));
+    const handle = current.state === "new" ? await this.projectShell(taskId, paneId) : this.sessions.get(terminalKey(taskId, "project-shell", paneId));
     if (!handle) return reject("Shell changed. Review the destination and try again.");
     if (current.state === "new") {
       // Wait only for a shell explicitly started by this confirmed request.
       const deadline = Date.now() + 3000;
       while (!handle.shellPrompt?.ready() && !handle.exited && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 30));
-      current = await this.selectionTarget(taskId);
+      current = await this.selectionTarget(taskId, paneId);
       if (current.cwd !== target.cwd || current.revision !== 0) reject("The new Shell changed. Review its destination before running.");
-    } else current = await this.selectionTarget(taskId);
+    } else current = await this.selectionTarget(taskId, paneId);
     if (current.state !== "ready" || !handle.shellPrompt?.ready() || current.shellId !== handle.shellId || current.revision !== handle.inputRevision || current.cwd !== target.cwd ||
-        target.shellId !== null && current.revision !== target.revision || this.sessions.get(terminalKey(taskId, "project-shell")) !== handle || handle.exited) reject(current.reason ?? "Shell changed. Review the destination and try again.");
+        target.shellId !== null && current.revision !== target.revision || this.sessions.get(terminalKey(taskId, "project-shell", paneId)) !== handle || handle.exited) reject(current.reason ?? "Shell changed. Review the destination and try again.");
     // One write keeps paste and the final Enter together. No leading/trailing
     // prompt padding, AI rewriting, shell interpolation or automatic retries.
     handle.shellPrompt?.input(content);
@@ -2040,24 +2161,24 @@ export class TerminalManager {
     return { sent: true };
   }
 
-  async restartProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}): Promise<void> {
-    const key = terminalKey(taskId, "project-shell");
+  async restartProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number } = {}, paneId = "main"): Promise<void> {
+    const key = terminalKey(taskId, "project-shell", paneId);
     this.bumpEpoch(key);
     const existing = this.sessions.get(key);
     if (existing) this.disposeHandle(key, existing, true);
-    await this.openProjectShell(taskId, socket, size);
+    await this.openProjectShell(taskId, socket, size, paneId);
   }
 
-  clearProjectShell(taskId: string): void {
-    const handle = this.sessions.get(terminalKey(taskId, "project-shell"));
+  clearProjectShell(taskId: string, paneId = "main"): void {
+    const handle = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
     if (handle) {
       handle.buffer = [];
       handle.screen.clear();
     }
   }
 
-  writeProjectShell(taskId: string, data: string): void {
-    const handle = this.sessions.get(terminalKey(taskId, "project-shell"));
+  writeProjectShell(taskId: string, data: string, paneId = "main"): void {
+    const handle = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
     if (!handle || handle.exited) {
       return;
     }
@@ -2065,8 +2186,8 @@ export class TerminalManager {
     handle.process.write(data);
   }
 
-  resizeProjectShell(taskId: string, cols?: number, rows?: number): void {
-    const handle = this.sessions.get(terminalKey(taskId, "project-shell"));
+  resizeProjectShell(taskId: string, cols?: number, rows?: number, paneId = "main"): void {
+    const handle = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
     if (!handle || handle.exited) {
       return;
     }
@@ -2077,8 +2198,8 @@ export class TerminalManager {
     this.broadcastStatus(taskId, handle);
   }
 
-  stopProjectShell(taskId: string): void {
-    const handle = this.sessions.get(terminalKey(taskId, "project-shell"));
+  stopProjectShell(taskId: string, paneId = "main"): void {
+    const handle = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
     if (!handle || handle.exited) {
       return;
     }
@@ -2197,7 +2318,7 @@ export class TerminalManager {
       }
       screen.write(data, () => {
         if (handle.obsolete || this.sessions.get(key) !== handle) return;
-        this.broadcast(key, { type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data });
+        this.broadcast(key, { paneId: handle.paneId, type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data });
         handle.activity?.output();
       });
     });
@@ -2217,7 +2338,7 @@ export class TerminalManager {
       }
       screen.write(message, () => {
         if (handle.obsolete || this.sessions.get(key) !== handle) return;
-        this.broadcast(key, { type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data: message });
+        this.broadcast(key, { paneId: handle.paneId, type: channel === "project-shell" ? "shell.output" : "terminal.output", taskId, data: message });
         this.broadcastStatus(taskId, handle);
       });
       if (channel === "agent") {
@@ -2230,7 +2351,7 @@ export class TerminalManager {
   }
 
   private attachSocket(taskId: string, handle: TerminalHandle, socket: TerminalSocket): Promise<void> {
-    const key = terminalKey(taskId, handle.channel);
+    const key = terminalKey(taskId, handle.channel, handle.paneId);
     if (this.closed || handle.obsolete || handle.disposed || this.sessions.get(key) !== handle) {
       return Promise.resolve();
     }
@@ -2239,8 +2360,10 @@ export class TerminalManager {
         resolve();
         return;
       }
+      if (socket.readyState !== 1) { resolve(); return; }
       this.sendStatus(socket, taskId, handle);
       this.send(socket, {
+        paneId: handle.paneId,
         type: handle.channel === "project-shell" ? "shell.output" : "terminal.output",
         taskId,
         data: handle.serializer.serialize({ scrollback: TERMINAL_SCROLLBACK }) + handle.mouseEncoding(),
@@ -2335,6 +2458,7 @@ export class TerminalManager {
 
   private sendStatus(socket: TerminalSocket, taskId: string, handle: TerminalHandle): void {
     this.send(socket, {
+      paneId: handle.paneId,
       type: handle.channel === "project-shell" ? "shell.status" : "terminal.status",
       taskId,
       terminal: {
@@ -2455,8 +2579,9 @@ function defaultTerminalCommand(task?: Task): string {
   return "gemini";
 }
 
-function terminalKey(taskId: string, channel: "agent" | "project-shell"): string {
-  return channel === "agent" ? taskId : `${taskId}:project-shell`;
+function terminalKey(taskId: string, channel: "agent" | "project-shell", paneId = "main"): string {
+  if (channel === "agent") return taskId;
+  return paneId === "main" ? `${taskId}:project-shell` : `${taskId}:project-shell:${paneId}`;
 }
 
 function terminalWorktreeCommand(command: string, cwd: string, label = "isolated worktree", silent = false): string {

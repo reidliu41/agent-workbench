@@ -40,7 +40,7 @@ export function ShellCommandLibrary({
   token: string;
   selecting: boolean;
   onSelect: () => void;
-  onOpenShell: () => void;
+  onOpenShell: (id?: string) => void;
 }): React.JSX.Element {
   const id = useId();
   const previewId = useId();
@@ -623,9 +623,9 @@ export function ShellCommandLibrary({
             setRunning(undefined);
             trigger.current?.focus({ preventScroll: true });
           }}
-          onSent={() => {
+          onSent={(id) => {
             setRunning(undefined);
-            onOpenShell();
+            onOpenShell(id);
           }}
           sessionId={task.id}
           sessionTitle={task.title}

@@ -3,11 +3,11 @@ import { Alert, Badge, Button } from "@madronis/react";
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "./auth";
 import { CaptureButton } from "./CaptureButton";
-import { ProjectShellPanel } from "./ProjectShellPanel";
 import { PromptLibrary } from "./PromptLibrary";
 import { SessionSummary } from "./SessionSummary";
 import { ShellCommandLibrary } from "./ShellCommandLibrary";
 import { SkillLibrary } from "./SkillLibrary";
+import { rememberShell } from "./shellFocus";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
 import { TerminalCommandSelector } from "./TerminalCommandSelector";
 import { TerminalInputTrace } from "./TerminalInputTrace";
@@ -17,6 +17,7 @@ import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
 import { useTerminalSession } from "./useTerminalSession";
 
+const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
 const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
@@ -49,6 +50,7 @@ export default function NativeTerminalWorkspace({
   const [shellOpen, setShellOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const sideOpen = shellOpen || notesOpen;
+  const [revealShell, setRevealShell] = useState<{ id: string }>();
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
     try {
@@ -93,6 +95,17 @@ export default function NativeTerminalWorkspace({
   };
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
   const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
+  const [shellPanes, setShellPanes] = useState<number>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/health", { signal: controller.signal, cache: "no-store" })
+      .then((response) => response.json())
+      .then((health: { features?: { shellPanes?: number } }) => {
+        if (!controller.signal.aborted) setShellPanes(health.features?.shellPanes);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const workspace = workspaceRef.current;
@@ -164,7 +177,11 @@ export default function NativeTerminalWorkspace({
     };
   }, [questionsOpen, task.id, task.backendId, token]);
 
-  function openShell(): void {
+  function showCommandShell(id?: string): void {
+    if (id) {
+      rememberShell(task.id, id);
+      setRevealShell({ id });
+    }
     setNotesOpen(false);
     setShellOpen(true);
   }
@@ -246,7 +263,7 @@ export default function NativeTerminalWorkspace({
             ) : null}
             <ShellCommandLibrary
               key={task.id}
-              onOpenShell={openShell}
+              onOpenShell={showCommandShell}
               onSelect={() => {
                 connectionRef.current?.cancelCommandSelection();
                 setSelectingCommands((value) => !value);
@@ -350,7 +367,7 @@ export default function NativeTerminalWorkspace({
             <TerminalShellAction
               onDismissSelection={() => connectionRef.current?.cancelCommandSelection()}
               onFocusTerminal={() => connectionRef.current?.focus()}
-              onOpenShell={openShell}
+              onOpenShell={showCommandShell}
               selection={selection}
               sessionId={task.id}
               sessionTitle={task.title}
@@ -447,7 +464,18 @@ export default function NativeTerminalWorkspace({
       </div>
       {shellOpen ? (
         <aside aria-label="Shell" className="native-project-terminal">
-          <ProjectShellPanel task={task} token={token} />
+          <React.Suspense fallback={null}>
+            <ProjectShellPanel
+              enabled={shellPanes === 1}
+              key={task.id}
+              maxWidth={maxShellWidth}
+              onClose={() => setShellOpen(false)}
+              onExpand={(width) => setShellWidth(Math.min(maxShellWidth, width))}
+              reveal={revealShell}
+              task={task}
+              token={token}
+            />
+          </React.Suspense>
         </aside>
       ) : null}
       {notesOpen ? (

@@ -19,6 +19,21 @@ export { SESSION_ICONS, mergeSessionCustomization } from "./sessionCustomization
 export type { SessionCustomization, UpdateSessionCustomizationRequest } from "./sessionCustomization.js";
 export { SHELL_SELECTION_LIMIT } from "./shellSelection.js";
 export type { ShellSelectionTarget, RunShellSelectionRequest, SavedShellCommand, SaveShellCommandRequest } from "./shellSelection.js";
+export {
+  SHELL_NAME_MAX,
+  SHELL_ID_MAX,
+  SHELL_MAX_TABS,
+  SHELL_MAX_PANES,
+  SHELL_MAX_DEPTH,
+  SHELL_VERSION_MAX,
+  SHELL_ID_PATTERN,
+  shellLeaves,
+  countPanes,
+  parseShellLayout,
+  validateShellChange,
+  ShellLayoutError,
+} from "./shellLayout.js";
+export type { ShellPane, ShellSplit, ShellNode, ShellLayout, ShellChange, ShellResult } from "./shellLayout.js";
 import type { SessionCustomization } from "./sessionCustomization.js";
 
 export type TaskStatus =
@@ -980,7 +995,10 @@ export interface ActivityUpdate {
 }
 
 export interface ServerMessage {
+  shellLayout?: import("./shellLayout.js").ShellLayout;
+  paneId?: string;
   type:
+    | "shell.layout"
     | "event"
     | "task.updated"
     | "backend.updated"
@@ -1004,6 +1022,8 @@ export interface ServerMessage {
 }
 
 export interface ClientMessage {
+  paneId?: string;
+  startExited?: boolean;
   type:
     | "subscribe.task"
     | "subscribe.activity"

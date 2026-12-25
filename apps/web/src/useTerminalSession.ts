@@ -1,6 +1,7 @@
 import type {
   ServerMessage,
   SessionQuestion,
+  ShellLayout,
   Task,
   UploadSessionImageResponse,
 } from "@agent-workbench/protocol";
@@ -57,6 +58,8 @@ export function useTerminalSession({
   task,
   token,
   channel,
+  paneId,
+  onLayout,
   onTaskUpdated,
   fontSize = 13,
   linkHandler,
@@ -65,6 +68,8 @@ export function useTerminalSession({
   task: Task;
   token: string;
   channel: "terminal" | "shell";
+  paneId?: string;
+  onLayout?: (layout: ShellLayout) => void;
   onTaskUpdated?: (task: Task) => void;
   fontSize?: number;
   linkHandler?: ILinkHandler;
@@ -73,6 +78,8 @@ export function useTerminalSession({
   const containerRef = useRef<HTMLDivElement>(null);
   const connectionRef = useRef<TerminalConnection | undefined>(undefined);
   const updateRef = useRef(onTaskUpdated);
+  const layoutRef = useRef(onLayout);
+  layoutRef.current = onLayout;
   const fontSizeRef = useRef(fontSize);
   const worktreePathRef = useRef(task.worktreePath);
   const [status, setStatus] = useState("connecting");
@@ -101,6 +108,7 @@ export function useTerminalSession({
     let lastAtBottom = true;
     let writes = 0;
     let hasConnected = false;
+    let startExited = false;
     let reconnectDelay = 500;
     let reconnectBlocked = false;
     let questionTimer: number | undefined;
@@ -326,7 +334,9 @@ export function useTerminalSession({
 
     function send(action: string, fields: object = {}): void {
       if (!disposed && socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: `${channel}.${action}`, taskId: task.id, ...fields }));
+        socket.send(
+          JSON.stringify({ type: `${channel}.${action}`, taskId: task.id, paneId, ...fields }),
+        );
       }
     }
 
@@ -424,19 +434,30 @@ export function useTerminalSession({
       latestQuestionLocated = !questions.length;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       const current = new WebSocket(
-        `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`,
+        `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}${channel === "shell" ? "&shellOnly=1" : ""}`,
       );
       socket = current;
       current.addEventListener("open", () => {
         if (disposed || socket !== current) return;
         hasConnected = true;
         reconnectDelay = 500;
-        send("open", { cols: terminal.cols, rows: terminal.rows });
+        send("open", {
+          cols: terminal.cols,
+          rows: terminal.rows,
+          startExited: paneId ? startExited : undefined,
+        });
+        startExited = false;
         if (restoreComposerOnConnect) {
           restoreComposerOnConnect = false;
           send("input", { data: "\x1b[1;5F" });
         }
-        terminal.focus();
+        // A background pane connecting or reconnecting must not steal keyboard input.
+        if (
+          !container!.closest(
+            '.session-pane[data-active="false"], .shell-pane[data-active="false"], [hidden]',
+          )
+        )
+          terminal.focus();
       });
       current.addEventListener("message", (event) => {
         if (disposed || socket !== current) return;
@@ -449,6 +470,9 @@ export function useTerminalSession({
         if (message.type === "task.updated" && message.task?.id === task.id)
           updateRef.current?.(message.task);
         if (message.taskId && message.taskId !== task.id) return;
+        if (message.paneId && message.paneId !== (paneId ?? "main")) return;
+        if (message.type === "shell.layout" && message.shellLayout)
+          layoutRef.current?.(message.shellLayout);
         if (message.type === "capture.ready") setCaptureVersion((value) => value + 1);
         if (message.type === `${channel}.output` && typeof message.data === "string") {
           writes++;
@@ -688,6 +712,7 @@ export function useTerminalSession({
         return true;
       },
       reconnect: () => {
+        startExited = true;
         wheel.reset();
         cancelNavigation(true);
         reconnectBlocked = false;
@@ -750,7 +775,7 @@ export function useTerminalSession({
       terminal.dispose();
       connectionRef.current = undefined;
     };
-  }, [task.id, task.backendId, token, channel, linkHandler, selectionActions]);
+  }, [task.id, task.backendId, token, channel, paneId, linkHandler, selectionActions]);
 
   useEffect(() => {
     connectionRef.current?.setFontSize(fontSize);

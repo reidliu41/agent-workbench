@@ -66,7 +66,7 @@ async function waitFor(check, label) {
   }
   throw new Error(`Timed out: ${label}`);
 }
-async function attach(task, channel = "terminal", cols = 100, rows = 30, expected = `SESSION ${task.agentSessionId}`) {
+async function attach(task, channel = "terminal", cols = 100, rows = 30, expected = `SESSION ${task.agentSessionId}`, paneId) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`);
   sockets.push(socket);
   const state = { socket, output: "", status: undefined, terminal: undefined };
@@ -81,7 +81,7 @@ async function attach(task, channel = "terminal", cols = 100, rows = 30, expecte
     }
   });
   await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
-  socket.send(JSON.stringify({ type: `${channel}.open`, taskId: task.id, cols, rows }));
+  socket.send(JSON.stringify({ type: `${channel}.open`, taskId: task.id, cols, rows, paneId }));
   await waitFor(() => channel === "shell" ? state.status === "running" : state.output.includes(expected), `${channel} screen`);
   return state;
 }
@@ -180,7 +180,7 @@ try {
   assert.equal((await request("/api/native-sessions/open", { backendId: "codex", sessionId: threads[0].id })).notes, "Keep native notes");
   const created = await request("/api/native-sessions/open", { backendId: "codex", cwd: project });
   assert.ok(created.agentSessionId);
-  await attach(created);
+  const unrelated = await attach(created);
   assert.equal((await request("/api/native-sessions?backendId=codex&refresh=1")).sessions.length, 6);
   const shell = await attach(task, "shell", 70, 25);
   assert.equal(shell.terminal.cwd, project);
@@ -249,6 +249,11 @@ try {
     await request("/api/session-board", { backendId: "codex", sessionId, column: "done" }, "PATCH");
   }
   const deleteCallsBefore = (await events()).filter((event) => event.kind === "native.delete").length;
+  const agent = await attach(deletionTarget);
+  const secondTab = await attach(deletionTarget);
+  const projectShell = await attach(deletionTarget, "shell");
+  const { created: splitId } = await request(`/api/sessions/${deletionTarget.id}/shell/layout`, { action: "down", id: "main" });
+  const splitShell = await attach(deletionTarget, "shell", 80, 24, undefined, splitId);
   const wrongConfirmation = await fetch(`${base}${deletePath}?token=${token}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirmedSessionId: childId }) });
   assert.equal(wrongConfirmation.status, 400);
   assert.equal((await events()).filter((event) => event.kind === "native.delete").length, deleteCallsBefore, "confirmation mismatch must not run Codex delete");
@@ -258,10 +263,17 @@ try {
   assert.ok(afterFailure.tasks.some((item) => item.id === deletionTarget.id));
   assert.ok(afterFailure.sessionBoards.codex.done.includes(targetId));
   assert.ok(afterFailure.sessionCustomizations.codex[targetId]);
+  await waitFor(() => agent.status === "exited" && secondTab.status === "exited", "both tabs see the stopped writer");
+  assert.equal(splitShell.status, "running", "a failed delete must keep split terminals");
+  assert.equal(projectShell.status, "running", "a failed delete must keep the project shell");
+  assert.equal(unrelated.status, "running", "other private agents must not stop");
   const successState = JSON.parse(await readFile(statePath, "utf8"));
   successState.threads.find((thread) => thread.id === targetId).failDelete = false;
   await writeFile(statePath, JSON.stringify(successState));
+  await attach(deletionTarget);
   const deleted = await request(deletePath, { confirmedSessionId: targetId }, "DELETE");
+  await waitFor(() => projectShell.status === "exited" && splitShell.status === "exited", "all project shells stopped after deletion");
+  assert.equal(unrelated.status, "running", "other private agents must not stop");
   assert.deepEqual(new Set(deleted.deletedSessionIds), new Set([targetId, childId]), "deletion must reconcile spawned descendants");
   assert.deepEqual(new Set(deleted.deletedTaskIds), new Set([deletionTarget.id, deletionChild.id]));
   const deletionCall = (await events()).filter((event) => event.kind === "native.delete").at(-1);

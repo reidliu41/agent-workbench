@@ -1,9 +1,14 @@
-import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget } from "@agent-workbench/protocol";
+import {
+  SHELL_SELECTION_LIMIT,
+  type ShellPane,
+  type ShellSelectionTarget,
+} from "@agent-workbench/protocol";
 import { Alert, Button, Textarea } from "@madronis/react";
 import type React from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiFetch } from "./auth";
+import { lastShell } from "./shellFocus";
 import type { TerminalTextSelection } from "./terminalSelection";
 
 export function TerminalShellAction({
@@ -19,7 +24,7 @@ export function TerminalShellAction({
   sessionTitle: string;
   token: string;
   selection?: TerminalTextSelection;
-  onOpenShell: () => void;
+  onOpenShell: (id?: string) => void;
   onFocusTerminal: () => void;
   onDismissSelection: () => void;
 }): React.JSX.Element | null {
@@ -32,9 +37,9 @@ export function TerminalShellAction({
         onDismissSelection();
         onFocusTerminal();
       }}
-      onSent={() => {
+      onSent={(id) => {
         onDismissSelection();
-        onOpenShell();
+        onOpenShell(id);
       }}
       sessionId={sessionId}
       sessionTitle={sessionTitle}
@@ -57,7 +62,7 @@ export function ShellSelectionDialog({
   token: string;
   initialContent: string;
   onClose: () => void;
-  onSent: () => void;
+  onSent: (id?: string) => void;
   commandTitle?: string;
 }): React.JSX.Element {
   const titleId = useId();
@@ -69,11 +74,13 @@ export function ShellSelectionDialog({
   const mounted = useRef(true);
   const attempt = useRef<{ signature: string; requestId: string } | undefined>(undefined);
   const [content, setContent] = useState(initialContent);
+  const [panes, setPanes] = useState<ShellPane[]>([]);
+  const [pane, setPane] = useState(() => lastShell(sessionId));
   const [target, setTarget] = useState<ShellSelectionTarget>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
-  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection`;
+  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection?choose=1${pane ? "&paneId=" + encodeURIComponent(pane) : ""}`;
 
   const destination = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
@@ -88,7 +95,15 @@ export function ShellSelectionDialog({
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body?.message ?? "Could not check Shell.");
         if (mounted.current && !signal?.aborted) {
-          setTarget(body);
+          const { panes: choices, ...preview } = body as {
+            panes?: ShellPane[];
+            paneId?: string;
+            state?: string;
+          };
+          setPanes(choices ?? []);
+          if (pane && preview.paneId !== pane && preview.state !== "blocked")
+            throw new Error("Could not verify this Shell. Reopen Shell and try again.");
+          setTarget(preview as ShellSelectionTarget);
           setError(undefined);
         }
       } catch (failure) {
@@ -137,7 +152,9 @@ export function ShellSelectionDialog({
 
   async function run(): Promise<void> {
     if (
+      loading ||
       !target ||
+      target.state === "blocked" ||
       submitting.current ||
       !content.trim() ||
       content.length > SHELL_SELECTION_LIMIT
@@ -174,7 +191,7 @@ export function ShellSelectionDialog({
         if (response.status === 409) await destination();
         throw new Error(body?.message ?? "Could not send the selection to Shell.");
       }
-      if (mounted.current) onSent();
+      if (mounted.current) onSent(target.paneId);
     } catch (failure) {
       if (mounted.current) {
         setError(
@@ -207,7 +224,7 @@ export function ShellSelectionDialog({
           if (event.key !== "Tab" || !panel.current) return;
           const controls = [
             ...panel.current.querySelectorAll<HTMLElement>(
-              "button:not(:disabled), textarea:not(:disabled)",
+              "button:not(:disabled), select:not(:disabled), textarea:not(:disabled)",
             ),
           ];
           const first = controls[0];
@@ -238,6 +255,32 @@ export function ShellSelectionDialog({
         <div className="shell-selection-destination">
           <span>DESTINATION</span>
           <strong title={sessionTitle}>{sessionTitle}</strong>
+          {panes.length > 0 &&
+            (panes.length > 1 || !target?.paneId ? (
+              <select
+                aria-label="Destination Shell"
+                disabled={running || loading}
+                value={target?.paneId ?? ""}
+                onChange={(event) => {
+                  setTarget(undefined);
+                  setLoading(true);
+                  setPane(event.target.value);
+                }}
+              >
+                {!target?.paneId && (
+                  <option value="" disabled>
+                    {loading ? "Checking…" : "Choose a Shell"}
+                  </option>
+                )}
+                {panes.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <strong>{panes[0]?.name}</strong>
+            ))}
           <code title={target?.cwd}>
             {loading ? "Checking Shell…" : (target?.cwd ?? "Destination unavailable")}
           </code>

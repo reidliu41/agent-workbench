@@ -8,8 +8,8 @@ import type { IPty } from "node-pty";
 const executeFile = promisify(execFile);
 const shells = new Set(["bash", "zsh", "fish", "sh", "dash", "ksh"]);
 
-/** Inspect only on preview/confirmation; never run commands inside the PTY. */
-export async function inspectSelectionShell(terminal: IPty): Promise<{ cwd: string; idle: boolean }> {
+/** Inspect on demand without sending commands or keystrokes to the PTY. */
+export async function inspectSelectionShell(terminal: IPty, checkJobs = false): Promise<{ cwd: string; idle: boolean; jobs?: boolean }> {
   if (process.platform === "linux") {
     let pid = terminal.pid;
     let stat = await readFile(`/proc/${pid}/stat`, "utf8");
@@ -26,7 +26,10 @@ export async function inspectSelectionShell(terminal: IPty): Promise<{ cwd: stri
     // comm can contain spaces and parentheses; the remaining fields start at state.
     const end = stat.lastIndexOf(")");
     const name = stat.slice(stat.indexOf("(") + 1, end).replace(/^-/, "");
-    return { cwd, idle: shells.has(name) && Number(fields[2]) > 0 && fields[2] === fields[5] };
+    // Check for background jobs only when closing. A regular command
+    // preview may still use an empty prompt while jobs are running.
+    const jobs = checkJobs && !!(await readFile(`/proc/${terminal.pid}/task/${terminal.pid}/children`, "utf8")).trim();
+    return { cwd, jobs, idle: shells.has(name) && Number(fields[2]) > 0 && fields[2] === fields[5] };
   }
   if (process.platform === "darwin") {
     const { stdout: processList } = await executeFile("ps", ["-axo", "pid=,ppid=,stat=,comm="], {
@@ -52,7 +55,7 @@ export async function inspectSelectionShell(terminal: IPty): Promise<{ cwd: stri
     });
     const cwd = stdout.split("\n").find((line) => line.startsWith("n/"))?.slice(1);
     if (!cwd) throw new Error("Could not read the Shell working directory.");
-    return { cwd, idle: Boolean(foreground && shells.has(foreground.name)) };
+    return { cwd, jobs: checkJobs && descendants.size > 1, idle: Boolean(foreground && shells.has(foreground.name)) };
   }
   throw new Error("Shell readiness cannot be verified on this platform.");
 }

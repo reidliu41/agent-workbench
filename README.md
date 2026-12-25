@@ -241,7 +241,7 @@ flowchart LR
 | **Global Activity Center** | Bell, filters, read state and per-session mute | Tracks working, approval, input, finished and failed turns across Codex (managed and external), Claude Code, OpenCode, profile-scoped Mad Hermes, and the local Brainstorm Mix session runner. Upstream `MixRooms` P2P lifecycle hooks are intentionally omitted, so no peer-to-peer listener, proxy, or exposure path is added. Live decisions stay in memory; the private bounded journal stores titles, IDs, timestamps, read state and mute choices only. |
 | **Session Board & Stacks** | 3-column To do / Doing / Done Kanban | Sidebar **Move on Board** shortcuts that update Board and Graph without polling, reusable tags, pins, remembered new-session lane and split preferences, custom names/icons, independent expand/collapse controls, and native session timestamps. |
 | **Dependency Graph & Handoffs** | Pan / Fit / Auto layout, Review and Auto handoff modes | Saved negative and positive node coordinates, editable message instructions, handoff history, and native receipt tracking. |
-| **Terminal & Independent Shell** | `xterm.js 6` plus headless serialization | Lazy PTY attach, Select commands to editable Run in Shell preview with empty-prompt readiness check, independent 80%-200% zoom, and hyperlink preview popover. |
+| **Terminal & Independent Shell** | `xterm.js 6` plus headless serialization | Lazy PTY attach, Select commands to editable Run in Shell preview with empty-prompt readiness check, independent 80%-200% zoom, hyperlink preview popover, resizable splits and tabs per session with renaming, maximization and divider drag. |
 | **Libraries & Discovery** | Prompt Library, Native Skill Library, Saved Shell Commands, Favorite Folders | Send with Enter and per-prompt Temporary content, native skill catalog, saved commands, and a validated folder picker. |
 | **Input & Accessibility** | Dictation/IME unified composition pipeline | `&inputDebug=1` privacy-safe Input trace, OSC 52 browser clipboard forwarding, and `axe-core` verified dialogs with focus restoration. |
 | **Dual-mode `mad-core-ux` UI** | Dark / Light / System themes | High-Contrast and Density tokens, `Ctrl/Cmd+K` Command Palette, and a hover/keyboard themed Agent Picker. |
@@ -305,6 +305,19 @@ Sidebar and Board cards start collapsed. Use the compact button beside Refresh i
 In the sidebar, open **… → Move on Board** and choose **To do**, **Doing**, or **Done** without leaving the current session. The highlighted lane is the current one, and moving to Done follows the same handoff settings as dragging the card on Board. Board and Graph update immediately from this menu without extra polling, and the active terminal keeps running.
 
 The new-session dialog remembers **Open to the right** and the last selected Board lane in private browser storage across agents and reloads. Stored preferences are accepted only when they exactly match a known lane or the checkbox state, so tampered values fall back to safe defaults. When splitting is unavailable, the saved split preference is preserved for later.
+
+</details>
+
+<details>
+<summary>Shell splits and tabs</summary>
+
+Open **Shell** in a session. Choose **Split down** or **Split right** to run another terminal alongside the first, or **+** for a separate tab. The new terminal starts in the selected Shell's current directory when available, falling back to the session directory. Each terminal has its own process and input. Narrow panels show tabs when the split cannot fit.
+
+- Drag a divider to resize the two adjacent areas. Double-click it to restore an equal split. With the divider focused, use the arrow keys to resize or Enter to reset.
+- Double-click a name to rename a terminal. Double-click the header background to maximize or restore a pane.
+- **Run in Shell** selects the last terminal you focused in this browser tab. Check the name and directory or choose another terminal before running. A busy terminal never redirects your command to a different one.
+- Collapse **Shell** to leave tasks running. **×** ends that terminal for everyone viewing the session. Workbench asks before closing a busy terminal or discarding unfinished input.
+- Layouts and names stay with the running session host across page reloads and managed gateway restarts. A full shutdown ends all terminals and clears their layouts.
 
 </details>
 

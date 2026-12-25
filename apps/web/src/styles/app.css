@@ -1240,8 +1240,7 @@
     min-width: 0;
   }
   .terminal-zoom-controls,
-  .terminal-question-actions,
-  .shell-terminal-actions {
+  .terminal-question-actions {
     display: flex;
     align-items: center;
     gap: var(--space-1);
@@ -2897,6 +2896,11 @@
     overflow-wrap: anywhere;
     color: var(--aw-secondary);
     font-size: 12px;
+  }
+  .shell-selection-destination select {
+    width: 100%;
+    min-width: 0;
+    color-scheme: dark light;
   }
   .shell-selection-editor {
     flex: 1;

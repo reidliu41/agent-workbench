@@ -288,3 +288,5 @@ aw-sidebar-board-*.png
 aw-card-details-*.png
 aw-new-session-name-*.png
 aw-session-name-failure-*.png
+# Shell split browser previews may be written to a custom directory.
+aw-shell-*.png
