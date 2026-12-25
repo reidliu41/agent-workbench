@@ -4,12 +4,16 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Argument, Command } from "commander";
+import { Argument, Command, Option } from "commander";
 import { defaultStorePath } from "@agent-workbench/core";
 import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
 import { WorkbenchService, servicePort, takeMixProxy, type ServiceOptions, type ServiceStatus } from "./service.js";
 import { completionScript, shells } from "./completion.js";
 import { registerCapture } from "./capture.js";
+import { serveManaged } from "./managedGateway.js";
+
+export { prepareGateway } from "@agent-workbench/server";
+export const sessionHostVersion = 1;
 
 const program = new Command();
 
@@ -25,9 +29,11 @@ program
   .helpOption("--help", "display help for command")
   .option("-h, --host <host>", "Host to bind", process.env.AGENT_WORKBENCH_HOST ?? "127.0.0.1")
   .option("-p, --port <port>", "Port to bind", process.env.AGENT_WORKBENCH_PORT ?? "3030")
-  .action(async (options: { host: string; port: string }) => {
+  .addOption(new Option("--managed").hideHelp())
+  .action(async (options: { host: string; port: string; managed?: boolean }) => {
     const port = Number.parseInt(options.port, 10);
     try {
+      if (options.managed) return await serveManaged(resolveEntry(), options.host, port);
       const started = await createWorkbenchServer({
         mixProxy: takeMixProxy(),
         host: options.host,
@@ -52,8 +58,8 @@ program
 
 const service = new WorkbenchService(resolveEntry());
 for (const command of ["start", "restart"] as const) {
-  program.command(command)
-    .description(command === "start" ? "Start the background user service (Linux/systemd)." : "Restart the background user service (stops its running sessions).")
+  const control = program.command(command)
+    .description(command === "start" ? "Start the background user service (Linux/systemd)." : "Restart the gateway while keeping running sessions connected.")
     .option("--host <host>", "Bind address; defaults to the saved service setting")
     .option("--port <port>", "Port; defaults to the saved service setting", servicePort)
     .action(async (options: ServiceOptions) => {
@@ -61,6 +67,7 @@ for (const command of ["start", "restart"] as const) {
       printServiceStatus(status);
       console.log("Run aw url to show the private access URL.");
     });
+  if (command === "restart") control.option("--cold", "Restart the whole service, stopping its running sessions.");
 }
 program.command("stop").description("Stop the background user service and its running sessions.").action(async () => printServiceStatus(await service.stop()));
 program.command("status").description("Show the background user service status without exposing its token.").action(async () => printServiceStatus(await service.status()));
@@ -138,7 +145,7 @@ program.command("completion")
   .addArgument(new Argument("<shell>").choices(shells))
   .action((shell: typeof shells[number]) => console.log(completionScript(program, shell)));
 
-program.parseAsync(process.argv).catch((error: unknown) => {
+if (!new URL(import.meta.url).searchParams.has("aw-gateway")) program.parseAsync(process.argv).catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : "The Workbench command failed.");
   process.exitCode = 1;
 });

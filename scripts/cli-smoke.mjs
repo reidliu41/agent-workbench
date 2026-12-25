@@ -13,9 +13,10 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 const exec = promisify(execFile);
 const repository = dirname(dirname(fileURLToPath(import.meta.url)));
-const entry = join(repository, "dist/cli/index.js");
+const built = join(repository, "dist/cli/index.js");
 const manifest = JSON.parse(await readFile(join(repository, "package.json"), "utf8"));
 const root = await mkdtemp(join(tmpdir(), "aw-cli-smoke-")), home = join(root, "home"), bin = join(root, "bin"), config = join(root, "user config % sample");
+const entry = join(root, "dist/cli/index.js");
 const statePath = join(root, "systemctl-state.json"), envPath = join(home, ".agent-workbench/gateway-service.env"), unitPath = join(config, "systemd/user/agent-workbench.service");
 const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: config, PATH: bin + ":" + process.env.PATH, CLAUDE_CONFIG_DIR: join(root, "claude-profile"), CODEX_HOME: join(root, "codex-profile"), AGENT_WORKBENCH_STORE_PATH: join(root, "private-data/store.json"), AGENT_WORKBENCH_TEST_SYSTEMCTL_STATE: statePath };
 env.OPENCODE_DB = join(root, "opencode.db"); env.OPENCODE_CLI_COMMAND = join(bin, "unavailable-opencode");
@@ -41,6 +42,16 @@ async function freePort() {
 let foreign;
 try {
   await mkdir(home); await mkdir(bin);
+  await mkdir(dirname(entry), { recursive: true });
+  await copyFile(built, entry);
+  await copyFile(join(repository, "package.json"), join(root, "package.json"));
+  await symlink(join(repository, "node_modules"), join(root, "node_modules"), "junction");
+  env.SHELL = "/bin/bash";
+  env.CODEX_CLI_COMMAND = join(bin, "test codex");
+  env.AGENT_WORKBENCH_TEST_CODEX_STATE = join(root, "test-codex.json");
+  await copyFile(new URL("./fixtures/codex-cli.mjs", import.meta.url), env.CODEX_CLI_COMMAND);
+  await chmod(env.CODEX_CLI_COMMAND, 0o755);
+  await writeFile(env.AGENT_WORKBENCH_TEST_CODEX_STATE, JSON.stringify({ threads: [] }));
   // Exercise the native SQLite binding from the packaged CLI, not just tsx.
   assert.equal(manifest.dependencies["better-sqlite3"], "^12.9.0");
   const native = new Database(env.OPENCODE_DB);
@@ -80,6 +91,10 @@ try {
     assert.equal((await lstat(dirname(envPath))).mode & 0o077, 0);
     const unit = await readFile(unitPath, "utf8");
     assert.ok(unit.includes("StandardOutput=null")); assert.equal(unit.includes("npm"), false); assert.equal(unit.includes(saved.AGENT_WORKBENCH_TOKEN), false);
+    await writeFile(unitPath, unit.replace("serve --managed", "serve"));
+    assert.match((await command(["restart"], false)).stderr, /restart --cold/, "a legacy service must not be interrupted without explicit consent");
+    assert.equal((await state()).pid, first.pid);
+    await writeFile(unitPath, unit);
     const status = (await command(["status"])).stdout;
     assert.doesNotMatch(unit + status, /proxy\.invalid/);
     assert.ok(status.includes(String(first.pid))); assert.equal(status.includes(saved.AGENT_WORKBENCH_TOKEN), false);
@@ -95,15 +110,19 @@ try {
     assert.equal((await state()).pid, first.pid);
     const response = await fetch(`http://127.0.0.1:${port}/api/prompts`, { method: "POST", headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ title: "Fictional CLI test", content: "Keep this private test prompt across service restarts." }) });
     assert.equal(response.status, 200, await response.text());
+    const closeSessions = await checkRestart(port, saved.AGENT_WORKBENCH_TOKEN, first.pid);
     env.https_proxy = "http://other-proxy.invalid:7778";
     delete env.NO_PROXY;
     await command(["restart", "--port", String(otherPort)]);
     const updated = await variables();
     assert.equal(updated.AGENT_WORKBENCH_MIX_https_proxy, env.https_proxy);
     assert.equal(updated.AGENT_WORKBENCH_MIX_NO_PROXY, undefined);
-    const restarted = await state(); assert.notEqual(restarted.pid, first.pid); assert.equal((await variables()).AGENT_WORKBENCH_TOKEN, saved.AGENT_WORKBENCH_TOKEN);
+    const restarted = await state(); assert.equal(restarted.pid, first.pid); assert.equal((await variables()).AGENT_WORKBENCH_TOKEN, saved.AGENT_WORKBENCH_TOKEN);
     const prompts = await fetch(`http://127.0.0.1:${otherPort}/api/prompts`, { headers: { authorization: `Bearer ${saved.AGENT_WORKBENCH_TOKEN}` } }).then((r) => r.json());
     assert.ok(JSON.stringify(prompts).includes("Fictional CLI test"));
+    await closeSessions(otherPort);
+    await command(["restart", "--cold"]);
+    assert.notEqual((await state()).pid, first.pid, "cold restart explicitly replaces the service");
     await command(["stop"]); await command(["stop"]); assert.equal((await state()).running, false);
     await command(["start"]); assert.equal((await variables()).AGENT_WORKBENCH_PORT, String(otherPort));
     await command(["stop"]);
@@ -148,6 +167,9 @@ try {
   if (process.platform !== "win32") {
     const installer = join(repository, "scripts/install-local-cli.mjs");
     const installEnv = { ...env, AGENT_WORKBENCH_BIN_DIR: bin, PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":") };
+    // The installer recognizes only launchers targeting this checkout.
+    await unlink(join(bin, "aw"));
+    await symlink(built, join(bin, "aw"));
     await unlink(join(bin, "agent-workbench"));
     const legacyLauncher = `#!/usr/bin/env bash\ncd ${repository}\nexec npm run serve -- "$@"\n`;
     await writeFile(join(bin, "agent-workbench"), legacyLauncher, { mode: 0o755 });
@@ -329,4 +351,67 @@ async function checkHttps(httpPort, token) {
   } finally { await new Promise(done => occupied.close(done)); }
   assert.equal(await readFile(mobile, "utf8"), originalMobile);
   console.log("LAN HTTPS passed: opt-in lifecycle, CA reuse, IP certificate trust, HTTP and WSS authentication, independent gateway and port conflicts.");
+}
+
+async function checkRestart(port, token, pid) {
+  const response = await fetch('http://127.0.0.1:' + port + '/api/native-sessions/open', {
+    method: 'POST', headers: {'content-type': 'application/json', authorization: 'Bearer ' + token},
+    body: JSON.stringify({backendId:'codex', title:'Restart test', cwd:root}),
+  });
+  const task = await response.json();
+  assert.ok(task.id, 'isolated session created');
+  const wait = async (test, name) => {
+    for (let n=0;n<150;n++) { if (test()) return; await new Promise(done=>setTimeout(done,40)); }
+    throw new Error("Timeout waiting for " + name);
+  };
+  async function connect(port) {
+    const ws = new WebSocket('ws://127.0.0.1:' + port + '/ws?token=' + token);
+    const view = { terminal:'', shell:'', ws, send(type,data) { ws.send(JSON.stringify({type,data,taskId:task.id,cols:100,rows:28})); } };
+    ws.on('message', data => {
+      const msg = JSON.parse(data);
+      if (msg.type === 'terminal.output') view.terminal += msg.data;
+      if (msg.type === 'shell.output') view.shell += msg.data;
+    });
+    await new Promise((resolve,reject)=>{ ws.once('open',resolve); ws.once('error', reject); });
+    view.send('terminal.open'); view.send('shell.open');
+    return view;
+  }
+  const first = await connect(port);
+  await wait(() => first.terminal.includes(task.agentSessionId) && first.shell, 'both PTYs');
+  first.send('terminal.input', 'AW_ACTIVITY approval\r');
+  first.send('shell.input', "export AW_LIVE=still_here; printf 'before=%s\\n' $$; while [ ! -e finish-test ]; do sleep 0.1; done; printf 'after=%s:%s\\n' $$ \"$AW_LIVE\"\r");
+  await wait(() => first.terminal.includes('Would you like') && /before=\d+/.test(first.shell), 'live process and approval');
+  const shellPID = first.shell.match(/before=(\d+)/)[1];
+  // Change a harmless response in the isolated package only. A restart must
+  // load the changed HTTP handler, not just return a successful status.
+  const bundle = await readFile(entry, 'utf8');
+  const updated = bundle.replace('label: "Generic CLI fallback"', 'label: "Reloaded test gateway"');
+  assert.ok(bundle !== updated, "the isolated package includes the test response");
+  await writeFile(entry, updated);
+  await command(['restart']);
+  assert.equal((await state()).pid,pid);
+  const config = await fetch('http://127.0.0.1:' + port + '/api/runtime/config', {headers:{authorization:'Bearer ' + token}});
+  assert.ok((await config.json()).backendCommands.some(item => item.label === 'Reloaded test gateway'));
+  assert.equal(first.ws.readyState, WebSocket.OPEN);
+  const occupied = createServer();
+  await new Promise(resolve => occupied.listen(0,'127.0.0.1',resolve));
+  try {
+    const result = await command(['restart','--port',String(occupied.address().port)],false);
+    assert.match(result.stderr,/previous gateway/);
+    assert.equal((await variables()).AGENT_WORKBENCH_PORT,String(port));
+    assert.equal(first.ws.readyState,WebSocket.OPEN);
+  } finally { occupied.close(); }
+  return async nextPort => {
+    const second = await connect(nextPort);
+    await wait(() => second.terminal.includes('Would you like') && second.shell.includes('before=' + shellPID), 'reattached terminal screens');
+    await writeFile(join(root,'finish-test'),'done');
+    await wait(() => [first,second].every(view => view.shell.includes('after=' + shellPID + ':still_here')), 'same shell, process and environment on both connections');
+    first.send('terminal.input', 'AW_ACTIVITY working\r');
+    await wait(() => [first,second].every(view => view.terminal.includes('Implementing sample')), 'unchanged CLI on both sockets');
+    const log = await readFile(env.AGENT_WORKBENCH_TEST_CODEX_STATE + '.log','utf8');
+    assert.equal(log.split('"tty.start"').length - 1, 1, 'gateway never relaunched the CLI');
+    first.send('terminal.stop'); first.send('shell.stop');
+    first.ws.close(); second.ws.close();
+    console.log('Live restart passed: preserved PTYs, active command, approval, WebSockets, variables, port change and failed-bind rollback.');
+  };
 }

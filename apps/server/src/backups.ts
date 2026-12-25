@@ -14,12 +14,13 @@ const prefix = new Map([["codex", "codex"], ["claude", "claude"], ["opencode", "
 
 type BrowserData = { version: number; settings: unknown[]; rooms: unknown[]; lessons: unknown[] };
 
-export function registerBackups(app: FastifyInstance, store: string,
-  authorize: (request: FastifyRequest, reply: FastifyReply) => Promise<void>) {
-  let busy = false;
-  let ready: { id: string; secret: string; path: string; size: number; filename: string; timer: NodeJS.Timeout; dispose: () => Promise<void> } | undefined;
-  app.addHook("onClose", async () => { await ready?.dispose(); });
+export interface BackupState {
+  busy: boolean;
+  ready?: { id: string; secret: string; path: string; size: number; filename: string; timer: NodeJS.Timeout; dispose: () => Promise<void> };
+}
 
+export function registerBackups(app: FastifyInstance, store: string, state: BackupState,
+  authorize: (request: FastifyRequest, reply: FastifyReply) => Promise<void>) {
   app.post<{ Params: { agent: string }; Querystring: { offset: string; stamp?: string }; Body: BrowserData }>(
     "/api/backups/:agent", { bodyLimit: 32 * 1024 * 1024, onRequest: authorize }, async (request, reply) => {
       reply.header("Cache-Control", "no-store");
@@ -30,8 +31,8 @@ export function registerBackups(app: FastifyInstance, store: string,
           ![browser.settings, browser.rooms, browser.lessons].every(Array.isArray)) {
         return reply.code(400).send({ message: "Invalid backup request." });
       }
-      if (busy) return reply.code(409).send({ message: "A backup is already in progress. Please try again shortly." });
-      busy = true;
+      if (state.busy) return reply.code(409).send({ message: "A backup is already in progress. Please try again shortly." });
+      state.busy = true;
       const controller = new AbortController();
       const abort = () => controller.abort();
       reply.raw.once("close", abort);
@@ -50,9 +51,9 @@ export function registerBackups(app: FastifyInstance, store: string,
       let timer: NodeJS.Timeout | undefined;
       const dispose = async () => {
         clearTimeout(timer);
-        if (ready?.id === id) ready = undefined;
+        if (state.ready?.id === id) state.ready = undefined;
         if (directory) await rm(directory, { recursive: true, force: true }).catch(() => app.log.warn("Temporary backup cleanup failed"));
-        busy = false;
+        state.busy = false;
       };
       try {
         if (stream) {
@@ -72,7 +73,7 @@ export function registerBackups(app: FastifyInstance, store: string,
         controller.signal.throwIfAborted();
         timer = setTimeout(() => void dispose(), lifetime);
         timer.unref();
-        ready = { id, secret, path, size, filename, timer, dispose };
+        state.ready = { id, secret, path, size, filename, timer, dispose };
         // Let the browser stream to disk without putting the gateway token in
         // its download history. Both the random URL and the cookie are required.
         const download = { url, filename, count, size, skipped };
@@ -98,16 +99,16 @@ export function registerBackups(app: FastifyInstance, store: string,
     });
 
   function matches(request: FastifyRequest) {
-    return !!ready && request.method === "GET" && request.routeOptions.url === downloadRoute &&
-      (request.params as { id: string }).id === ready.id &&
-      request.headers.cookie?.split(/;\s*/).includes(cookieName + "=" + ready.secret);
+    return !!state.ready && request.method === "GET" && request.routeOptions.url === downloadRoute &&
+      (request.params as { id: string }).id === state.ready.id &&
+      request.headers.cookie?.split(/;\s*/).includes(cookieName + "=" + state.ready.secret);
   }
 
   app.get(downloadRoute, { exposeHeadRoute: false }, (request, reply) => {
-    if (!ready || !matches(request)) return reply.code(404).send({ message: "Download expired. Create a new backup." });
-    const item = ready;
+    if (!state.ready || !matches(request)) return reply.code(404).send({ message: "Download expired. Create a new backup." });
+    const item = state.ready;
     clearTimeout(item.timer);
-    ready = undefined;
+    state.ready = undefined;
     reply.raw.once("close", () => void item.dispose());
     return reply.header("Set-Cookie", cookieName + "=; HttpOnly; SameSite=Strict; Max-Age=0; Path=/api/backups/download/" + item.id)
       .header("Cache-Control", "private, no-store")

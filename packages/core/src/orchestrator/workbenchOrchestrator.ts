@@ -340,28 +340,32 @@ export class WorkbenchOrchestrator {
     return { defaultCwd: process.cwd(), sessions };
   }
 
-  private async launchSettings(backend: string, id?: string): Promise<Pick<LaunchOptions, "launch" | "fromMix">> {
-    const saved = id ? (await this.options.store.getSessionCustomizations(backend))[id]?.launch
+  private async launchSettings(backend: string, id?: string): Promise<Pick<LaunchOptions, "launch" | "fromMix"> & { name?: string }> {
+    const customization = id ? (await this.options.store.getSessionCustomizations(backend))[id] : undefined;
+    const name = customization?.name;
+    const saved = id ? customization?.launch
       : await this.options.store.getLaunchDefault(backend);
     // Older Claude preferences may include a provider-specific override.
-    if (saved) return { launch: backend === "claude" ? { network: saved.network } : saved };
+    if (saved) return { name, launch: backend === "claude" ? { network: saved.network } : saved };
     if (id && (backend === "codex" || backend === "claude")) {
       const member = this.mix.sessionMember(backend, id);
-      if (member) return { fromMix: true, launch: { network: member.network ?? "auto", model: member.codexModel } };
+      if (member) return { name, fromMix: true, launch: { network: member.network ?? "auto", model: member.codexModel } };
     }
-    return { launch: { network: "auto" } };
+    return { name, launch: { network: "auto" } };
   }
 
   async launchOptions(backend: string, id?: string): Promise<LaunchOptions> {
+    const { name: _name, ...settings } = await this.launchSettings(backend, id);
     return {
-      ...await this.launchSettings(backend, id),
+      ...settings,
       proxyAvailable: hasProxy(process.env) || hasProxy(this.options.mixProxy ?? {}),
       codexModels: backend === "codex" ? await codexModels() : [],
     };
   }
 
   async nativeLaunch(backend: string, id: string) {
-    return prepareLaunch(backend, (await this.launchSettings(backend, id)).launch, this.options.mixProxy);
+    const { launch, name } = await this.launchSettings(backend, id);
+    return { ...prepareLaunch(backend, launch, this.options.mixProxy), name };
   }
 
   async openNativeSession(input: OpenNativeCliSessionRequest): Promise<Task> {

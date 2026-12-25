@@ -1,0 +1,66 @@
+.activity-panel {
+  position: fixed;
+  z-index: 260;
+  top: var(--activity-top);
+  left: max(10px, env(safe-area-inset-left));
+  width: min(436px, calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: min(650px, calc(var(--mobile-height, 100dvh) - var(--activity-top) - 14px - env(safe-area-inset-bottom)));
+  display: flex;
+  flex-direction: column;
+  color: var(--aw-text);
+  background: linear-gradient(150deg, #253330, #192423);
+  border: 1px solid var(--aw-border);
+  box-shadow: 0 14px 40px #0009, inset 0 1px 0 #ffffff08;
+  border-radius: 12px;
+  overflow: hidden;
+  outline: none;
+}
+.activity-panel > header { display: flex; align-items: center; gap: 7px; padding: 12px 12px 4px 16px; }
+.activity-panel > header strong { font-size: 18px; margin-right: auto; }
+.activity-panel > header button { font-size: 12px; min-height: 30px; min-width: 30px; padding: 0 9px; }
+.activity-panel > header button:last-child { font-size: 17px; padding: 0; }
+.activity-panel button { user-select: none; -webkit-tap-highlight-color: transparent; }
+.activity-panel button:focus-visible { outline-offset: -2px; }
+.activity-filters { display: flex; gap: 2px; padding: 0 8px; overflow-x: auto; flex-shrink: 0; border-bottom: 1px solid var(--aw-divider); }
+.activity-filters button, .activity-item button { background: transparent; color: var(--aw-secondary); border: none; }
+.activity-filters button {
+  padding: 0 7px;
+  font-size: 13px;
+  white-space: nowrap;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  min-height: 40px;
+}
+.activity-filters button:hover { color: var(--aw-text); }
+.activity-filters button[aria-pressed=true] { border-color: var(--aw-accent); color: var(--aw-accent); }
+.activity-filters b { margin-left: 5px; font-size: 11px; border-radius: 6px; background: #ffd593; color: #382412; padding: 1px 5px; }
+.activity-items { overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 8px; scrollbar-width: thin; }
+.activity-panel p { color: var(--aw-muted); font-size: 14px; padding: 15px; line-height: 1.55; margin: 0; }
+.activity-panel p[role=alert] { color: #ffb2a6; }
+.activity-item { --status: var(--aw-mint); display: flex; align-items: center; border-radius: 8px; padding-right: 5px; }
+.activity-item + .activity-item { border-top: 1px solid var(--aw-divider); }
+.activity-item:is(:hover,:focus-within) { background: var(--aw-hover); }
+.activity-item[data-state=approval], .activity-item[data-state=input] { --status: #ffd593; }
+.activity-item[data-state=failed] { --status: #ffb2a6; }
+.activity-item[data-state=working] { --status: #9dd6ff; }
+.activity-item .activity-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; padding: 11px 8px; }
+.activity-symbol { display: grid; place-items: center; color: var(--status); background: color-mix(in srgb, var(--status) 10%, transparent); border-radius: 9px; width: 31px; height: 31px; flex-shrink: 0; }
+.activity-description { min-width: 0; display: grid; gap: 4px; font-weight: 500; color: var(--status); font-size: 13px; }
+.activity-description strong { color: var(--aw-session-title); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.activity-description small { font-size: 12px; color: var(--aw-session-meta); }
+.activity-description span small { margin-left: 6px; }
+.activity-description i { display: inline-block; vertical-align: 2px; background: var(--aw-accent); width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; }
+.activity-item .activity-action { display: grid; place-items: center; width: 32px; min-height: 32px; padding: 0; color: var(--aw-muted); }
+.activity-item .activity-action:hover { color: var(--aw-text); background: var(--aw-control-hover); }
+@media (max-width: 440px) {
+  .activity-filters { justify-content: space-between; }
+  .activity-filters button { padding: 0 3px; font-size: 12px; }
+  .activity-item .activity-action { min-height: 40px; width: 35px; }
+  .activity-item .activity-open { gap: 7px; padding-left: 4px; }
+}
+
+@media (max-width: 365px) {
+  .activity-filters { padding-inline: 4px; gap: 0; }
+  .activity-filters button { padding-inline: 2px; font-size: 11px; }
+  .activity-filters b { margin-left: 2px; padding-inline: 3px; }
+}

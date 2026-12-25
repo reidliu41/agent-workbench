@@ -64,6 +64,24 @@ try {
   }
   const a=await attach(task),b=await attach(task);
   let starts=(await events()).filter(event=>event.kind==='start');assert.equal(starts.length,1);assert.deepEqual(starts[0].args,['-s',id(1)]);assert.equal(starts[0].cwd,project);
+  const activity = new WebSocket(base.replace('http:', 'ws:') + '/ws?activity=1&token=' + token);
+  sockets.push(activity);
+  const feed = [];
+  activity.on('message', raw => feed.push(JSON.parse(raw)));
+  await new Promise(resolve => activity.once('open', resolve));
+  activity.send(JSON.stringify({type:'subscribe.activity', backendId:'codex', center:'open'}));
+  await wait(() => feed.some(m => m.center?.reset), 'activity snapshot');
+  const input = state => a.ws.send(JSON.stringify({type:'terminal.input', taskId:task.id, data:'AW_ACTIVITY ' + state + '\r'}));
+  for (const state of ['working', 'approval']) {
+    input(state);
+    await wait(() => feed.some(m => m.center?.entries?.some(item =>
+      item.state === state && item.backendId === 'opencode' && item.sessionId === id(1))), state);
+  }
+  input('idle');
+  await wait(() => feed.at(-1)?.center?.unread === 0, 'OpenCode idle');
+  assert.equal(feed.filter(m => m.type === 'session.activity').length, 1, 'Codex icons do not subscribe to OpenCode');
+  assert.equal(feed.some(m => m.center?.entries?.some(item => item.state === 'finished')), false, 'idle alone never implies success');
+  activity.close();
   assert.equal(a.output.includes('\u001b[32m'),true);
   a.ws.send(JSON.stringify({type:'terminal.input',taskId:task.id,data:'A new sample question\r'})); await wait(()=>b.output.includes('OPENCODE_REPLY A new sample question'),'shared live output');
   assert.equal((await api(`/api/sessions/${task.id}/questions`)).questions.length,2);

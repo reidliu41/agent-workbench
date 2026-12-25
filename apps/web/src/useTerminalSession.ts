@@ -660,8 +660,16 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       clear: () => { wheel.reset(); cancelNavigation(true); terminal.clear(); send("clear"); terminal.focus(); },
       stop: () => { wheel.reset(); cancelNavigation(); send("stop"); },
     };
+    // Reveal existing local scrollback without typing or sending keys to the CLI.
+    const revealActivity = () => {
+      wheel.reset();
+      terminal.scrollToBottom();
+      if (!mobile) terminal.focus();
+    };
+    if (channel === "terminal") container.addEventListener("aw-show-activity", revealActivity);
     connect();
     return () => {
+      container.removeEventListener("aw-show-activity", revealActivity);
       cancelLinkRequest();
       cancelNavigation(true);
       menus?.reset();

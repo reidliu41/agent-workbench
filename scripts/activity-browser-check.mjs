@@ -1,6 +1,8 @@
 // Real gateway + fake native CLI processes in the existing isolated harnesses.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
+import Database from 'better-sqlite3';
 import { WebSocket } from 'ws';
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || 'puppeteer-core');
 const { base, token, statePath, logPath, project } = JSON.parse(process.argv[2]);
@@ -27,7 +29,10 @@ const errors = []; page.on('pageerror', (error) => errors.push(error.message));
 await page.evaluateOnNewDocument(() => {
   window.__activitySockets = [];
   const Native = window.WebSocket;
-  window.WebSocket = class extends Native { constructor(...args) { super(...args); if (String(args[0]).includes('activity=1')) window.__activitySockets.push(this); } };
+  window.WebSocket = class extends Native { constructor(...args) { super(...args); if (String(args[0]).includes('activity=1')) {
+    window.__activitySockets.push(this);
+    this.addEventListener("message", e => { if (JSON.parse(e.data).center) window.__centerFrames = (window.__centerFrames || 0) + 1; });
+  } } };
 });
 const icon = (id, surface = 'sidebar') => surface === 'graph'
   ? `.graph-node[data-graph-node="${id}"] .session-icon`
@@ -44,6 +49,7 @@ async function active(expected) {
 }
 async function steady(controls, monitor) {
   const messageCount = monitor.messages.length;
+  const frames = await page.evaluate(() => window.__centerFrames || 0);
   await page.evaluate(() => {
     window.__activityMutations = [];
     window.__activityObserver = new MutationObserver((records) => window.__activityMutations.push(...records.map((r) => r.type)));
@@ -52,6 +58,7 @@ async function steady(controls, monitor) {
   });
   for (let i = 0; i < 50; i++) controls[0].input('noise');
   await delay(600);
+  assert.equal(await page.evaluate(() => window.__centerFrames || 0), frames, '50 repaints send zero Activity updates');
   assert.equal(monitor.messages.length, messageCount, '50 repaints send zero redundant state frames');
   assert.deepEqual(await page.evaluate(() => { window.__activityObserver.disconnect(); return window.__activityMutations; }), [], 'steady animation does not mutate or rerender cards or Graph nodes');
 }
@@ -61,6 +68,9 @@ async function oneConnection() {
 }
 let phase = 'authentication and idle subscription';
 try {
+  assert.equal((await fetch(base + '/api/activity', {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'readAll' }),
+  })).status, 401);
   const denied = await socket(true, false);
   if (denied.ws.readyState !== WebSocket.CLOSED) assert.equal(await new Promise((resolve) => denied.ws.once('close', resolve)), 1008);
   assert.deepEqual(denied.messages, []);
@@ -78,6 +88,27 @@ try {
   await page.goto(`${base}/?token=${token}&backend=${backend}&view=board`, { waitUntil: 'networkidle0' });
   await page.waitForSelector(icon(ids[0])); await page.waitForSelector(icon(ids[0], 'board')); await active([]); await oneConnection();
   assert.equal(await starts(), initialStarts, 'observing activity must not open any CLI');
+  if (statePath) {
+    phase = 'Codex resumed outside Workbench, no managed PTY';
+    const db = new Database(join(dirname(statePath), 'codex-home', 'thread_history_1.sqlite'));
+    try {
+      db.pragma('journal_mode = WAL');
+      db.exec('CREATE TABLE thread_turns (thread_id TEXT, turn_id TEXT, status TEXT, started_at INTEGER, PRIMARY KEY(thread_id, turn_id))');
+      // The native harness already has an AW terminal on ids[0]. Only ids[1]
+      // should use the external source, including when both rows change together.
+      for (const id of ids) db.prepare("INSERT INTO thread_turns VALUES (?, 'external', 'inProgress', unixepoch())").run(id);
+      await active([ids[1]]);
+      await page.waitForSelector('.activity-trigger[title="Activity · 1 working"] .activity-pulse');
+      assert.equal(await page.$('.activity-trigger b'), null);
+      assert.equal(await starts(), initialStarts, 'an outside turn never launches another CLI');
+      db.exec("UPDATE thread_turns SET status='completed'");
+      await active([]);
+      await page.waitForSelector('.activity-trigger[title="Activity · 1 unread"] b');
+      assert.equal(await page.$('.activity-pulse'), null);
+      await api('/api/activity', {action: 'readAll'}, 'PATCH');
+      await page.waitForSelector('.activity-trigger b', { hidden: true });
+    } finally { db.close(); }
+  }
   for (const surface of ['sidebar', 'board']) assert.equal(await page.$eval(icon(ids[0], surface), (el) => getComputedStyle(el).animationName), 'none');
   const boardSize = await page.$eval(icon(ids[0], 'board'), (el) => { const card = el.closest('[data-session-id]'); return { width: card.offsetWidth, height: card.offsetHeight }; });
 
@@ -103,6 +134,8 @@ try {
   await delay(380);
   assert.notEqual(await page.$eval(icon(ids[0]), (el) => getComputedStyle(el).opacity), originalOpacity, 'CSS opacity actually pulses');
   controls[1].input('working'); await active(ids);
+  await page.waitForSelector('.activity-trigger[title*="2 working"] .activity-pulse');
+  assert.equal(await page.$eval('.activity-pulse', el => getComputedStyle(el).animationName), 'session-working-pulse');
   await delay(650); await active(ids); // A quiet long task stays active.
   assert.equal(other.messages.length, 1, 'working state is isolated by backend');
 
@@ -117,6 +150,7 @@ try {
   assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => getComputedStyle(el).animationName), 'session-working-pulse');
   assert.deepEqual(await page.$eval(`[data-graph-node="${ids[0]}"]`, (el) => ({ width: el.style.width, height: el.style.height })), { width: '270px', height: '148px' }, 'Graph dimensions and connection geometry stay unchanged');
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  assert.equal(await page.$eval('.activity-pulse', el => getComputedStyle(el).animationName), 'none');
   assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => getComputedStyle(el).animationName), 'none');
   assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => getComputedStyle(el).filter), 'none');
   assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => el.getAttribute('aria-label')), 'AI working');
@@ -157,6 +191,53 @@ try {
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
   await page.screenshot({ path: `/tmp/aw-session-activity-${backend}.png` });
 
+  phase = 'Activity panel, deferred loading, independent devices and pending decisions';
+  assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").some(r => r.name.includes("/ActivityPanel-"))), false);
+  const phone = await browser.newPage();
+  phone.setDefaultTimeout(7000);
+  await phone.setViewport({ width: 375, height: 760, isMobile: true, hasTouch: true });
+  await phone.goto(`${base}/mobile/?token=${token}&backend=${backend}`);
+  await phone.waitForSelector('.activity-trigger');
+  await phone.waitForSelector('.activity-trigger .activity-pulse');
+  await page.bringToFront();
+  const trigger = '.activity-trigger';
+  const approval = '.activity-item[data-state=approval]';
+  const working = '.activity-item[data-state=working]';
+  await page.click(trigger);
+  await page.waitForSelector(working);
+  assert.equal((await page.$$(working)).length, 2);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector('.activity-panel', { hidden: true });
+  await page.click(trigger);
+  controls[0].input('approval'); await active([ids[1]]);
+  await page.waitForSelector(approval);
+  await phone.bringToFront();
+  await phone.tap(trigger);
+  await phone.waitForSelector(approval);
+  await api('/api/native-sessions/customization', { backendId: backend, sessionId: ids[0], name: 'Cache review' }, 'PATCH');
+  const shared = await socket(true);
+  shared.send({ type: 'subscribe.activity', backendId: 'all', center: 'open' });
+  await wait(() => shared.messages.some(m => m.center?.entries?.some(item => item.sessionId === ids[0] && item.title === 'Cache review')), 'shared title');
+  shared.ws.close();
+  await phone.tap(approval + ' [aria-label="Mute session"]');
+  await page.bringToFront();
+  await page.waitForSelector(approval + '[data-muted=true]');
+  await page.click(approval + ' [aria-label="Unmute session"]');
+  await phone.bringToFront();
+  await phone.waitForSelector(approval + '[data-muted=false]');
+  await phone.tap('.activity-filters button:nth-child(2)');
+  assert.equal(await phone.$(working), null);
+  await phone.tap('.activity-filters button:first-child');
+  for (const width of [320, 375]) {
+    await phone.setViewport({ width, height: 760, isMobile: true, hasTouch: true });
+    assert.ok(await phone.$eval('.activity-panel', el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth));
+  }
+  await phone.screenshot({ path: `/tmp/aw-activity-center-mobile-${backend}.png` });
+  await page.bringToFront();
+  await page.screenshot({ path: `/tmp/aw-activity-center-${backend}.png` });
+  assert.equal(await starts(), beforeReload, 'browsing activities never opens a terminal');
+  await phone.close();
+  await page.click('[aria-label="Close activity"]');
   phase = 'approval, completion, detached viewer and process exit';
   controls[0].input('approval'); await active([ids[1]]);
   controls[0].input('working'); await active(ids);
@@ -166,6 +247,27 @@ try {
     await wait(() => controls[0].messages.some(m => m.data?.includes('>_ Session status')), 'status overlay');
     await delay(450); await active(ids);
     controls[0].input('done'); await active([ids[1]]);
+    await page.click(trigger);
+    await page.waitForSelector('.activity-item[data-state=finished]');
+    controls[0].input('question');
+    await page.waitForSelector('.activity-item[data-state=input]');
+    await page.click('.activity-panel header button:first-of-type');
+    await page.waitForFunction(() => document.querySelector('.activity-trigger b')?.textContent === '1');
+    assert.ok(await page.$('.activity-item[data-state=input]'), 'bulk read preserves unresolved input');
+    await page.click('.activity-item[data-state=finished] [aria-label="Mark unread"]');
+    await page.waitForFunction(() => document.querySelector('.activity-trigger b')?.textContent === '2');
+    await page.click('.activity-item[data-state=finished] [aria-label="Mark read"]');
+    await page.waitForFunction(() => document.querySelector('.activity-trigger b')?.textContent === '1');
+    controls[0].input('status'); await active(ids);
+    controls[0].input('failure'); await active([ids[1]]);
+    await page.waitForSelector('.activity-item[data-state=failed]');
+    await page.click('.activity-filters button:last-child');
+    assert.equal((await page.$$('.activity-item')).length, 1);
+    await page.click('.activity-item[data-state=failed] .activity-open');
+    await page.waitForSelector(`.session-pane[data-session-id="${ids[0]}"] .xterm`);
+    await page.waitForSelector('.activity-trigger b', { hidden: true });
+    assert.equal(await starts(), beforeReload, 'jumping to a running session reuses its PTY');
+    await page.click('[aria-label="Board"]'); await page.waitForSelector(icon(ids[0], 'board'));
     controls[0].input('status'); await active(ids);
   }
   controls[0].ws.close(); await delay(400); await active(ids);

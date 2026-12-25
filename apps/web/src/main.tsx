@@ -22,7 +22,7 @@ import { RichMessage } from "./RichMessage";
 import { AgentSelector, isVisibleAgent } from "./AgentSelector";
 import { matchesSessionTags, SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { useSessionSearch } from "./useSessionSearch";
-import { SessionActivityProvider, SessionActivityIcon } from "./SessionActivity";
+import { ActivityButton, SessionActivityProvider, SessionActivityIcon } from "./SessionActivity";
 import { useSessionOrganization } from "./useSessionOrganization";
 import { TagEditor } from "./TagEditor";
 import { SessionTagBadges } from "./SessionTags";
@@ -269,6 +269,19 @@ function App(): React.JSX.Element {
     navigation.navigate({ backendId: value, sessionId: undefined, stackId: undefined, tags: [], view: view === "settings" ? "session" : view, returnView: undefined });
   }
 
+  const activity = <ActivityButton catalogs={catalogs} onChange={input =>
+    api<void>("/api/activity", { method: "PATCH", body: JSON.stringify(input) })}
+    onOpen={item => {
+      const session = { backendId: item.backendId, id: item.sessionId };
+      layout.selectSession(session);
+      requestAnimationFrame(() => {
+        const pane = document.querySelector<HTMLElement>(`.session-pane[data-agent="${session.backendId}"][data-session-id="${CSS.escape(session.id)}"]`);
+        if (!pane || pane.dataset.active !== "true") return;
+        pane.scrollIntoView({ inline: "nearest", block: "nearest" });
+        pane.querySelector(".native-session-output .native-terminal-surface")?.dispatchEvent(new Event("aw-show-activity"));
+      });
+    }} />;
+
   function openSession(session: NativeCliSession, append = false): void {
     layout.select(session, append);
     if (split && view === "session") revealOpenPane(session);
@@ -414,6 +427,7 @@ function App(): React.JSX.Element {
       <aside className="sidebar native-sidebar">
         <div className="brand">
           <span className="brand-mark">AW</span>
+          {(!mobile || !sessionId || view !== "session") && activity}
           <div className="brand-copy">
             <h1>Agent <span>Workbench</span></h1>
             {!mobile && <nav aria-label="Workspace views" className="brand-actions">
@@ -473,11 +487,12 @@ function App(): React.JSX.Element {
         </section>
       </aside>
       <section className="native-main-panel">
-        {mobile && view === "session" && sessionId && <header className="mobile-back">
-          <button type="button" className="secondary" onClick={() => navigation.navigate({ view: "session", sessionId: undefined, returnView: undefined })}>
+        {mobile && view === "session" && sessionId && <header className="mobile-session-bar">
+          <div className="mobile-back"><button type="button" className="secondary" onClick={() => navigation.navigate({ view: "session", sessionId: undefined, returnView: undefined })}>
             <span aria-hidden="true">‹</span> {projects ? "Projects" : "Sessions"}
-          </button>
+          </button></div>
           <strong>{backends.find(item => item.id === backendId)?.name ?? backendId}</strong>
+          {activity}
         </header>}
         {error ? <div className="error" role="alert">{error}</div> : null}
         {view === "session" && creationWarning?.backendId === backendId && creationWarning.sessionId === sessionId ? <div className="error" role="alert">{creationWarning.message}</div> : null}

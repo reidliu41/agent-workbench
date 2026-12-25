@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, watch } from "node:fs";
 import { chmod, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -25,7 +25,7 @@ export function takeMixProxy(): NodeJS.ProcessEnv {
   return proxy;
 }
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-export interface ServiceOptions { host?: string; port?: number }
+export interface ServiceOptions { host?: string; port?: number; cold?: boolean }
 export interface ServiceStatus { state: string; substate: string; pid: number; installed: boolean; host: string; port: number }
 
 // Background management delegates process ownership to the user's service
@@ -33,6 +33,7 @@ export interface ServiceStatus { state: string; substate: string; pid: number; i
 export class WorkbenchService {
   private readonly directory = join(homedir(), ".agent-workbench");
   private readonly envPath = join(this.directory, "gateway-service.env");
+  private readonly control = join(this.directory, "gateway-reload");
   private readonly unitPath = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", unitName);
   constructor(private readonly entry: string) {}
 
@@ -73,10 +74,80 @@ export class WorkbenchService {
   async restart(options: ServiceOptions = {}): Promise<ServiceStatus> {
     return withServiceLock(join(this.directory, "gateway-service.lock"), async () => {
       const current = await this.status();
+      if (!options.cold && (current.state === "active" || current.state === "activating")) {
+        const unit = await this.unit();
+        if (!unit.includes(`${quoteUnit(this.entry, true)} serve --managed`)) {
+          throw new Error("This running service cannot preserve sessions yet. Once its CLI and Shell work can stop, run aw restart --cold once to enable session-preserving restarts.");
+        }
+        const previous = await readOwned(this.envPath, true);
+        await this.prepare(options, current);
+        try {
+          await this.requestReload(current.pid);
+        } catch (error) {
+          await atomicWrite(this.envPath, previous, 0o600);
+          throw error;
+        }
+        // Do not use started(): its failure path stops the entire service.
+        return this.waitFor("active");
+      }
       await this.prepare(options, current);
       await userSystemctl(["restart", unitName]);
       return this.started();
     });
+  }
+
+  // Local, owner-only rendezvous. There is no restart route on the network.
+  // A new request cannot target a later process or supply an executable path.
+  private async requestReload(pid: number): Promise<void> {
+    const id = randomUUID();
+    const request = join(this.control, "request");
+    const result = join(this.control, "result");
+    await atomicWrite(request, JSON.stringify({ id, pid }), 0o600);
+    try {
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        const reply = await readOwned(result, true);
+        if (reply === id + ":ok") return;
+        if (reply === id + ":error") throw new Error("The new gateway could not start. The previous gateway and its sessions are still running. Check the build and bind address.");
+        await pause(100);
+      }
+      throw new Error("Gateway restart was not confirmed. No processes were stopped. Check aw status.");
+    } finally {
+      await unlink(request).catch(() => undefined);
+      await unlink(result).catch(() => undefined);
+    }
+  }
+
+  async watchRestarts(reload: (host: string, port: number, proxy: NodeJS.ProcessEnv, current: () => Promise<boolean>) => Promise<void>) {
+    await mkdir(this.control, { recursive: true, mode: 0o700 });
+    const info = await lstat(this.control);
+    if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077)) throw new Error("Workbench needs a private service control directory.");
+    const request = join(this.control, "request");
+    let last = "";
+    const handle = async () => {
+      const data = await readOwned(request, true);
+      if (!data || data === last) return;
+      const { id, pid } = JSON.parse(data);
+      if (pid !== process.pid || typeof id !== "string") return;
+      last = data;
+      const current = async () => (await readOwned(request, true)) === data;
+      let outcome = "error";
+      try {
+        const env = await this.environment();
+        if (env.AGENT_WORKBENCH_TOKEN !== process.env.AGENT_WORKBENCH_TOKEN) throw new Error("Token change requires a cold restart.");
+        const proxy: NodeJS.ProcessEnv = {};
+        for (const key of mixProxyKeys) if (env[mixProxyPrefix + key]) proxy[key] = env[mixProxyPrefix + key];
+        await reload(env.AGENT_WORKBENCH_HOST!, servicePort(env.AGENT_WORKBENCH_PORT!), proxy, current);
+        outcome = "ok";
+      } catch { console.error("Workbench could not activate the new gateway. Existing sessions were kept."); }
+      if (await current()) await atomicWrite(join(this.control, "result"), id + ":" + outcome, 0o600);
+    };
+    let pending = Promise.resolve();
+    const watcher = watch(this.control, { persistent: false }, (_, file) => {
+      if (file === "request") pending = pending.then(handle).catch(() => console.error("Could not process the local gateway restart request."));
+    });
+    watcher.on("error", () => watcher.close());
+    return watcher;
   }
 
   async urls(): Promise<string[]> {
@@ -141,7 +212,7 @@ export class WorkbenchService {
     env.AGENT_WORKBENCH_HOST = host;
     env.AGENT_WORKBENCH_PORT = String(port);
     const content = await this.unit();
-    const execLine = `ExecStart=${quoteUnit(process.execPath, true)} ${quoteUnit(this.entry, true)} serve`;
+    const execLine = `ExecStart=${quoteUnit(process.execPath, true)} ${quoteUnit(this.entry, true)} serve --managed`;
     let unit: string;
     if (content) {
       unit = content.replace(/^ExecStart=.*$/m, execLine);

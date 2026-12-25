@@ -121,7 +121,13 @@ aw doctor
 aw --version
 ```
 
-`stop` and `restart` affect the whole Workbench service, including its running session terminals. Switching sessions and closing browser tabs still preserve their processes; there is no automatic idle timeout. `status` hides the token; `url` deliberately prints private, tokenized access links. Service credentials remain in `~/.agent-workbench/gateway-service.env` with owner-only permissions. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
+**Keep sessions running.** Use `aw restart` to load the updated HTTP routes and handlers for new WebSocket connections. Workbench checks the replacement before switching over. Existing connections stay open, and the session host retains the same CLI and Shell processes, terminal buffers, working directories, drafts, pending approvals and Mix jobs. The service PID normally stays the same. Refresh a browser tab to load a new frontend. If the replacement cannot start, the existing gateway stays available.
+
+**First upgrade from an older service.** A running legacy service cannot transfer its terminals. When you can interrupt its work, run `aw restart --cold` once to install the session host. The default restart refuses to stop an older service automatically.
+
+**Full shutdown.** `aw stop`, `aw restart --cold`, restarting the systemd unit directly and rebooting the computer end running terminals. Use a cold restart to replace the session host itself, including its in-memory terminal and agent implementations, or to change Node versions. Foreground `aw serve` is independent of these managed-service commands.
+
+`status` hides the token; `url` deliberately prints private, tokenized access links. Service credentials remain in `~/.agent-workbench/gateway-service.env` with owner-only permissions. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
 
 Use a foreground server on any supported platform, or where a systemd user service is unavailable:
 
@@ -245,7 +251,7 @@ Existing standalone gateways on loopback port 3031 are reused. To rebuild after 
 
 Choose **Mix → +**, pick a folder and press **Next**. Give each member a unique name and an optional role, such as `Reviewer` or `Tester`. A group can have one to eight members, including several using the same CLI. **Members → Manage** lets you change the team between rounds.
 
-- Choose a **Connection** for each member. **Auto** uses the AW proxy when available. **Proxy** requires a configured proxy. **Direct** clears proxy variables for that member. Run `aw restart` from the intended shell to refresh the managed service's proxy settings when no sessions are busy.
+- Choose a **Connection** for each member. **Auto** uses the AW proxy when available. **Proxy** requires a configured proxy. **Direct** clears proxy variables for that member. Run `aw restart` from the intended shell to refresh proxy settings for future launches. Existing processes retain their environment.
 - For Codex CLI, choose a **Codex model** from the local CLI cache or enter a model ID. The list may be incomplete and access depends on your CLI account. A blank field leaves model selection to Codex.
 - Claude Code uses its own provider and model configuration. The connection choice controls proxy use.
 - Type `/model` or `@Reviewer /model` between turns to change a Codex member’s model. For a Claude Code member, the command opens model status. **CLI default** clears the override. Save changes to apply them on the next turn in the same session. Type `/status` or open **Members → Status** to compare the selection with the last model reported by each CLI. Both commands stay local to Workbench.
@@ -253,7 +259,7 @@ Choose **Mix → +**, pick a folder and press **Next**. Give each member a uniqu
 - Send a topic to hear from everyone in order. Each member can see earlier answers. Type `@Reviewer` to ask one person, mention several names, or use `@all`. Mentions select speakers. The conversation is shared, including with members added later.
 - **Reply** quotes a message. **+ Task** assigns a question to one member. Track it as **To do**, **Doing** or **Done**. Changing status alone does not start another turn.
 - **Let them talk** invites another round. Members can request a follow-up by mentioning a teammate. The default limit is four automatic replies per topic. Adjust the limit or disable follow-ups in **Manage**.
-- **Pause** lets the current answer finish and holds the queue. **Continue** resumes it. **Stop** interrupts the current member and clears queued replies. After a gateway restart, interrupted work waits for your decision.
+- **Pause** lets the current answer finish and holds the queue. **Continue** resumes it. **Stop** interrupts the current member and clears queued replies. After a cold restart, interrupted work waits for your decision.
 
 Mix uses the installed Codex CLI and Claude Code in discussion mode. Each member starts a separate native session on its first turn and resumes it on later turns. Members can inspect the project. Assignments are for analysis and discussion only. By default each CLI uses its own model, provider and authentication. Workbench does not contact a model API directly or require a subscription. Any usage charges depend on the CLI configuration available to the gateway. Opening a group or refreshing the page never sends a model prompt.
 
@@ -275,6 +281,21 @@ Board, Graph, names, pins, icons, tags, summaries, favorite folders, new tabs, P
 Personal OpenCode Skills use `~/.config/opencode/skills/<name>/SKILL.md`, respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`. The same create/edit/delete checks and confirmations apply. Nothing is preinstalled. Session deletion requires confirmation and delegates to `opencode session delete <id>`, verifies removal and cleans Workbench metadata while preserving project directories and unrelated sessions. Native titles are never overwritten by Workbench aliases.
 
 The executable respects `OPENCODE_CLI_COMMAND`; the native database defaults to `$XDG_DATA_HOME/opencode/opencode.db` or `~/.local/share/opencode/opencode.db`, with `OPENCODE_DB` respected. OpenCode v2 is the tested target; basic metadata discovery also recognizes the older `session` table. No CLI install, upgrade, login change, auto-approval flag or extra provider API is added. Existing OpenCode authentication, providers, permissions and commands stay native.
+
+</details>
+
+<details>
+<summary>Activity · follow work across agents</summary>
+
+Open the **bell** beside the Workbench name to see activity across Codex CLI, Claude Code, OpenCode and Mix. On a phone, the bell is also available in the session header. Select an entry to open its session or focus an existing split pane.
+
+- **Needs you** lists approval requests and input prompts. They stay visible until the session moves on. Opening an entry or marking history as read never answers a prompt.
+- **Working** shows live turns. **Finished** requires a completion signal. **Failed** includes reported errors and unexpected nonzero CLI exits. Available signals vary by CLI and version. An idle indicator alone does not count as success.
+- A green dot pulses on the bell while a session is working. Hover to see how many are active. The number counts pending items and unread results. **Mark all read** affects results only. Muting a session silences both bell indicators without changing its CLI or approval settings.
+
+The gateway tracks sessions running through Workbench. After the Codex session list loads, it also follows listed conversations resumed in another terminal on the same host, including over SSH, when Codex provides its local turn index. A single file watcher reads status metadata from that index in read-only mode. It never reads chat text or starts a CLI. Decisions in external terminals still need to be handled there. Workbench terminals take priority for approval and input prompts.
+
+Activity reuses the existing connection and sends the list only while the panel is open. The last 100 results, read state and mute preferences are shared across devices on that gateway. The private file beside the store (`store.json.activity.json` by default) contains session titles, IDs, timestamps and status metadata. Live work and pending decisions are never saved there. On startup, the external Codex check looks for active turns among the 64 most recent turn records. Subsequent updates follow new and active turns without a duration limit.
 
 </details>
 
@@ -311,7 +332,7 @@ Sidebar and Board cards start collapsed to their titles. The compact button besi
 
 Use **Pin / Unpin** in a session card's three-dot or right-click menu in either Sessions or Board. A pinned session appears at the top of the sidebar and at the top of its current Board column, with a pin marker. The two views share this private Workbench preference and retain it after reload. Pinning does not change the Board column, its saved card order, or the native CLI session; unpinning restores the normal order.
 
-When Codex or Claude is working, its icon pulses in the sidebar and in the open Board or Graph. Hover over the icon for **AI working**. Board uses the card icon. Graph shows it beside the step number. Leaving either view removes its activity indicators. Returning shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. It does not monitor separate external terminals. Workbench uses each Codex terminal’s native activity signals when available, so opening Status or reading earlier messages keeps the indicator in sync. Older Codex versions and Claude use the visible working line. Only state changes trigger updates. It never scans conversation history, polls processes or calls a model. Custom icons are preserved. Reduced-motion preferences show a static marker.
+When Codex or Claude is working, its icon pulses in the sidebar and in the open Board or Graph. Hover over the icon for **AI working**. Board uses the card icon. Graph shows it beside the step number. Leaving either view removes its activity indicators. Returning shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. For listed Codex conversations resumed outside Workbench, the same indicators can also use the local turn index described under Activity. Workbench uses each Codex terminal’s native activity signals when available, so opening Status or reading earlier messages keeps the indicator in sync. Older Codex versions and Claude use the visible working line. Only state changes trigger updates. Activity never scans conversation text, polls processes or calls a model. Custom icons are preserved. Reduced-motion preferences show a static marker.
 
 </details>
 
@@ -514,7 +535,7 @@ For intermittent input issues, append `&inputDebug=1` to an existing tokenized s
 <details>
 <summary>Browser clipboard forwarding</summary>
 
-Codex copies are forwarded to the attached browser over the terminal clipboard protocol, including when the server has its own desktop clipboard. Its PTY receives a remote-terminal hint and does not inherit an enclosing tmux/screen identity; GUI, project and provider settings remain available to user commands. If the browser blocks copying, use the inline Copy retry. Successful copies remain silent in Workbench. Existing processes keep their original environment: this startup change requires a gateway update and a newly started Codex PTY. A gateway restart stops running terminals; use the session's Stop control before reconnecting only when its work can be interrupted.
+Codex copies are forwarded to the attached browser over the terminal clipboard protocol, including when the server has its own desktop clipboard. Its PTY receives a remote-terminal hint and does not inherit an enclosing tmux/screen identity; GUI, project and provider settings remain available to user commands. If the browser blocks copying, use the inline Copy retry. Successful copies remain silent in Workbench. Existing processes keep their original environment: this startup change requires a gateway update and a newly started Codex PTY. Use the session's Stop control before reconnecting only when its work can be interrupted.
 
 </details>
 
@@ -532,7 +553,7 @@ New handoffs start with **Message instructions**. The default asks the target to
 
 Starting or refreshing Workbench loads historical drafts without opening a review dialog. Use the connection's **Handoff → Review** to resume its saved draft; the same dialog includes recent handoff history. There is no separate toolbar or floating Handoffs button. The pending draft count appears once inside the history panel as **awaiting review**, not as a total history count. History rows keep their height and scroll inside the panel; long session names show up to two lines, with the full source → target route available on hover. Explicit Review clicks and newly created Done-triggered reviews during the current page visit still open the dialog; background polling and focus do not reopen historical drafts.
 
-Codex delivery uses its installed CLI's native message queue. Claude Code delivery on Linux and macOS uses the selected session's local inbox, reusing an open process or resuming its exact UUID in its original directory. It leaves the target's input draft untouched. Claude's native inbound rules and permission prompts remain authoritative: a socket write is recorded as queued, and receipt/reply is confirmed only from the native transcript. Held or refused messages are never reported as received; a restart before confirmation becomes uncertain and is not replayed automatically. Late native confirmation can resolve that state. The Claude inbox adapter is compatibility-tested against Claude Code 2.1.339; missing or incompatible metadata fails with the saved message preserved. See [Claude Code cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging).
+Codex delivery uses its installed CLI's native message queue. Claude Code delivery on Linux and macOS uses the selected session's local inbox, reusing an open process or resuming its exact UUID in its original directory. It leaves the target's input draft untouched. Claude's native inbound rules and permission prompts remain authoritative: a socket write is recorded as queued, and receipt/reply is confirmed only from the native transcript. Held or refused messages are never reported as received; a cold restart before confirmation becomes uncertain and is not replayed automatically. Late native confirmation can resolve that state. The Claude inbox adapter is compatibility-tested against Claude Code 2.1.339; missing or incompatible metadata fails with the saved message preserved. See [Claude Code cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging).
 
 Both paths reuse the CLI's existing authentication and model/provider configuration. Workbench does not call a paid model API to prepare, regenerate or transport the report. A target's model response still consumes its configured subscription allowance or provider usage. The handoff history distinguishes queued messages, native receipt and replies; a reply is not an acceptance verdict. Drafts use the saved summary/latest final reply and current workspace metadata, and test results remain explicitly unverified until edited. Records stay in the private local store.
 
@@ -635,7 +656,7 @@ Additional legacy backend checks are available through `npm run smoke`.
 - `packages/protocol`: shared request, response, and event types.
 - `packages/adapters`: coding-agent backend integrations.
 
-Workbench metadata, including personal prompts, Stacks, dependencies, node layouts and tags, is stored in `~/.agent-workbench/store.json`. The local store, its backups, and private prompt, graph and tag exports are excluded by `.gitignore` when saved inside the repository. Codex remains responsible for its own session history. Terminal screen state is held in memory while the gateway is running; after a gateway restart, selecting a session resumes it through Codex again.
+Workbench metadata, including personal prompts, Stacks, dependencies, node layouts and tags, is stored in `~/.agent-workbench/store.json`. The local store, its backups, and private prompt, graph and tag exports are excluded by `.gitignore` when saved inside the repository. Codex remains responsible for its own session history. Terminal screen state is held in memory across managed gateway restarts. After a cold restart, selecting a session resumes it through Codex again.
 
 <details>
 <summary>Download and restore a private backup</summary>

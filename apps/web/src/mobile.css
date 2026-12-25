@@ -66,8 +66,8 @@
 .aw-mobile .mobile-nav svg { width: 21px; height: 21px; }
 .aw-mobile .mobile-nav button[aria-current] { color: var(--aw-accent); background: #253427; border-radius: 10px; }
 .aw-mobile .native-main-panel { height: auto; padding: 8px; gap: 6px; }
-.aw-mobile .mobile-back { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 6px; }
-.aw-mobile .mobile-back strong { color: var(--aw-muted); font-size: 13px; }
+.aw-mobile .mobile-session-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 6px; }
+.aw-mobile .mobile-session-bar strong { color: var(--aw-muted); font-size: 13px; }
 .aw-mobile .mobile-back button { color: var(--aw-accent); font-size: 14px; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
 .aw-mobile .mobile-back span { font-size: 24px; line-height: 1; }
 .aw-mobile .native-session-heading { padding: 10px; }
@@ -130,7 +130,7 @@
 .aw-mobile.terminal-compact .app-shell.native-shell { padding-bottom: 0; }
 .aw-mobile.terminal-compact .native-main-panel { padding-block: 3px; gap: 3px; }
 .aw-mobile.terminal-compact :is(.native-session-heading, .session-summary:not(.editing), .native-project-shell-heading > small),
-.aw-mobile.terminal-short .mobile-back { display: none; }
+.aw-mobile.terminal-short .mobile-session-bar { display: none; }
 .aw-mobile.terminal-compact .native-project-shell-heading { padding-block: 6px; gap: 5px; }
 .aw-mobile.terminal-compact .mobile-terminal-keys { padding-block: 4px; }
 .aw-mobile.terminal-compact .mobile-terminal-keys button { height: 36px; }

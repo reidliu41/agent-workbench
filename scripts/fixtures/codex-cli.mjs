@@ -142,11 +142,13 @@ if (args.includes("--version")) {
     if (/\x1b\[\d+;\d+R|\x1b\[\??\d+;\d+\$y|\x1b\](?:10|11);rgb:/.test(data)) return;
     if (linkMouseTracking) { data = data.replace(/\x1b\[<\d+;\d+;\d+[Mm]/g, ""); if (!data) return; }
     if (data.includes("\x03")) process.exit(0);
-    const activityCommands = data.split("\r").filter(Boolean).map((line) => /^AW_ACTIVITY (working|idle|approval|noise|status|done)$/.exec(line)?.[1]);
+    const activityCommands = data.split("\r").filter(Boolean).map((line) => /^AW_ACTIVITY (working|idle|approval|noise|status|done|question|failure)$/.exec(line)?.[1]);
     if (activityCommands.length && data.endsWith("\r") && activityCommands.every(Boolean)) {
       for (const activity of activityCommands) {
       if (activity === "noise") process.stdout.write("\x1b[HNative repaint");
       else if (activity === "status") process.stdout.write("\x1b]7501;state=working:app=codex\x07\x1b[2J\x1b[H  >_ Session status\r\n  esc close");
+      else if (activity === "question") process.stdout.write("\x1b]7501;state=blocked:app=codex:kind=question\x07");
+      else if (activity === "failure") process.stdout.write("\x1b]7501;state=error:app=codex\x07");
       else if (activity === "done") process.stdout.write("\x1b]7501;state=done:app=codex\x07");
       else process.stdout.write(`\x1b[2J\x1b[HSESSION ${id}\r\n${activity === "idle" ? "▸ Worked for 54s" : "• Implementing sample changes (54s • esc to interrupt)"}\r\n${activity === "approval" ? "Would you like to run the following command?\r\n› 1. Yes, proceed (y)" : "› Ask Codex to do anything"}`);
       }

@@ -89,13 +89,17 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
   }, [panes, view, openTask, getRoute, getPaneIds]);
 
   function select(session: NativeCliSession, append = false, task?: Task) {
+    selectSession(session, append, task && { session, task });
+  }
+
+  function selectSession(session: Pick<NativeCliSession, "backendId" | "id">, append = false, ready?: Pane) {
     const current = getRoute();
     const ids = mobile ? [] : getPaneIds();
     const key = sessionKey(session);
     const active = current.backendId + ":" + current.sessionId;
     const existing = ids.includes(key);
     const next = existing ? ids : append || !ids.length ? [...ids, key] : ids.map(item => item === active ? key : item);
-    if (task) setPanes(items => [...items.filter(p => next.includes(sessionKey(p.session)) && sessionKey(p.session) !== key), { session, task }]);
+    if (ready) setPanes(items => [...items.filter(p => next.includes(sessionKey(p.session)) && sessionKey(p.session) !== key), ready]);
     if (existing && panes.some(p => sessionKey(p.session) === key && p.error)) retry(session);
     if (existing && active === key && current.view === "session") return;
     navigate({ view: "session", sessionId: session.id, backendId: session.backendId, returnView: undefined,
@@ -124,7 +128,7 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
     setPanes(current => current.filter(p => !removed.has(sessionKey(p.session))));
   }
 
-  function retry(session: NativeCliSession) {
+  function retry(session: Pick<NativeCliSession, "backendId" | "id">) {
     setPanes(current => current.map(p => sessionKey(p.session) === sessionKey(session) ? { session: p.session } : p));
   }
 
@@ -132,5 +136,5 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
     setPanes(current => current.map(p => p.task?.id === task.id ? { ...p, task } : p));
   }
 
-  return { panes, select, focus, remove, update, retry };
+  return { panes, select, selectSession, focus, remove, update, retry };
 }

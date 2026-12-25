@@ -1,5 +1,5 @@
 import { defaultMixSettings } from "@agent-workbench/protocol";
-import type { AgentEvent, MixAction, MixMessage, MixPhase, MixState, MixUpdate, Task } from "@agent-workbench/protocol";
+import type { ActivityState, AgentEvent, MixAction, MixMessage, MixPhase, MixState, MixUpdate, Task } from "@agent-workbench/protocol";
 import type { WorkbenchStore } from "../storage/localStore.js";
 import { runMixMember } from "./mixCli.js";
 import { codexModels, reportedModels } from "./mixModels.js";
@@ -23,6 +23,8 @@ export class MixRooms {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly removing = new Set<string>();
   private closed = false;
+  private readonly titles = new Map<string, string>();
+  onActivity?: (id: string, title: string, state: ActivityState | "idle") => void;
 
   constructor(private readonly catalogStore: WorkbenchStore, private readonly proxy?: NodeJS.ProcessEnv) {
     this.store = new MixStore(catalogStore.path + ".mix.sqlite");
@@ -49,6 +51,7 @@ export class MixRooms {
     if (this.listeners.has(id)) return;
     const task = await this.catalogStore.getTask(id);
     check(task?.backendId === "brainstorm-mix" && !this.removing.has(id), "Mix not found.");
+    this.titles.set(id, task.title);
     if (this.store.room(id)) return;
     const project = (await this.catalogStore.listProjects()).find(item => item.id === task.projectId);
     const history = await this.catalogStore.listEvents(id);
@@ -64,6 +67,7 @@ export class MixRooms {
 
   create(task: Task, cwd: string, input = defaultMixSettings(), history?: AgentEvent[], paused?: string): void {
     const { settings, save } = membersFrom(input, this.defaults());
+    this.titles.set(task.id, task.title);
     this.store.create({ id: task.id, cwd, ...settings, sessions: {}, jobs: [], pending: [],
       replies: 0, failures: [], revision: 0, paused }, task.updatedAt, history, save);
   }
@@ -199,9 +203,17 @@ export class MixRooms {
       running.done = this.speak(room, running).catch(() => {
         if (this.active.get(id) !== running) return;
         this.cancel(id);
+        this.onActivity?.(id, this.titles.get(id) ?? "Mix", "failed");
         this.notify(id, { type: "error", message: "Mix could not save this turn. Reopen the group before continuing." });
       });
     }
+    // Report only lifecycle changes, never streamed text or individual phases.
+    const report = (state: ActivityState | "idle") => this.onActivity?.(id, this.titles.get(id) ?? "Mix", state);
+    if (messages.some(message => message.kind === "error")) report("failed");
+    if (this.active.has(id)) report("working");
+    else if (room.paused && turn) report("input");
+    else if (messages.some(message => message.kind === "agent") && !room.failures.length) report("finished");
+    else report("idle");
     this.notify(id, { type: "update", state: this.state(room), messages });
   }
 
@@ -288,6 +300,7 @@ export class MixRooms {
       this.store.remove(id);
       this.notify(id, { type: "deleted" });
       this.listeners.delete(id);
+      this.titles.delete(id);
       return { deletedTaskIds, deletedSessionIds: [id] };
     } finally { this.removing.delete(id); }
   }

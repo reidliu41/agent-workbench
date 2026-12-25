@@ -119,6 +119,46 @@ textarea {
   row-gap: 10px;
 }
 
+.native-sidebar .brand:has(.activity-trigger) {
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+}
+
+button.activity-trigger {
+  position: relative;
+  grid-area: 1 / 3;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 36px;
+  height: 36px;
+}
+button.activity-trigger[aria-expanded=true] { border-color: var(--aw-accent); color: var(--aw-accent); }
+.activity-trigger .activity-pulse {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--aw-accent);
+  box-shadow: 0 0 0 2px var(--aw-sidebar);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .activity-pulse { animation: session-working-pulse 1.4s ease-in-out infinite; }
+}
+.activity-trigger b {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  border-radius: 10px;
+  font: 700 11px/17px system-ui, sans-serif;
+  min-width: 17px;
+  padding: 0 4px;
+  background: var(--aw-accent);
+  color: var(--aw-accent-ink);
+  box-shadow: 0 0 0 2px var(--aw-sidebar);
+}
+
 .native-sidebar .brand-copy {
   display: contents;
   flex: 1;

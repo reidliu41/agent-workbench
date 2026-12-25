@@ -139,8 +139,18 @@ try {
   assert.deepEqual(mentions("a@example.org\n> @Codex\n`@Codex`\n@Claude", members), [members[1].id]);
   await send("@missing hi", 400);
   await send("Question for @", 400);
+  const activity = new WebSocket(base.replace("http:", "ws:") + "/ws?activity=1&token=" + opts.token);
+  sockets.push(activity);
+  const feed = [];
+  activity.on("message", raw => feed.push(...(JSON.parse(raw).center?.entries ?? [])));
+  await new Promise(resolve => activity.once("open", resolve));
+  activity.send(JSON.stringify({type:"subscribe.activity", backendId:"brainstorm-mix", center:"open"}));
   await send("Review this change.");
   let snapshot = await idle();
+  await waitFor(() => feed.some(entry => entry.state === "finished"), "Mix activity");
+  assert.deepEqual(feed.filter(entry => entry.sessionId === room.id).map(entry => entry.state), ["working", "finished"]);
+  assert.ok(feed.every(entry => entry.backendId === backendId && entry.title === "Test discussion"));
+  activity.close();
   let events = await calls();
   assert.deepEqual(events.map(e => e.cli), ["codex", "claude"]);
   assert.equal(events[0].codexModel, undefined);

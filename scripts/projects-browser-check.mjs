@@ -136,7 +136,19 @@ try {
   if (preview) await page.screenshot({ path: join(preview, "desktop.png") });
   await toggle(project);
   await group(project).locator(".project-working").waitFor();
+  // Codex and Claude share this UUID. An activity jump must focus only
+  // Codex, leaving the current Claude pane and both PTYs intact.
+  const claudePane = await pane("claude").locator(".xterm").first().elementHandle();
+  send({ type: "terminal.input", data: "AW_ACTIVITY approval\r" });
+  await page.locator(".activity-trigger b").waitFor();
+  await page.locator(".activity-trigger").click();
+  await page.locator('.activity-item[data-state="approval"] .activity-open').click();
+  await page.locator('.session-pane[data-agent="codex"][data-active=true]').waitFor();
+  assert.ok(await claudePane.evaluate(el => el.isConnected));
+  assert.equal(opens.length, 2);
+  assert.deepEqual(stops, []);
   send({ type: "terminal.input", data: "AW_ACTIVITY idle\r" });
+  await page.locator(".activity-trigger b").waitFor({ state: "hidden" });
   await group(project).locator(".project-working").waitFor({ state: "hidden" });
   await tab("Sessions").click();
   await pane("codex").locator(".pane-title").click();
@@ -203,6 +215,17 @@ try {
   await phone.locator('.project-session[data-agent="claude"] .project-open').tap();
   await phone.locator(".mobile-back button").tap();
   await phone.locator(".project-list").waitFor();
+  await phone.locator(".session-browser-tabs button").first().tap();
+  await phone.locator(".native-session-list").waitFor();
+  send({ type: "terminal.input", data: "AW_ACTIVITY approval\r" });
+  await phone.locator(".activity-trigger b").waitFor();
+  await phone.locator(".activity-trigger").tap();
+  await phone.locator('.activity-item[data-state="approval"] .activity-open').tap();
+  await phone.locator('.session-pane[data-agent="codex"] .xterm').first().waitFor();
+  await phone.locator(".mobile-session-bar .activity-trigger").tap();
+  await phone.locator('.activity-item[data-state="approval"]').waitFor();
+  send({ type: "terminal.input", data: "AW_ACTIVITY idle\r" });
+  await phone.locator('.activity-item[data-state="approval"]').waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   console.log("Projects passed: lazy catalogs, four agents, pins, search, duplicate names and IDs, activity, split restore, creation, retry and mobile");
 } finally {
