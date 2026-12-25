@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Task } from "@agent-workbench/protocol";
-import { ProjectShellPanel } from "./ProjectShellPanel";
+import { rememberShell } from "./shellFocus";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
 import { StudyMenu, type StudyView } from "./StudyMenu";
@@ -24,6 +24,7 @@ import { MobileTerminalKeys } from "./MobileControls";
 import { agentCommands } from "./terminalShortcuts";
 import { supportsModelPreview, type AgentMenu, type MenuAction, type ModelMenu } from "./terminalMenus";
 
+const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
 const LearnPanel = React.lazy(() => import("./learn/LearnPanel"));
 const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
@@ -226,6 +227,14 @@ export default function NativeTerminalWorkspace({ task, token, features, network
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
   const [panel, setPanel] = useState<"shell" | StudyView>();
+  const [revealShell, setRevealShell] = useState<{ id: string }>();
+  function showCommandShell(id?: string) {
+    if (id) {
+      rememberShell(task.id, id);
+      setRevealShell({ id });
+    }
+    setPanel("shell");
+  }
   const [studyWidth, setStudyWidth] = useState<number>();
   const study = panel === "shell" ? undefined : panel;
   const dividerLabel = study ? `Close ${study}` : panel ? "Collapse shell" : "Expand shell";
@@ -332,7 +341,7 @@ export default function NativeTerminalWorkspace({ task, token, features, network
                 if (status !== "running" || !connectionRef.current) throw new Error("Reconnect the agent before inserting a request.");
                 connectionRef.current.insertPrompt(content, false, true);
               }} />}
-            <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={() => setPanel("shell")} onSelect={() => {
+            <ShellCommandLibrary key={task.id} task={task} token={token} selecting={selectingCommands} onOpenShell={showCommandShell} onSelect={() => {
                 connectionRef.current?.cancelCommandSelection(); setSelectingCommands((value) => !value);
               }} />
             {supportsSkills ? <SkillLibrary task={task} token={token} features={features} /> : null}
@@ -366,7 +375,7 @@ export default function NativeTerminalWorkspace({ task, token, features, network
             onCancel={() => { connectionRef.current?.cancelCommandSelection(); setSelectingCommands(false); connectionRef.current?.focus(); }} />
           {linkPreview}
           <TerminalShellAction sessionId={task.id} sessionTitle={task.title} token={token} selection={selection}
-            onOpenShell={() => setPanel("shell")} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
+            onOpenShell={showCommandShell} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
           <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
           <TerminalQuestionNavigator enabled={["codex", "claude", "opencode"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
@@ -421,9 +430,13 @@ export default function NativeTerminalWorkspace({ task, token, features, network
             }} />}
         </React.Suspense>
       </aside>}
-      {panel === "shell" ? <aside aria-label="Shell" className="native-project-terminal">
+      {visible && panel === "shell" ? <aside aria-label="Shell" className="native-project-terminal">
         {mobile && <button type="button" className="secondary mobile-close-shell" onClick={() => setPanel(undefined)}>‹ Agent CLI</button>}
-        <ProjectShellPanel task={task} token={token} />
+        <React.Suspense fallback={null}>
+          <ProjectShellPanel key={task.id} task={task} token={token} enabled={features.shellPanes === 1}
+            reveal={revealShell} onClose={() => setPanel(undefined)}
+            maxWidth={maxShellWidth} onExpand={width => setShellWidth(Math.min(maxShellWidth, width))} />
+        </React.Suspense>
       </aside> : null}
     </div>
   );

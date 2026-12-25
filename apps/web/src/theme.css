@@ -79,6 +79,7 @@ a.terminal-link-open:focus-visible { outline: 1px solid var(--aw-mint); outline-
 .shell-selection-destination > span { color: var(--aw-mint); font-size: 10px; font-weight: 650; letter-spacing: .1em; }
 .shell-selection-destination strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shell-selection-destination code { color: var(--aw-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.shell-selection-destination select { width: 100%; min-width: 0; color-scheme: dark; }
 .shell-selection-destination small { color: var(--aw-muted); font-size: 11px; }
 .shell-selection-editor { display: flex; flex: 1 1 auto; flex-direction: column; gap: 9px; min-height: 125px; }
 .shell-selection-editor > span { align-items: center; display: flex; font-size: 12px; font-weight: 650; gap: 10px; justify-content: space-between; }

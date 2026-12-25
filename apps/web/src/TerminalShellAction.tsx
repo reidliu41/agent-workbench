@@ -1,20 +1,21 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget } from "@agent-workbench/protocol";
+import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type ShellPane } from "@agent-workbench/protocol";
+import { lastShell } from "./shellFocus";
 import type { TerminalTextSelection } from "./terminalSelection";
 
 export function TerminalShellAction({ sessionId, sessionTitle, token, selection, onOpenShell, onFocusTerminal, onDismissSelection }: {
   sessionId: string; sessionTitle: string; token: string; selection?: TerminalTextSelection;
-  onOpenShell: () => void; onFocusTerminal: () => void; onDismissSelection: () => void;
+  onOpenShell: (id?: string) => void; onFocusTerminal: () => void; onDismissSelection: () => void;
 }): React.JSX.Element | null {
   if (!selection) return null;
   return <ShellSelectionDialog key={sessionId} sessionId={sessionId} sessionTitle={sessionTitle} token={token}
     initialContent={selection.text} onClose={() => { onDismissSelection(); onFocusTerminal(); }}
-    onSent={() => { onDismissSelection(); onOpenShell(); }} />;
+    onSent={id => { onDismissSelection(); onOpenShell(id); }} />;
 }
 
 export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialContent, onClose, onSent, commandTitle }: {
-  sessionId: string; sessionTitle: string; token: string; initialContent: string; onClose: () => void; onSent: () => void;
+  sessionId: string; sessionTitle: string; token: string; initialContent: string; onClose: () => void; onSent: (id?: string) => void;
   commandTitle?: string;
 }): React.JSX.Element {
   const titleId = useId(), hintId = useId();
@@ -22,10 +23,12 @@ export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialCo
   const submitting = useRef(false), mounted = useRef(true);
   const attempt = useRef<{ signature: string; requestId: string } | undefined>(undefined);
   const [content, setContent] = useState(initialContent);
+  const [panes, setPanes] = useState<ShellPane[]>([]);
+  const [pane, setPane] = useState(() => lastShell(sessionId));
   const [target, setTarget] = useState<ShellSelectionTarget>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true), [running, setRunning] = useState(false);
-  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection?token=${encodeURIComponent(token)}`;
+  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection?token=${encodeURIComponent(token)}&choose=1${pane ? "&paneId=" + encodeURIComponent(pane) : ""}`;
 
   async function destination(signal?: AbortSignal): Promise<void> {
     setLoading(true);
@@ -34,7 +37,14 @@ export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialCo
       if (response.status === 404) throw new Error("Run in Shell requires the updated gateway. Restart Workbench when active CLI and Shell tasks can be interrupted.");
       const body = await response.json();
       if (!response.ok) throw new Error(body.message ?? "Could not check Shell.");
-      if (mounted.current && !signal?.aborted) { setTarget(body); setError(undefined); }
+      if (mounted.current && !signal?.aborted) {
+        const { panes: choices, ...preview } = body;
+        setPanes(choices ?? []);
+        if (pane && preview.paneId !== pane && preview.state !== "blocked")
+          throw new Error("Could not verify this Shell. Reopen Shell and try again.");
+        setTarget(preview);
+        setError(undefined);
+      }
     } catch (failure) {
       if (mounted.current && !signal?.aborted) { setTarget(undefined); setError(failure instanceof Error ? failure.message : String(failure)); }
     } finally { if (mounted.current && !signal?.aborted) setLoading(false); }
@@ -59,7 +69,7 @@ export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialCo
   }, [onClose]);
 
   async function run(): Promise<void> {
-    if (!target || submitting.current || !content.trim() || content.length > SHELL_SELECTION_LIMIT) return;
+    if (loading || !target || target.state === "blocked" || submitting.current || !content.trim() || content.length > SHELL_SELECTION_LIMIT) return;
     submitting.current = true; setRunning(true); setError(undefined);
     try {
       const signature = JSON.stringify([content, target]);
@@ -73,7 +83,7 @@ export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialCo
         if (response.status === 409) await destination();
         throw new Error(body.message ?? "Could not send the selection to Shell.");
       }
-      if (mounted.current) onSent();
+      if (mounted.current) onSent(target.paneId);
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not confirm delivery. Check Shell before trying again.");
     } finally { submitting.current = false; if (mounted.current) { setRunning(false); onOpenEditor(); } }
@@ -85,13 +95,19 @@ export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialCo
     <div aria-labelledby={titleId} aria-describedby={hintId} aria-modal="true" role="dialog" className="modal shell-selection-dialog" ref={panel}
       onKeyDown={(event) => {
         if (event.key !== "Tab") return;
-        const controls = [...panel.current!.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled)')];
+        const controls = [...panel.current!.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), textarea:not(:disabled)')];
         const first = controls[0], last = controls.at(-1);
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }}>
       <header><span className="shell-selection-mark" aria-hidden="true">›_</span><div><h2 id={titleId}>Run in Shell</h2><p id={hintId}>{commandTitle ? `Review “${commandTitle}”.` : "Review the selected text."} Run sends it to Shell and presses Enter.</p></div></header>
       <div className="shell-selection-destination"><span>DESTINATION</span><strong title={sessionTitle}>{sessionTitle}</strong>
+        {panes.length > 0 && (panes.length > 1 || !target?.paneId ?
+          <select aria-label="Destination Shell" disabled={running || loading} value={target?.paneId ?? ""}
+            onChange={event => { setTarget(undefined); setLoading(true); setPane(event.target.value); }}>
+            {!target?.paneId && <option value="" disabled>{loading ? "Checking…" : "Choose a Shell"}</option>}
+            {panes.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select> : <strong>{panes[0]?.name}</strong>)}
         <code title={target?.cwd}>{loading ? "Checking Shell…" : target?.cwd ?? "Destination unavailable"}</code>
         <small id={`${hintId}-destination`}>{target?.state === "new" ? "A new Shell will open in this directory." : target?.state === "ready" ? "Existing Shell · empty prompt" : target?.reason}</small>
       </div>

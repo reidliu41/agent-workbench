@@ -1330,13 +1330,6 @@ label.stack-session-choice { align-items: start; border-radius: 5px; cursor: poi
   color: var(--aw-accent);
 }
 
-.shell-terminal-actions {
-  position: absolute;
-  right: 22px;
-  top: 14px;
-  z-index: 6;
-}
-
 .terminal-zoom-controls {
   align-items: center;
   background: #20292ed9;

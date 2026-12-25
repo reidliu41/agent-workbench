@@ -10,7 +10,7 @@ import { mobile } from "./mobile";
 type Draft = SaveShellCommandRequest & { id?: string };
 
 export function ShellCommandLibrary({ task, token, selecting, onSelect, onOpenShell }: {
-  task: Task; token: string; selecting: boolean; onSelect: () => void; onOpenShell: () => void;
+  task: Task; token: string; selecting: boolean; onSelect: () => void; onOpenShell: (id?: string) => void;
 }): React.JSX.Element {
   const id = useId(), previewId = useId(), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null), previewRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<number | undefined>(undefined), previewTimer = useRef<number | undefined>(undefined), hoveredOpen = useRef(false), keyboardOpen = useRef(false), busyRef = useRef(false), alive = useRef(true);
@@ -136,7 +136,7 @@ export function ShellCommandLibrary({ task, token, selecting, onSelect, onOpenSh
       label={`Command preview: ${preview.command.title}`} heading={preview.command.title} content={preview.command.content} onEnter={keepPreview} onLeave={hidePreview} onDismiss={() => setPreview(undefined)} /> : null}
     {deleting ? <LibraryDeleteDialog kind="command" title={deleting.title} busy={busy} error={error} onCancel={() => { if (!busyRef.current) { setDeleting(undefined); setError(undefined); } }} onDelete={() => void remove()}><p>Remove this shortcut from your private command library?</p></LibraryDeleteDialog> : null}
     {running ? <ShellSelectionDialog key={running.id} sessionId={task.id} sessionTitle={task.title} token={token} commandTitle={running.title} initialContent={running.content}
-      onClose={() => { setRunning(undefined); trigger.current?.focus({ preventScroll: true }); }} onSent={() => { setRunning(undefined); onOpenShell(); }} /> : null}
+      onClose={() => { setRunning(undefined); trigger.current?.focus({ preventScroll: true }); }} onSent={id => { setRunning(undefined); onOpenShell(id); }} /> : null}
   </>;
 }
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }

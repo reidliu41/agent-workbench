@@ -1,4 +1,5 @@
 export * from "./mix.js";
+export * from "./shellLayout.js";
 export * from "./sideChat.js";
 export * from "./capture.js";
 export type BackupProgress = {
@@ -988,7 +989,9 @@ export interface ActivityUpdate {
 }
 
 export interface ServerMessage {
-  type: "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "session.activity" | "activity.center" | "capture.ready" | "error";
+  shellLayout?: import("./shellLayout.js").ShellLayout;
+  paneId?: string;
+  type: "shell.layout" | "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "session.activity" | "activity.center" | "capture.ready" | "error";
   error?: string;
   event?: AgentEvent;
   task?: Task;
@@ -1001,6 +1004,8 @@ export interface ServerMessage {
 }
 
 export interface ClientMessage {
+  paneId?: string;
+  startExited?: boolean;
   type:
     | "subscribe.task"
     | "subscribe.activity"

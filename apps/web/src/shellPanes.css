@@ -1,0 +1,155 @@
+.shell-workspace {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--aw-background);
+}
+.shell-canvas { position: relative; flex: 1; min-height: 0; }
+.shell-pane {
+  position: absolute;
+  container: shell / inline-size;
+  overflow: hidden;
+  background: var(--aw-panel);
+}
+.shell-workspace[data-multiple=true] .shell-pane {
+  border: 1px solid var(--aw-divider);
+  border-radius: 7px;
+}
+.shell-workspace[data-multiple=true] .shell-pane[data-active=true] { border-color: var(--aw-accent); }
+.shell-workspace[data-multiple=true] .shell-pane[data-active=true] .native-project-shell-heading {
+  background: linear-gradient(110deg, #233426, #1a2923);
+}
+.shell-workspace .shell-pane .native-project-shell-heading {
+  padding: 8px 11px;
+  gap: 5px 8px;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.shell-titlebar, .shell-pane .native-shell-controls { grid-column: 1 / -1; }
+.shell-titlebar { display: flex; align-items: center; min-width: 0; gap: 3px; }
+.shell-titlebar h3 { min-width: 0; flex: 1; line-height: 26px; }
+.shell-titlebar input { width: 100%; height: 28px; font-size: 14px; padding: 2px 6px; }
+.shell-titlebar button.shell-name {
+  min-height: 0;
+  height: 27px;
+  box-shadow: none;
+  min-width: 0;
+  max-width: 100%;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell-titlebar button.shell-name:hover { color: var(--aw-accent); }
+.shell-titlebar button.shell-action {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  min-height: 0;
+  box-shadow: none;
+  height: 27px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--aw-secondary);
+  background: none;
+}
+.shell-titlebar button.shell-action:hover:enabled {
+  color: var(--aw-accent);
+  background: var(--aw-control-hover);
+  border-color: var(--aw-border);
+}
+.shell-titlebar button.shell-action:last-child:hover:enabled { color: #ffbeb3; background: #502c27; border-color: #97524b; }
+.shell-titlebar button.shell-action:disabled { opacity: .32; }
+.shell-tabs {
+  background: #121a1b;
+  border-bottom: 1px solid var(--aw-divider);
+  height: 38px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 4px;
+  padding: 3px 6px;
+}
+.shell-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 170px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--aw-secondary);
+  min-height: 0;
+  height: 28px;
+  padding: 4px 9px;
+  -webkit-tap-highlight-color: transparent;
+}
+.shell-tabs button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-workspace .shell-tabs button[aria-pressed=true] { background: #2a3d2e; color: var(--aw-accent); border-color: #7e9965; }
+.shell-tabs button:hover { background: var(--aw-hover); }
+.shell-divider {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+  user-select: none;
+  display: grid;
+  place-items: center;
+}
+.shell-divider[aria-orientation=horizontal] { cursor: row-resize; }
+.shell-divider[aria-orientation=vertical] { cursor: col-resize; }
+.shell-divider::before { content: ""; border-radius: 6px; background: var(--aw-border); }
+.shell-divider[aria-orientation=horizontal]::before { height: 3px; width: min(48px, 35%); }
+.shell-divider[aria-orientation=vertical]::before { width: 3px; height: min(48px, 35%); }
+.shell-divider:is(:hover, :focus-visible, [data-moving])::before { background: var(--aw-accent); }
+.shell-divider[data-moving] { background: #30432fee; }
+.shell-divider[data-moving][aria-orientation=horizontal]::before { width: 100%; height: 1px; }
+.shell-divider[data-moving][aria-orientation=vertical]::before { height: 100%; width: 1px; }
+.shell-layout-error {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  right: 6px;
+  display: flex;
+  justify-content: space-between;
+  color: #ffd3cb;
+  background: #45251f;
+  z-index: 4;
+  padding: 8px;
+  align-items: center;
+  font-size: 13px;
+  border-radius: 6px;
+}
+@container shell (max-width: 315px) {
+  .shell-workspace .shell-pane .native-project-shell-heading { padding: 6px; gap: 4px; }
+  .shell-titlebar { gap: 1px; }
+  .shell-titlebar h3 { font-size: 15px; }
+  .shell-titlebar button.shell-action { width: 24px; height: 25px; }
+  .shell-pane .native-shell-controls { gap: 4px; }
+  .shell-pane .native-shell-controls :is(button.compact-button, .terminal-status) { font-size: 11px; padding: 4px 5px; }
+}
+@container shell (max-width: 220px) {
+  .shell-titlebar { flex-wrap: wrap; }
+  .shell-titlebar h3 { flex-basis: 100%; }
+}
+.aw-mobile .mobile-close-shell { z-index: 3; }
+.aw-mobile .shell-workspace .shell-titlebar, .aw-mobile .shell-tabs { margin-right: 100px; }
+.aw-mobile .shell-workspace:has(.shell-tabs) .shell-titlebar { margin-right: 0; }
+.aw-mobile .shell-titlebar button.shell-action { width: 32px; height: 32px; }
+.aw-mobile .shell-pane .native-project-shell-heading { padding: 6px 8px; gap: 5px; }
+.aw-mobile.terminal-compact .shell-pane .terminal-zoom-controls { grid-column: 2; }
+.aw-mobile .shell-pane .native-shell-controls { gap: 4px; }
+.aw-mobile .shell-pane .native-shell-controls .compact-button { font-size: 12px; padding: 5px 6px; }

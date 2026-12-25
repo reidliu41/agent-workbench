@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { mobile } from "./mobile";
 import type { MobileTerminalKey } from "./MobileControls";
 import { PROMPT_CONTROL_PATTERN, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import type { ServerMessage, SessionQuestion, Task, UploadSessionImageResponse } from "@agent-workbench/protocol";
+import type { ShellLayout, ServerMessage, SessionQuestion, Task, UploadSessionImageResponse } from "@agent-workbench/protocol";
 import { locateTerminalQuestions, readSessionQuestions, type TerminalQuestionEntry } from "./terminalQuestions";
 import { invalidateNativeQuestionNavigation, isPassiveTerminalInput, jumpToNativeQuestion, nativeFindEditing, nativeTranscriptReading } from "./nativeTranscriptNavigation";
 import { attachTerminalClipboard, type TerminalClipboardState } from "./terminalClipboard";
@@ -42,10 +42,12 @@ interface TerminalConnection {
   cancelCommandSelection: () => void;
 }
 
-export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSize = 13, linkHandler, selectionActions = false }: {
+export function useTerminalSession({ task, token, channel, paneId, onLayout, onTaskUpdated, fontSize = 13, linkHandler, selectionActions = false }: {
   task: Task;
   token: string;
   channel: "terminal" | "shell";
+  paneId?: string;
+  onLayout?: (layout: ShellLayout) => void;
   onTaskUpdated?: (task: Task) => void;
   fontSize?: number;
   linkHandler?: ILinkHandler;
@@ -55,6 +57,8 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
   const working = useActivityLookup();
   const connectionRef = useRef<TerminalConnection | undefined>(undefined);
   const updateRef = useRef(onTaskUpdated);
+  const layoutRef = useRef(onLayout);
+  layoutRef.current = onLayout;
   const fontSizeRef = useRef(fontSize);
   const [status, setStatus] = useState("connecting");
   const [agentMenu, setAgentMenu] = useState<AgentMenu>();
@@ -82,6 +86,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
     let lastAtBottom = true;
     let writes = 0;
     let hasConnected = false;
+    let startExited = false;
     let reconnectDelay = 500;
     let questionTimer: number | undefined;
     let questions: SessionQuestion[] = [];
@@ -255,7 +260,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
 
     function send(action: string, fields: object = {}): void {
       if (!disposed && socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: `${channel}.${action}`, taskId: task.id, ...fields }));
+        socket.send(JSON.stringify({ type: `${channel}.${action}`, taskId: task.id, paneId, ...fields }));
       }
     }
 
@@ -393,25 +398,28 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       questionRetries = 4;
       latestQuestionLocated = !questions.length;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const current = new WebSocket(`${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}${mobile ? "&mobile=1" : ""}`);
+      const current = new WebSocket(`${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}${mobile ? "&mobile=1" : ""}${channel === "shell" ? "&shellOnly=1" : ""}`);
       socket = current;
       current.addEventListener("open", () => {
         if (disposed || socket !== current) return;
         hasConnected = true;
         reconnectDelay = 500;
-        send("open", { cols: terminal.cols, rows: terminal.rows });
+        send("open", { cols: terminal.cols, rows: terminal.rows, startExited: paneId ? startExited : undefined });
+        startExited = false;
         if (restoreComposerOnConnect) {
           restoreComposerOnConnect = false;
           send("input", { data: "\x1b[1;5F" });
         }
         // A background pane connecting or reconnecting must not steal keyboard input.
-        if (!mobile && !container!.closest('.session-pane[data-active="false"], [hidden]')) terminal.focus();
+        if (!mobile && !container!.closest('.session-pane[data-active="false"], .shell-pane[data-active="false"], [hidden]')) terminal.focus();
       });
       current.addEventListener("message", (event) => {
         if (disposed || socket !== current) return;
         const message = JSON.parse(String(event.data)) as ServerMessage;
         if (message.type === "task.updated" && message.task?.id === task.id) updateRef.current?.(message.task);
         if (message.taskId && message.taskId !== task.id) return;
+        if (message.paneId && message.paneId !== (paneId ?? "main")) return;
+        if (message.type === "shell.layout" && message.shellLayout) layoutRef.current?.(message.shellLayout);
         if (message.type === "capture.ready" && channel === "terminal") setCaptureVersion(version => version + 1);
         if (message.type === `${channel}.output` && typeof message.data === "string") {
           writes++;
@@ -650,6 +658,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
         return true;
       },
       reconnect: () => {
+        startExited = true;
         wheel.reset();
         cancelNavigation(true);
         setError(undefined);
@@ -705,7 +714,7 @@ export function useTerminalSession({ task, token, channel, onTaskUpdated, fontSi
       terminal.dispose();
       connectionRef.current = undefined;
     };
-  }, [task.id, task.backendId, token, channel, linkHandler, selectionActions, working]);
+  }, [task.id, task.backendId, token, channel, paneId, linkHandler, selectionActions, working]);
 
   useEffect(() => { connectionRef.current?.setFontSize(fontSize); }, [fontSize]);
 

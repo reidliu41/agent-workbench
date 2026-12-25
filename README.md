@@ -19,6 +19,19 @@ Agent Workbench brings session management, task status, and dependencies into a 
 A sample Agent CLI session with an independent Shell pane.
 
 <details>
+<summary>Shell splits and tabs</summary>
+
+Open **Shell** in a session. Choose **Split down** or **Split right** to run another terminal alongside the first, or **+** for a separate tab. The new terminal starts in the selected Shell’s current directory when available, falling back to the session directory. Each terminal has its own process and input. Phones and narrow panels show tabs when the split cannot fit.
+
+- Drag a divider to resize the two adjacent areas. Double-click it to restore an equal split. With the divider focused, use the arrow keys to resize or Enter to reset.
+- Double-click a name to rename a terminal. Double-click the header background to maximize or restore a pane.
+- **Run in Shell** selects the last terminal you focused in this browser tab. Check the name and directory or choose another terminal before running. A busy terminal never redirects your command to a different one.
+- Collapse **Shell** to leave tasks running. **×** ends that terminal for everyone viewing the session. Workbench asks before closing a busy terminal or discarding unfinished input.
+- Layouts and names stay with the running session host across page reloads and managed gateway restarts. A full shutdown ends all terminals and clears their layouts.
+
+</details>
+
+<details>
 <summary>Select and run commands in Shell</summary>
 
 Use **Select commands** in Agent CLI to draw a green rectangle around commands. Releasing the mouse opens an editable **Run in Shell** preview; confirming opens Shell and executes the block in order. Ordinary text dragging keeps the CLI's native selection and copy behavior, and browser-owned text selections copy on release. There is no extra Copy button or disappearing floating action. The preview shows the actual destination directory; busy shells, unfinished input and destinations changed since review are blocked. If the selected source changes while drawing, AW asks you to select again. Previewing or cancelling does not execute anything or start a Shell. Command transfers use the local gateway without model calls.

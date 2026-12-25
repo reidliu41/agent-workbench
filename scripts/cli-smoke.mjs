@@ -364,20 +364,29 @@ async function checkRestart(port, token, pid) {
     for (let n=0;n<150;n++) { if (test()) return; await new Promise(done=>setTimeout(done,40)); }
     throw new Error("Timeout waiting for " + name);
   };
+  const layoutURL = port => 'http://127.0.0.1:' + port + '/api/sessions/' + task.id + '/shell/layout';
+  const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
+  const { created: extra } = await (await fetch(layoutURL(port), {
+    method: 'POST', headers, body: JSON.stringify({ action: 'down', id: 'main' }),
+  })).json();
+  assert.ok(extra);
   async function connect(port) {
     const ws = new WebSocket('ws://127.0.0.1:' + port + '/ws?token=' + token);
-    const view = { terminal:'', shell:'', ws, send(type,data) { ws.send(JSON.stringify({type,data,taskId:task.id,cols:100,rows:28})); } };
+    const view = { terminal:'', shell:'', extra:'', ws, send(type,data,paneId) { ws.send(JSON.stringify({type,data,paneId,taskId:task.id,cols:100,rows:28})); } };
     ws.on('message', data => {
       const msg = JSON.parse(data);
       if (msg.type === 'terminal.output') view.terminal += msg.data;
-      if (msg.type === 'shell.output') view.shell += msg.data;
+      if (msg.type === 'shell.output') view[msg.paneId === extra ? 'extra' : 'shell'] += msg.data;
     });
     await new Promise((resolve,reject)=>{ ws.once('open',resolve); ws.once('error', reject); });
-    view.send('terminal.open'); view.send('shell.open');
+    view.send('terminal.open'); view.send('shell.open'); view.send('shell.open', undefined, extra);
     return view;
   }
   const first = await connect(port);
-  await wait(() => first.terminal.includes(task.agentSessionId) && first.shell, 'both PTYs');
+  await wait(() => first.terminal.includes(task.agentSessionId) && first.shell && first.extra, 'all three PTYs');
+  first.send('shell.input', "printf 'split=%s\\n' $$\r", extra);
+  await wait(() => /split=\d+/.test(first.extra), 'split Shell PID');
+  const splitPID = first.extra.match(/split=(\d+)/)[1];
   first.send('terminal.input', 'AW_ACTIVITY approval\r');
   first.send('shell.input', "export AW_LIVE=still_here; printf 'before=%s\\n' $$; while [ ! -e finish-test ]; do sleep 0.1; done; printf 'after=%s:%s\\n' $$ \"$AW_LIVE\"\r");
   await wait(() => first.terminal.includes('Would you like') && /before=\d+/.test(first.shell), 'live process and approval');
@@ -402,7 +411,14 @@ async function checkRestart(port, token, pid) {
     assert.equal(first.ws.readyState,WebSocket.OPEN);
   } finally { occupied.close(); }
   return async nextPort => {
+    const layout = await (await fetch(layoutURL(nextPort), { headers })).json();
+    assert.equal(layout.tabs[0].second.id, extra);
     const second = await connect(nextPort);
+    await wait(() => second.extra.includes('split=' + splitPID), 'second Shell replay after restart');
+    second.send('shell.input', "printf 'split-after=%s\\n' $$\r", extra);
+    await wait(() => first.extra.includes('split-after=' + splitPID), 'second Shell keeps PID after restart');
+    assert.notEqual(shellPID, splitPID);
+    assert.equal(second.shell.includes('split-after='), false);
     await wait(() => second.terminal.includes('Would you like') && second.shell.includes('before=' + shellPID), 'reattached terminal screens');
     await writeFile(join(root,'finish-test'),'done');
     await wait(() => [first,second].every(view => view.shell.includes('after=' + shellPID + ':still_here')), 'same shell, process and environment on both connections');
@@ -410,7 +426,7 @@ async function checkRestart(port, token, pid) {
     await wait(() => [first,second].every(view => view.terminal.includes('Implementing sample')), 'unchanged CLI on both sockets');
     const log = await readFile(env.AGENT_WORKBENCH_TEST_CODEX_STATE + '.log','utf8');
     assert.equal(log.split('"tty.start"').length - 1, 1, 'gateway never relaunched the CLI');
-    first.send('terminal.stop'); first.send('shell.stop');
+    first.send('terminal.stop'); first.send('shell.stop'); first.send('shell.stop', undefined, extra);
     first.ws.close(); second.ws.close();
     console.log('Live restart passed: preserved PTYs, active command, approval, WebSockets, variables, port change and failed-bind rollback.');
   };

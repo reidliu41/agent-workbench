@@ -66,7 +66,7 @@ async function waitFor(check, label) {
   }
   throw new Error(`Timed out: ${label}`);
 }
-async function attach(task, channel = "terminal", cols = 100, rows = 30, expected = `SESSION ${task.agentSessionId}`) {
+async function attach(task, channel = "terminal", cols = 100, rows = 30, expected = `SESSION ${task.agentSessionId}`, paneId) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`);
   sockets.push(socket);
   const state = { socket, output: "", status: undefined, terminal: undefined };
@@ -81,7 +81,7 @@ async function attach(task, channel = "terminal", cols = 100, rows = 30, expecte
     }
   });
   await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
-  socket.send(JSON.stringify({ type: `${channel}.open`, taskId: task.id, cols, rows }));
+  socket.send(JSON.stringify({ type: `${channel}.open`, taskId: task.id, cols, rows, paneId }));
   await waitFor(() => channel === "shell" ? state.status === "running" : state.output.includes(expected), `${channel} screen`);
   return state;
 }
@@ -285,6 +285,8 @@ try {
   const agent = await attach(deletionTarget);
   const secondTab = await attach(deletionTarget);
   const projectShell = await attach(deletionTarget, "shell");
+  const { created: splitId } = await request(`/api/sessions/${deletionTarget.id}/shell/layout`, { action: "down", id: "main" });
+  const splitShell = await attach(deletionTarget, "shell", 80, 24, undefined, splitId);
   const wrongConfirmation = await attemptDelete(childId);
   assert.equal(wrongConfirmation.status, 400);
   assert.equal((await events()).filter((event) => event.kind === "native.delete").length, deleteCallsBefore, "confirmation mismatch must not run Codex delete");
@@ -318,6 +320,7 @@ try {
   assert.equal(failure.code, "CODEX_DELETE_FAILED");
   assert.match(failure.message, /another terminal/);
   await waitFor(() => agent.status === "exited" && secondTab.status === "exited", "both tabs see the stopped writer");
+  assert.equal(splitShell.status, "running", "a failed delete must keep split terminals");
   assert.equal(projectShell.status, "running", "a failed delete must keep the project shell");
   assert.equal(unrelated.status, "running", "other private agents must not stop");
   const afterFailure = JSON.parse(await readFile(storePath, "utf8"));
@@ -329,7 +332,7 @@ try {
   await writeFile(statePath, JSON.stringify(successState));
   await attach(deletionTarget);
   const deleted = await request(deletePath, { confirmedSessionId: targetId }, "DELETE");
-  await waitFor(() => projectShell.status === "exited", "project shell stopped after deletion");
+  await waitFor(() => projectShell.status === "exited" && splitShell.status === "exited", "all project shells stopped after deletion");
   const deletionOrder = (await events()).filter(event => event.id === targetId && ["tty.exit", "native.delete"].includes(event.kind));
   assert.deepEqual(deletionOrder.map(event => event.kind), ["tty.exit", "native.delete", "tty.exit", "native.delete"], "each private writer must exit before Codex deletes its session");
   assert.equal(unrelated.status, "running");

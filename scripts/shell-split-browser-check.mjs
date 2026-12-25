@@ -1,0 +1,223 @@
+// Run via AGENT_WORKBENCH_BROWSER_CHECK=scripts/shell-split-browser-check.mjs npm run smoke:native.
+// A fixture agent and real, independent local Bash PTYs. No remote commands.
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+
+const { base, token, project } = JSON.parse(process.argv[2]);
+assert.ok(project.startsWith("/tmp/aw-"));
+const session = "00000000-0000-4000-8000-000000000002";
+const url = base + "/?token=" + token + "&backend=codex&session=" + session;
+const api = async (path, body) => {
+  const response = await fetch(base + path, { headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    ...(body && { method: "POST", body: JSON.stringify(body) }) });
+  assert.ok(response.ok, await response.clone().text());
+  return response.json();
+};
+const task = (await api("/api/tasks")).find(item => item.agentSessionId === session);
+const endpoint = "/api/sessions/" + task.id + "/shell/";
+const browser = await chromium.launch({ executablePath: process.env.AGENT_WORKBENCH_CHROME_PATH });
+const page = await browser.newPage({ viewport: { width: 1740, height: 1000 } });
+const errors = [], sent = [], requests = [];
+page.setDefaultTimeout(6500);
+page.on("pageerror", e => errors.push(e.message));
+page.on("websocket", ws => ws.on("framesent", ({ payload }) => sent.push(JSON.parse(payload))));
+page.on("request", request => { if (request.url().includes(endpoint)) requests.push(request); });
+const toggle = '[aria-label="Toggle shell"]';
+const pane = id => page.locator(`.shell-pane[data-pane="${id}"]`);
+const active = page.locator('.shell-pane[data-active=true]');
+const waitCount = n => page.waitForFunction(n => document.querySelectorAll(".shell-pane .terminal-status.running").length === n, n);
+const wait = async (condition, label) => {
+  for (let i = 0; i < 90; i++) { if (await condition()) return; await new Promise(done => setTimeout(done, 60)); }
+  throw new Error("Timed out: " + label);
+};
+const target = id => api(endpoint + "selection?paneId=" + id);
+const ready = id => wait(async () => (await target(id)).state === "ready", "prompt " + id);
+const preview = async () => {
+  await page.mouse.move(5, 5);
+  await page.hover('[aria-label="Select commands for Shell"]');
+  await page.click('[aria-label="Run command Check process"]');
+  await page.waitForSelector('.shell-selection-dialog select:not([disabled])');
+};
+const type = async (id, command) => {
+  await pane(id).locator(".xterm-screen").click();
+  await page.keyboard.type(command);
+  await page.keyboard.press("Enter");
+};
+async function dimensions(axis) {
+  const ele = page.locator(`.shell-divider[aria-orientation="${axis}"]`);
+  const rect = await ele.boundingBox();
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+async function drag(axis, dx, dy) {
+  const { x, y } = await dimensions(axis);
+  const count = requests.length;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 12 });
+  assert.equal(requests.length, count, "no layout request per mouse event");
+  await page.mouse.up();
+  await wait(async () => {
+    const now = await dimensions(axis);
+    return Math.abs(now.x - x - dx) <= 2 && Math.abs(now.y - y - dy) <= 2;
+  }, axis + " drag");
+  assert.equal(requests.length, count + 1);
+}
+let step = "lazy mount";
+const shot = async (label, source = page) => {
+  if (process.env.AW_SPLIT_PREVIEW) await source.screenshot({ path: join(process.env.AW_SPLIT_PREVIEW, "aw-shell-" + label + ".png") });
+};
+try {
+  await mkdir(join(project, "fixtures"));
+  await api("/api/shell-commands", { title: "Check process", content: "printf '%s' $$ > process-id" });
+  await page.goto(url, { waitUntil: "networkidle" });
+  assert.equal(requests.length, 0);
+  assert.equal(sent.filter(m => m.type === "shell.open").length, 0);
+  await page.click(toggle); await waitCount(1);
+  await ready("main");
+  await type("main", "cd fixtures && echo $$ > first");
+  const directory = join(project, "fixtures");
+  const number = async name => Number(await readFile(join(directory, name), "utf8").catch(() => 0));
+  await wait(async () => (await target("main")).cwd === directory, "changed directory");
+  const firstPID = await number("first");
+  assert.ok(firstPID > 1);
+  step = "stack, rename, move and reset";
+  await active.getByLabel("Split down").click();
+  await waitCount(2);
+  const second = await active.getAttribute("data-pane");
+  assert.notEqual(second, "main");
+  await ready(second);
+  assert.equal((await target(second)).cwd, directory);
+  assert.equal(sent.filter(m => m.type === "shell.open").length, 2, "the first Shell was never detached");
+  await type(second, "echo $$ > second");
+  await wait(async () => (await number("second")) > 1, "second PID");
+  const secondPID = await number("second");
+  assert.notEqual(secondPID, firstPID);
+  await active.locator(".shell-name").dblclick();
+  await page.getByLabel("Shell name").fill("Logs");
+  await page.getByLabel("Shell name").press("Enter");
+  await active.getByText("Logs", { exact: true }).waitFor();
+  await drag("horizontal", 0, 82);
+  await page.locator(".shell-divider").dblclick();
+  await wait(async () => Math.abs((await pane("main").boundingBox()).height - (await pane(second).boundingBox()).height) < 2, "reset equal sizes");
+  await drag("horizontal", 0, 44);
+  const stackHeight = (await pane("main").boundingBox()).height;
+  step = "nested split and maximize";
+  await active.getByLabel("Split right").click();
+  await waitCount(3);
+  const third = await active.getAttribute("data-pane");
+  await ready(third);
+  await drag("vertical", 48, 0);
+  assert.equal((await pane("main").boundingBox()).height, stackHeight);
+  await shot("desktop");
+  await active.getByLabel("Maximize Shell").click();
+  await waitCount(1);
+  assert.equal(await active.getAttribute("data-pane"), third);
+  await active.locator(".native-project-shell-heading small").dblclick();
+  await waitCount(3);
+  step = "independent command preview and busy check";
+  await type(second, "sleep 30");
+  await wait(async () => (await target(second)).state === "blocked", "busy");
+  await preview();
+  const picker = page.getByLabel("Destination Shell");
+  assert.equal(await picker.inputValue(), second);
+  await shot("destination");
+  const run = page.locator(".shell-selection-dialog footer").getByText("Run in Shell");
+  assert.ok(await run.isDisabled());
+  await picker.selectOption(third);
+  await run.click();
+  await wait(async () => (await number("process-id")) > 1, "command delivered");
+  assert.equal(await active.getAttribute("data-pane"), third);
+  await type(third, "echo $$ > third");
+  await wait(async () => (await number("third")) > 1, "third PID");
+  const thirdPID = await number("third");
+  assert.equal(await number("process-id"), thirdPID);
+  assert.ok(![firstPID, secondPID].includes(thirdPID));
+  step = "tabs, collapse and restore";
+  await active.getByLabel("New Shell tab").click();
+  await waitCount(1);
+  const fourth = await active.getAttribute("data-pane");
+  await ready(fourth);
+  await active.getByText("Stop", { exact: true }).click();
+  await active.locator(".terminal-status.exited").waitFor();
+  await page.locator(".shell-tabs button").first().click();
+  await waitCount(3);
+  await page.locator(".shell-tabs button").last().click();
+  await active.locator(".terminal-status.exited").waitFor();
+  await active.getByText("Start", { exact: true }).click();
+  await ready(fourth);
+  await page.locator(".shell-tabs button").first().click();
+  await waitCount(3);
+  await page.click(toggle);
+  await page.locator(".shell-workspace").waitFor({ state: "detached" });
+  await page.click(toggle); await waitCount(3);
+  step = "switch sessions and reload";
+  const row = id => page.locator(`.native-session-row[data-session-id="${id}"] .native-session-row-open`);
+  await row(session.slice(0, -1) + "4").click();
+  await page.locator(".shell-workspace").waitFor({ state: "detached" });
+  await page.click(toggle); await waitCount(1);
+  assert.equal(await page.locator(".shell-tabs").count(), 0);
+  await row(session).click();
+  await page.locator(".shell-workspace").waitFor({ state: "detached" });
+  await page.click(toggle); await waitCount(3);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.click(toggle); await waitCount(3);
+  const savedRatio = (await api(endpoint + "layout")).tabs[0].ratio;
+  assert.ok(savedRatio > .53);
+  assert.ok(Math.abs((await pane("main").boundingBox()).height - ((await page.locator(".shell-canvas").boundingBox()).height - 9) * savedRatio) <= 1);
+  assert.ok((await pane(second).boundingBox()).width > (await pane(third).boundingBox()).width);
+  await type("main", "echo $$ > after");
+  await wait(async () => (await number("after")) === firstPID, "same process");
+  await pane(second).getByText("Logs", { exact: true }).waitFor();
+  step = "mobile tab view";
+  const phone = await browser.newPage({ viewport: { width: 390, height: 770 }, hasTouch: true, isMobile: true });
+  phone.setDefaultTimeout(6000);
+  phone.on("pageerror", e => errors.push(e.message));
+  await phone.goto(url);
+  await phone.tap(toggle);
+  await phone.locator(".shell-tabs button").nth(2).tap();
+  await phone.locator(`[data-pane="${third}"] .terminal-status.running`).waitFor();
+  assert.equal(await phone.locator(".shell-pane").count(), 1);
+  assert.equal(await phone.locator(".shell-tabs button").count(), 4);
+  assert.equal(await phone.locator(".shell-divider").count(), 0);
+  await shot("mobile", phone);
+  await phone.close();
+  step = "close one busy terminal without touching other PTYs";
+  await pane(second).getByLabel("Close terminal").click();
+  await page.getByRole("alertdialog").getByText("Cancel").click();
+  assert.equal((await target(second)).state, "blocked");
+  await pane(second).getByLabel("Close terminal").click();
+  await page.getByRole("alertdialog").getByText("Close terminal").click();
+  await waitCount(2);
+  await pane(second).waitFor({ state: "detached" });
+  assert.equal(await page.locator(".shell-divider").count(), 1);
+  assert.equal((await fetch(base + endpoint + "selection?token=" + token + "&paneId=" + second)).status, 409);
+  await type(third, "echo $$ > final");
+  await wait(async () => (await number("final")) === thirdPID, "unaffected terminal");
+  step = "close the original pane, restore the remaining pane and reject a stale command";
+  const stale = await target("main");
+  await pane("main").getByLabel("Close terminal").click();
+  await pane("main").waitFor({ state: "detached" });
+  const rejected = await fetch(base + endpoint + "selection?token=" + token, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "stale-main", target: stale, content: "echo old-destination" }),
+  });
+  assert.equal(rejected.status, 409);
+  await page.click(toggle);
+  await preview();
+  assert.equal(await picker.inputValue(), third);
+  await page.getByText("Cancel", { exact: true }).click();
+  await page.click(toggle);
+  await waitCount(1);
+  assert.equal(await active.getAttribute("data-pane"), third);
+  await active.getByLabel("Close terminal").click();
+  await pane(fourth).waitFor();
+  await active.getByLabel("Close terminal").click();
+  await page.locator(".shell-workspace").waitFor({ state: "detached" });
+  assert.equal((await target("main")).state, "new");
+  assert.equal(sent.filter(m => m.type === "terminal.stop").length, 0);
+  assert.deepEqual(errors, []);
+} catch (error) {
+  await shot("failure");
+  throw new Error("Shell split " + step + ": " + error.message, { cause: error });
+} finally { await browser.close(); }
