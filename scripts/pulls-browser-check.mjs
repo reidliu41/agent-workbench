@@ -84,7 +84,25 @@ globalThis.fetch = async (input, init) => {
       deletions: 1,
       mergeable: true,
     };
-  else if (path.endsWith("/check-runs")) body = { check_runs: [{ name: "Tests", conclusion: "success" }] };
+  else if (path.endsWith("/check-runs")) {
+    const jobs = [
+      ["pre-commit", "success"], ["pre-run-check", "cancelled"], ["Build / Linux", "in_progress"],
+      ["Unit tests / Python 3.12", "failure", "Two tests failed in the scheduler suite."],
+      ["pre-run-check", "success"], ["Build / macOS", "queued"], ["Validate dependencies", "success"],
+      ["Check format", "success"], ["DCO", "success", "DCO"], ["Integration tests", "timed_out"],
+      ["Package / Linux", "skipped"], ["Notify", "skipped"], ["Docs / link check", "success"],
+      ["Publish preview", "cancelled"], ["Lint", "success"], ["Package / macOS", "skipped"],
+      ["Check compatibility with older versions of the client and the scheduler", "success"],
+    ];
+    body = { check_runs: jobs.map(([name, state, title], i) => ({
+      name, ...(state === "in_progress" || state === "queued" ? { status: state } : { conclusion: state }),
+      output: { title }, html_url: "https://example.invalid/checks/" + i,
+      created_at: new Date(Date.UTC(2025, 11, 1, 17, 40 - i)).toISOString(),
+    })) };
+  } else if (path.endsWith("/statuses")) body = [
+    { context: "Preview environment", state: "pending", description: "Waiting for deployment" },
+    { context: "Availability", state: "error", target_url: "https://example.invalid/status" },
+  ];
   else if (path.endsWith("/files"))
     body = [
       {
@@ -287,6 +305,27 @@ try {
   await visit("CI");
   const stable = calls.length;
   assert.equal(stable - lookups, 8);
+  if (!live) {
+    const checks = page.getByRole("list", { name: "Checks" });
+    const filters = page.getByRole("group", { name: "Filter checks" });
+    assert.equal(await checks.locator("li").count(), 17);
+    assert.equal(await checks.locator(".pr-ci-status").first().innerText(), "Failed");
+    assert.equal(await checks.getByRole("link").first().getAttribute("href"), "https://example.invalid/checks/3");
+    assert.equal(await checks.getByText("pre-run-check", { exact: true }).count(), 2);
+    assert.equal(await checks.getByText("DCO", { exact: true }).count(), 1);
+    assert.equal(await checks.locator(".notes-preview").innerText(), "Two tests failed in the scheduler suite.");
+    assert.equal(await checks.locator("time").evaluateAll((times) =>
+      new Set(times.map((t) => t.getBoundingClientRect().left)).size), 1);
+    if (process.env.AW_PR_PREVIEW) await page.locator(".pr-detail").screenshot({ path: join(tmpdir(), "aw-pr-ci.png") });
+    await filters.getByRole("button", { name: "Failed 2" }).click();
+    assert.deepEqual(await checks.locator(".pr-ci-status").allTextContents(), ["Failed", "Timed out"]);
+    assert.equal(await page.getByRole("list", { name: "Commit statuses" }).locator("li").count(), 2);
+    await filters.getByRole("button", { name: "Active 2" }).click();
+    assert.deepEqual(await checks.locator(".pr-ci-status").allTextContents(), ["In progress", "Queued"]);
+    await filters.getByRole("button", { name: "All 17" }).click();
+    assert.equal(await checks.locator("li").count(), 17);
+    assert.equal(calls.length, stable, "CI filters only use loaded data");
+  }
   await visit("Files");
   assert.equal(await page.locator(".pr-patch").count(), 0);
   await page.locator(".pr-file summary").first().click();
@@ -408,6 +447,10 @@ try {
     await phone.locator(".pr-progress").waitFor({ state: "hidden" });
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     if (process.env.AW_PR_PREVIEW) await phone.screenshot({ path: join(tmpdir(), "aw-pr-mobile.png") });
+    await phone.getByRole("button", { name: "CI", exact: true }).tap();
+    const phoneChecks = phone.getByRole("list", { name: "Checks" });
+    await phoneChecks.waitFor();
+    if (process.env.AW_PR_PREVIEW) await phone.screenshot({ path: join(tmpdir(), "aw-pr-ci-mobile.png") });
     await phone.setViewportSize({ width: 320, height: 640 });
     const enlarge = phone.getByRole("button", { name: "PR zoom in" });
     const reduce = phone.getByRole("button", { name: "PR zoom out" });
@@ -423,6 +466,11 @@ try {
     assert.ok(await phone.locator(".pr-detail").evaluate((el) => el.scrollWidth <= el.clientWidth));
     assert.ok(await phone.locator(".pr-patch").evaluate((el) => el.scrollWidth > el.clientWidth));
     assert.ok(await phone.locator(".pr-top").evaluate((el) => el.clientHeight < 60), "keep the sticky header compact");
+    await phone.getByRole("button", { name: "CI", exact: true }).tap();
+    await phoneChecks.waitFor();
+    assert.ok(await phone.locator(".pr-detail").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await phone.getByRole("group", { name: "Filter checks" }).getByRole("button", { name: "Failed 2" }).tap();
+    assert.equal(await phoneChecks.locator("li").count(), 2);
     for (let i = 0; i < 12; i++) await reduce.tap();
     assert.equal(await reduce.isDisabled(), true);
     assert.equal(await phone.getByLabel("PR zoom percentage").textContent(), "80%");

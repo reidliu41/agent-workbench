@@ -230,6 +230,7 @@ mix-rooms.json.*
 aw-pr-check-*/
 aw-pr-desktop.png
 aw-pr-mobile.png
+aw-pr-ci*.png
 
 # Custom local CLI profiles and copied live-session/inbox metadata.
 claude-profile/

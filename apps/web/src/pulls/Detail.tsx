@@ -12,6 +12,7 @@ import {
   type LinkedPull,
 } from "@agent-workbench/protocol";
 import { Diff } from "./Diff";
+import { CheckList } from "./CheckList";
 import { Preview } from "../NotesPanel";
 import { type Api, linkChanged, linkPull, messageOf, query, refOf } from "./api";
 import { SessionPicker, StartDialog } from "./Dialogs";
@@ -97,17 +98,26 @@ function Results({ api, item, section, split }: { api: Api; item: PullDetails; s
   const [error, setError] = useState("");
   if (!page) return null;
   const items = [page, ...more].flatMap((p) => p.items);
+  const hasMore = (more.at(-1) ?? page).more;
+  const ci = section === "checks" || section === "statuses";
+  if (ci && !items.length && !hasMore) {
+    if (section === "statuses" || item.parts.statuses?.items.length !== 0) return null;
+    return <p className="empty">No CI results reported for this revision.</p>;
+  }
   return (
     <section className="pr-results">
-      <h4>
-        {names[section]} · {items.length}
-        {(more.at(-1) ?? page).more && "+"}
-      </h4>
-      {items.map((entry, i) => (
-        <Entry entry={entry} section={section} split={split} key={i} />
-      ))}
+      {ci ? (
+        <CheckList title={names[section]} items={items} more={hasMore} />
+      ) : (
+        <>
+          <h4>{names[section]} · {items.length}{hasMore && "+"}</h4>
+          {items.map((entry, i) => (
+            <Entry entry={entry} section={section} split={split} key={i} />
+          ))}
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
-      {(more.at(-1) ?? page).more && (
+      {hasMore && (
         <button
           className="secondary"
           disabled={loading}
