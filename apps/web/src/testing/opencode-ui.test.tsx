@@ -251,9 +251,11 @@ describe("v0.3.4 OpenCode session deletion", () => {
     const { container, unmount } = render(
       <SessionActionsMenu
         anchor={{ x: 100, y: 100, alignEnd: false, trigger }}
+        loadBoard={vi.fn().mockResolvedValue({ todo: [], doing: [], done: [] })}
         newTabUrl="/?session=ses_demo"
         onClose={vi.fn()}
         onDelete={onDelete}
+        onMove={vi.fn().mockResolvedValue(undefined)}
         onSave={vi.fn().mockResolvedValue(undefined)}
         session={opencodeSession}
       />,

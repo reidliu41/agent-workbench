@@ -1,11 +1,18 @@
-import type { NativeCliSession, SessionCustomization } from "@agent-workbench/protocol";
-import { SESSION_ICONS } from "@agent-workbench/protocol";
-import { Ellipsis, ExternalLink, Pencil, Tag, Trash2, X } from "@madronis/icons";
+import type {
+  MoveSessionBoardRequest,
+  NativeCliSession,
+  SessionBoardColumn,
+  SessionBoardState,
+  SessionCustomization,
+} from "@agent-workbench/protocol";
+import { SESSION_BOARD_COLUMNS, SESSION_ICONS } from "@agent-workbench/protocol";
+import { ChevronDown, Ellipsis, ExternalLink, Pencil, Tag, Trash2, X } from "@madronis/icons";
 import { Alert, Button, IconButton, Input } from "@madronis/react";
-import { Layers, Pin, Smile } from "lucide-react";
+import { Columns2, Layers, Pin, Smile } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { boardLabels } from "./boardMoves";
 import { CardDetailsIcon, type SessionCardSurface } from "./SessionCardDetails";
 
 export type SessionMenuHandler = (
@@ -87,6 +94,8 @@ export function SessionActionsMenu({
   session,
   anchor,
   newTabUrl,
+  loadBoard,
+  onMove,
   onSave,
   onDelete,
   onClose,
@@ -98,6 +107,8 @@ export function SessionActionsMenu({
   session: NativeCliSession;
   anchor: SessionMenuAnchor;
   newTabUrl: string;
+  loadBoard: (backendId: string, signal: AbortSignal) => Promise<SessionBoardState>;
+  onMove: (move: MoveSessionBoardRequest) => Promise<void>;
   onSave: (session: NativeCliSession, patch: SessionCustomization) => Promise<void>;
   onDelete: (session: NativeCliSession) => Promise<void>;
   onClose: () => void;
@@ -112,6 +123,8 @@ export function SessionActionsMenu({
   const [icon, setIcon] = useState(session.customization?.icon ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [showBoard, setShowBoard] = useState(false);
+  const [column, setColumn] = useState<SessionBoardColumn>();
   const menuRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -136,6 +149,8 @@ export function SessionActionsMenu({
   );
 
   useLayoutEffect(() => {
+    void showBoard;
+    void error;
     if (mode !== "menu" || !menuRef.current) return;
     const { width, height } = menuRef.current.getBoundingClientRect();
     setPosition({
@@ -145,8 +160,37 @@ export function SessionActionsMenu({
       ),
       top: Math.max(8, Math.min(anchor.y, window.innerHeight - height - 8)),
     });
-    menuRef.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [mode, anchor, showBoard, error]);
+
+  useLayoutEffect(() => {
+    void anchor;
+    if (mode === "menu") {
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    }
   }, [mode, anchor]);
+
+  useEffect(() => {
+    if (!showBoard || mode !== "menu") return;
+    const controller = new AbortController();
+    void loadBoard(session.backendId, controller.signal)
+      .then((board) => {
+        if (!controller.signal.aborted) {
+          setColumn(SESSION_BOARD_COLUMNS.find((id) => board[id].includes(session.id)) ?? "todo");
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setError("Could not load Board. Collapse and reopen to retry.");
+        }
+      });
+    return () => controller.abort();
+  }, [showBoard, mode, session.backendId, session.id, loadBoard]);
+
+  useLayoutEffect(() => {
+    if (mode !== "menu" || (!showBoard && !error)) return;
+    const selector = error ? '[role="alert"]' : ".session-board-choices";
+    menuRef.current?.querySelector(selector)?.scrollIntoView({ block: "nearest" });
+  }, [showBoard, error, mode]);
 
   useEffect(() => {
     if (mode === "rename") {
@@ -176,13 +220,13 @@ export function SessionActionsMenu({
     };
   }, [mode, close]);
 
-  async function save(patch: SessionCustomization): Promise<void> {
+  async function apply(action: () => Promise<void>): Promise<void> {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError(undefined);
     try {
-      await onSave(session, patch);
+      await action();
       busyRef.current = false;
       close();
     } catch (failure) {
@@ -191,6 +235,10 @@ export function SessionActionsMenu({
       busyRef.current = false;
       setBusy(false);
     }
+  }
+
+  function save(patch: SessionCustomization): Promise<void> {
+    return apply(() => onSave(session, patch));
   }
 
   async function deleteSession(): Promise<void> {
@@ -242,20 +290,31 @@ export function SessionActionsMenu({
       <div
         aria-label="Session actions"
         className="session-actions-menu"
+        data-surface={anchor.surface}
         onContextMenu={(event) => event.preventDefault()}
         onKeyDown={(event) => {
           const menu = menuRef.current;
           if (!menu) return;
-          const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+          const across =
+            (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+            document.activeElement?.getAttribute("role") === "menuitemradio";
+          const items = [
+            ...menu.querySelectorAll<HTMLElement>(
+              across ? '[role="menuitemradio"]' : '[role^="menuitem"]:not(:disabled)',
+            ),
+          ];
           const index = items.indexOf(document.activeElement as HTMLElement);
-          if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+          if (across || ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
             event.preventDefault();
             const next =
               event.key === "Home"
                 ? 0
                 : event.key === "End"
                   ? items.length - 1
-                  : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                  : (index +
+                      (event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1) +
+                      items.length) %
+                    items.length;
             items[next]?.focus();
           } else if (event.key === "Escape") {
             event.preventDefault();
@@ -294,6 +353,66 @@ export function SessionActionsMenu({
           <PinIcon />
           {session.customization?.pinned ? "Unpin" : "Pin"}
         </Button>
+        {anchor.surface === "sidebar" ? (
+          <>
+            <Button
+              aria-expanded={showBoard}
+              className={menuItemClass}
+              disabled={busy}
+              onClick={() => {
+                setError(undefined);
+                setColumn(undefined);
+                setShowBoard(!showBoard);
+              }}
+              role="menuitem"
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <Columns2 aria-hidden="true" size={16} />
+              Move on Board
+              <ChevronDown aria-hidden="true" className="session-board-caret" size={14} />
+            </Button>
+            {showBoard ? (
+              <fieldset
+                aria-busy={busy || (!column && !error)}
+                aria-label="Board column"
+                className="session-board-choices"
+              >
+                {SESSION_BOARD_COLUMNS.map((id) => (
+                  <Button
+                    aria-checked={column === id}
+                    className="secondary"
+                    disabled={busy || !column}
+                    key={id}
+                    onClick={() => {
+                      if (column !== id) {
+                        void apply(() =>
+                          onMove({
+                            backendId: session.backendId,
+                            sessionId: session.id,
+                            column: id,
+                          }),
+                        );
+                      }
+                    }}
+                    role="menuitemradio"
+                    size="sm"
+                    type="button"
+                    variant="secondary"
+                  >
+                    {boardLabels[id]}
+                  </Button>
+                ))}
+              </fieldset>
+            ) : null}
+            {showBoard && error ? (
+              <p className="session-action-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </>
+        ) : null}
         <Button
           className={menuItemClass}
           disabled={busy}
@@ -374,7 +493,7 @@ export function SessionActionsMenu({
             Delete
           </Button>
         ) : null}
-        {error ? (
+        {!showBoard && error ? (
           <Alert
             className="session-action-error px-3 py-2 text-xs"
             description={error}

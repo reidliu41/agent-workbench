@@ -6,20 +6,24 @@ import { Folder } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { boardLabels } from "./boardMoves";
 import { directorySearch, matchingDirectories, sameDirectoryPath } from "./directorySearch";
 import { FavoriteFolders } from "./FavoriteFolders";
+import {
+  readStoredBoardColumn,
+  readStoredNewTab,
+  readStoredSplit,
+  storeBoardColumn,
+  storeNewTab,
+  storeSplit,
+} from "./newSessionPreferences";
 
 export interface NewSessionOptions {
   column: SessionBoardColumn;
   createCwd: boolean;
+  openInNewTab: boolean;
   openToRight: boolean;
 }
-
-const boardLabels: Record<SessionBoardColumn, string> = {
-  todo: "To do",
-  doing: "Doing",
-  done: "Done",
-};
 
 export function NewSessionDialog({
   backendName,
@@ -48,8 +52,9 @@ export function NewSessionDialog({
   const [error, setError] = useState<string>();
   const [hidden, setHidden] = useState(false);
   const [query, setQuery] = useState<{ parent: string; prefix: string; target: string }>();
-  const [column, setColumn] = useState<SessionBoardColumn>("todo");
-  const [openToRight, setOpenToRight] = useState(false);
+  const [column, setColumn] = useState<SessionBoardColumn>(readStoredBoardColumn);
+  const [openInNewTab, setOpenInNewTab] = useState<boolean>(readStoredNewTab);
+  const [openToRight, setOpenToRight] = useState(readStoredSplit);
   const version = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const controller = useRef<AbortController | undefined>(undefined);
@@ -230,10 +235,11 @@ export function NewSessionDialog({
     const customName = name.trim();
     const customTitle = customName && customName !== "New session" ? customName : undefined;
     try {
-      if (column !== "todo" || pendingFolder || openToRight) {
+      if (column !== "todo" || pendingFolder || openInNewTab || openToRight) {
         await onCreate(cwd, customTitle, {
           column,
           createCwd: Boolean(pendingFolder),
+          openInNewTab,
           openToRight: canSplit && openToRight,
         });
       } else {
@@ -405,7 +411,10 @@ export function NewSessionDialog({
                 className="secondary compact-button h-auto min-h-[30px] px-2.5 py-1 text-xs"
                 disabled={creating}
                 key={id}
-                onClick={() => setColumn(id)}
+                onClick={() => {
+                  setColumn(id);
+                  storeBoardColumn(id);
+                }}
                 size="sm"
                 variant={column === id ? "primary" : "secondary"}
               >
@@ -413,17 +422,36 @@ export function NewSessionDialog({
               </Button>
             ))}
           </fieldset>
-          {canSplit ? (
-            <label className="mt-2 flex items-center gap-2 text-xs">
+          <div className="mt-2 flex flex-col gap-1.5">
+            <label className="flex items-center gap-2 text-xs">
               <input
-                checked={openToRight}
+                checked={openInNewTab}
                 disabled={creating}
-                onChange={(event) => setOpenToRight(event.target.checked)}
+                onChange={(event) => {
+                  const next = event.target.checked;
+                  setOpenInNewTab(next);
+                  storeNewTab(next);
+                }}
                 type="checkbox"
               />
-              Open to the right
+              Open in new tab
             </label>
-          ) : null}
+            {canSplit ? (
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  checked={openToRight}
+                  disabled={creating}
+                  onChange={(event) => {
+                    const next = event.target.checked;
+                    setOpenToRight(next);
+                    storeSplit(next);
+                  }}
+                  type="checkbox"
+                />
+                Open to the right
+              </label>
+            ) : null}
+          </div>
         </fieldset>
         {error ? (
           <Alert className="error px-3 py-2 text-xs" description={error} tone="danger" />

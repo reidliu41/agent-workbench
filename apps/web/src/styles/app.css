@@ -801,6 +801,69 @@
     width: 210px;
     padding: 5px;
   }
+  .session-actions-menu[data-surface="sidebar"] {
+    width: 224px;
+    max-height: min(356px, calc(100dvh - 16px));
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    .session-actions-menu[data-surface="sidebar"] {
+      scrollbar-color: auto;
+      scrollbar-width: auto;
+    }
+    .session-actions-menu[data-surface="sidebar"]::-webkit-scrollbar {
+      width: 8px;
+    }
+    .session-actions-menu[data-surface="sidebar"]::-webkit-scrollbar-track {
+      margin-block: 8px;
+      border-radius: 4px;
+      background: var(--aw-background);
+    }
+    .session-actions-menu[data-surface="sidebar"]::-webkit-scrollbar-thumb {
+      border-radius: 4px;
+      background: var(--aw-border);
+    }
+    .session-actions-menu[data-surface="sidebar"]::-webkit-scrollbar-thumb:hover {
+      background: var(--aw-border-hover);
+    }
+  }
+  .session-actions-menu .session-board-caret {
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+  }
+  .session-actions-menu [aria-expanded="true"] .session-board-caret {
+    transform: rotate(180deg);
+  }
+  .session-actions-menu .session-board-choices {
+    display: flex;
+    gap: 3px;
+    margin: 2px 4px 5px;
+    padding: 3px;
+    border: 1px solid var(--aw-divider);
+    border-radius: var(--radius-sm);
+    background: var(--aw-background);
+  }
+  .session-actions-menu .session-board-choices button {
+    flex: 1;
+    min-height: 32px;
+    padding: 3px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--aw-muted);
+    font-size: 12px;
+  }
+  .session-actions-menu .session-board-choices button:hover:not(:disabled) {
+    background: var(--aw-hover);
+    color: var(--aw-text);
+  }
+  .session-actions-menu .session-board-choices button[aria-checked="true"] {
+    border-color: var(--aw-accent);
+    background: var(--aw-accent-tint);
+    color: var(--aw-accent);
+  }
   .session-actions-menu > button,
   .session-actions-menu > a {
     display: flex;

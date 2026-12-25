@@ -21,6 +21,7 @@ import { Alert, Spinner } from "@madronis/react";
 import { useTheme } from "@madronis/themes";
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch, getToken, isAuthError } from "./auth";
+import { notifyBoardMove } from "./boardMoves";
 import { SessionNotesPanel } from "./components/SessionNotesPanel";
 import { BrainstormInspector } from "./features/brainstorm/BrainstormInspector";
 import { BrainstormPanel } from "./features/brainstorm/BrainstormPanel";
@@ -66,6 +67,44 @@ function sessionPageUrl(session: NativeCliSession): string {
   url.searchParams.set("session", session.id);
   if (session.profile) url.searchParams.set("profile", session.profile);
   return url.href;
+}
+
+// Browsers only permit window.open during the click that starts the request,
+// so the tab is reserved before the asynchronous session ID arrives. The
+// opener link is cut so the reserved tab cannot reach back into this page, and
+// the placeholder stays text-only until the session URL replaces it.
+function reserveSessionTab(): {
+  open: (url: string) => boolean;
+  close: () => void;
+} {
+  const tab = window.open("about:blank", "_blank");
+  if (!tab) {
+    throw new Error(
+      'The browser blocked the new tab. Allow pop-ups or uncheck "Open in new tab" and try again.',
+    );
+  }
+  tab.opener = null;
+  const placeholder = tab.document;
+  placeholder.title = "Opening session...";
+  const body = placeholder.body;
+  if (body) body.textContent = placeholder.title;
+  const pending = (): boolean => {
+    try {
+      return !tab.closed && tab.document === placeholder;
+    } catch {
+      return false; // The tab navigated to another origin.
+    }
+  };
+  return {
+    open(url: string): boolean {
+      if (!pending()) return false;
+      tab.location.replace(url);
+      return true;
+    },
+    close(): void {
+      if (pending()) tab.close();
+    },
+  };
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -130,10 +169,16 @@ function errorMessageFromResponse(text: string, fallback: string): string {
   return text;
 }
 
-const loadSessionBoard = (backendId: string) =>
-  api<SessionBoardState>(`/api/session-board?backendId=${encodeURIComponent(backendId)}`);
+const loadSessionBoard = (backendId: string, signal?: AbortSignal) =>
+  api<SessionBoardState>(`/api/session-board?backendId=${encodeURIComponent(backendId)}`, {
+    signal,
+  });
 const moveSessionBoard = (move: MoveSessionBoardRequest) =>
   api<SessionBoardState>("/api/session-board", { method: "PATCH", body: JSON.stringify(move) });
+async function placeSession(move: MoveSessionBoardRequest): Promise<void> {
+  const board = await moveSessionBoard(move);
+  notifyBoardMove(move.backendId, board);
+}
 const browseSessionDirectories = (path?: string, signal?: AbortSignal, allowMissing = false) => {
   const suffix = allowMissing ? "&allowMissing=1" : "";
   const query = path ? `?path=${encodeURIComponent(path)}${suffix}` : "";
@@ -617,7 +662,9 @@ export function App(): React.JSX.Element {
     const sourceEntry = navigation.getEntryId();
     setCreating(true);
     setError(undefined);
+    let tab: ReturnType<typeof reserveSessionTab> | undefined;
     try {
+      if (options?.openInNewTab) tab = reserveSessionTab();
       const task = await api<Task>("/api/native-sessions/open", {
         method: "POST",
         body: JSON.stringify({ backendId, cwd, createCwd: options?.createCwd || undefined }),
@@ -645,7 +692,7 @@ export function App(): React.JSX.Element {
       const id = task.agentSessionId ?? task.id;
       if (options && options.column !== "todo") {
         try {
-          await moveSessionBoard({
+          await placeSession({
             backendId: task.backendId,
             sessionId: id,
             column: options.column,
@@ -663,50 +710,65 @@ export function App(): React.JSX.Element {
           selectedTaskRef.current &&
           selectedTaskRef.current.backendId !== "brainstorm-mix",
       );
+      const createdSession: NativeCliSession = {
+        backendId: backendId as NativeCliBackendId,
+        backendName: backends.find((backend) => backend.id === backendId)?.name ?? "Codex CLI",
+        id,
+        taskId: task.id,
+        cwd: task.worktreePath ?? cwd,
+        displayName: customization?.name || task.title,
+        originalDisplayName: task.title,
+        customization,
+        firstUserMessage: "",
+        startTime: task.createdAt,
+        lastUpdated: task.updatedAt,
+        messageCount: 0,
+        profile: task.agentSessionProfile,
+      };
       setFolderDialog(false);
-      if (openToRight) {
-        splitVersion.current++;
-        setSplitTask(opened);
-        setActivePane("split");
-        navigation.navigate({ view: "session" });
-        if (warnings.length) setError(warnings.join(" "));
-      } else {
-        setSelectedTask(opened);
-        setCreationWarning(
-          warnings.length
-            ? { backendId: task.backendId, sessionId: id, message: warnings.join(" ") }
-            : undefined,
-        );
-        navigation.navigate({
-          backendId: task.backendId,
-          view: "session",
-          sessionId: id,
-          profile: task.agentSessionProfile,
-          returnView: undefined,
-        });
+      if (!options?.openInNewTab || openToRight) {
+        if (openToRight) {
+          splitVersion.current++;
+          setSplitTask(opened);
+          setActivePane("split");
+          navigation.navigate({ view: "session" });
+          if (warnings.length) setError(warnings.join(" "));
+        } else {
+          setSelectedTask(opened);
+          setCreationWarning(
+            warnings.length
+              ? { backendId: task.backendId, sessionId: id, message: warnings.join(" ") }
+              : undefined,
+          );
+          navigation.navigate({
+            backendId: task.backendId,
+            view: "session",
+            sessionId: id,
+            profile: task.agentSessionProfile,
+            returnView: undefined,
+          });
+        }
+      }
+      if (tab) {
+        const openedInTab = tab.open(sessionPageUrl(createdSession));
+        tab = undefined;
+        if (!openToRight && !openedInTab) {
+          setError(
+            "Session created. The new tab was closed or changed. Open the session from Sessions.",
+          );
+        } else if (!openToRight && warnings.length) {
+          setError(warnings.join(" "));
+        }
       }
       setSessions((current) => [
-        {
-          backendId: backendId as NativeCliBackendId,
-          backendName: backends.find((backend) => backend.id === backendId)?.name ?? "Codex CLI",
-          id,
-          taskId: task.id,
-          cwd: task.worktreePath ?? cwd,
-          displayName: customization?.name || task.title,
-          originalDisplayName: task.title,
-          customization,
-          firstUserMessage: "",
-          startTime: task.createdAt,
-          lastUpdated: task.updatedAt,
-          messageCount: 0,
-          profile: task.agentSessionProfile,
-        },
+        createdSession,
         ...current.filter(
           (session) => session.id !== task.agentSessionId && session.taskId !== task.id,
         ),
       ]);
       void refreshSessions(true, true);
     } finally {
+      tab?.close();
       creatingRef.current = false;
       setCreating(false);
     }
@@ -1209,7 +1271,9 @@ export function App(): React.JSX.Element {
               : undefined
           }
           key={`${sessionMenu.backendId}:${sessionMenu.sessionId}:${sessionMenu.surface ?? "graph"}`}
+          loadBoard={loadSessionBoard}
           newTabUrl={sessionPageUrl(menuSession)}
+          onMove={placeSession}
           onAddToStack={(session) => {
             if (view !== "graph") {
               viewBeforeGraph.current = view;

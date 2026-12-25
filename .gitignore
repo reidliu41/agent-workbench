@@ -283,3 +283,8 @@ __pycache__/
 *.activity.json
 *.activity.json.*
 aw-activity-center-*.png
+# Session UI test screenshots can include titles and working directories.
+aw-sidebar-board-*.png
+aw-card-details-*.png
+aw-new-session-name-*.png
+aw-session-name-failure-*.png

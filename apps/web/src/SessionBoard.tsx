@@ -14,6 +14,7 @@ import {
 import { Alert, Badge, Button } from "@madronis/react";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { boardLabels as labels, watchBoardMoves } from "./boardMoves";
 import { PinIcon, SessionActionButton, type SessionMenuHandler } from "./SessionActions";
 import { SessionActivityIcon } from "./SessionActivity";
 import { type SessionCardDetails, SessionCardDetailsButton } from "./SessionCardDetails";
@@ -21,7 +22,6 @@ import { SessionTagBadges, TagFilter } from "./SessionTags";
 import { SessionTimestamp } from "./SessionTimestamp";
 import type { BoardViewport } from "./useWorkspaceNavigation";
 
-const labels = { todo: "To do", doing: "Doing", done: "Done" };
 const emptyBoard = (): SessionBoardState => ({ todo: [], doing: [], done: [] });
 
 export function SessionBoard({
@@ -84,6 +84,17 @@ export function SessionBoard({
   const lastSignatureRef = useRef<string | undefined>(undefined);
   const lastLayoutStateRef = useRef<string | undefined>(undefined);
   const restored = useRef<string | undefined>(undefined);
+
+  useEffect(
+    () =>
+      watchBoardMoves(backendId, (board) => {
+        revision.current++;
+        setSaved(board);
+        setLoaded(true);
+        setError(undefined);
+      }),
+    [backendId],
+  );
 
   useEffect(() => () => cancelDragRef.current?.(), []);
 

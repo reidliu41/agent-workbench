@@ -4,8 +4,8 @@
 
 - Upstream: `reidliu41/agent-workbench`
 - Branch: `main`
-- Synced commit: `6c32a113e1c5139f2e278b604c61cfacc3502e7f`
-- Reviewed range: `843c3f5..6c32a11`
+- Synced commit: `6ed4395832fd5c7b6e49b7c00f458781cb1118c7`
+- Reviewed range: `6c32a11..6ed4395`
 - Madronis integration baseline: `2977898`
 
 The port retains the Madronis `mad-core-ux` React 19 and Tailwind v4 purple theme, the native Mad Hermes adapter, sessions, profiles, skills and UI, and the existing gateway authentication and path hardening. Activity Center tracks managed and external Codex, Claude Code, OpenCode, and profile-scoped Mad Hermes sessions, and follows the local Brainstorm Mix session runner. Upstream `MixRooms` P2P rooms and their lifecycle hooks are intentionally omitted with `fa333ad`. The managed gateway preserves the session host across live restarts and requires an explicit cold restart for legacy services. All additions use TypeScript or React and existing dependencies.
@@ -28,6 +28,7 @@ The port retains the Madronis `mad-core-ux` React 19 and Tailwind v4 purple them
 | `65eed8c` | Create missing directories during new-session launch | Ported with fail-closed validation: absolute paths only, no null/control bytes, no `..`, bounded total and missing depth, one-directory-at-a-time creation, and rejection of symbolic-link or non-directory components. Browsing a missing path never creates it. |
 | `843c3f5` | Projects view, cross-agent grouping and split-pane refinements | Ported. Normalized `cwd` grouping spans Claude, Codex, OpenCode and Mad Hermes, including profile-aware session identity, with `mad-core-ux` styling and split comparison actions. |
 | `6c32a11` | Global Activity Center and session-preserving gateway reload | Ported. Adds Bearer-authenticated read/mute updates, a bounded private activity journal, managed PTY and external Codex turn tracking, and profile-scoped Hermes entries. Activity Center tracks Codex (managed and external), Claude Code, OpenCode, and Mad Hermes (profile-scoped), plus the local Brainstorm Mix session runner. Upstream `MixRooms` P2P lifecycle hooks are intentionally omitted alongside `fa333ad`; no P2P listener, proxy, or exposure path is added. Codex turn metadata is read from the local SQLite index without transcripts or commands. The managed gateway stages a replacement router, preserves existing PTYs and WebSockets, closes every previous listener when the address changes, and rolls back on failed binding. Restart requests use a private owner-only rendezvous with no network route or executable input. |
+| `6ed4395` | Sidebar board shortcuts and remembered new-session preferences | Ported. Adds a scrollable sidebar session menu with **Move on Board** lanes for To do, Doing and Done, including Mad Hermes profile sessions, and synchronizes Board and Graph in place without extra polling or terminal restarts. New-session split and lane preferences are stored in private browser storage and accepted only when they exactly match strict allowlists, so tampered values cannot select an unknown backend or board lane. Upstream browser-check scripts are not copied; equivalent regression coverage lives in `apps/web/src/testing/board-graph-dialogs.test.tsx`. |
 
 ## Security boundaries
 
@@ -37,6 +38,7 @@ The port retains the Madronis `mad-core-ux` React 19 and Tailwind v4 purple them
 - Capture artifacts are indexed by opaque UUID, scoped by validated backend and native session identity, kept below the configured capture root, and limited per artifact and by aggregate quota. Symlinked or hard-linked media and directories are rejected.
 - Notes use backend-derived IDs and a private notes root. Clients cannot supply filesystem paths, raw note content is bounded to 8 MiB, and saves are revision checked.
 - Backups read only the configured Workbench state file, apply recursive credential redaction, reject linked inputs and destinations, and write private output through an exclusive descriptor. No arbitrary source path is accepted from the browser.
+- New-session and navigation preferences are treated as untrusted browser input. Stored lanes must match `SESSION_BOARD_COLUMNS`, stored backends must match the known agent allowlist, and the split checkbox accepts only the literal `true`, so tampered `localStorage` values fail closed to To do, the default agent or unchecked.
 - New-session creation creates directories only on an explicit new-session request. Existing-session opens and missing-directory browsing do not gain write privileges.
 - Live restart uses an argv-free local file rendezvous under a `0700` owner-only directory. The managed process validates the requesting PID, preserves the saved token, stages and authenticates the replacement before switching, and restores the environment file if the new listener fails. No shell interpolation or token logging is introduced.
 - No package manifest or lockfile dependency was added.

@@ -25,6 +25,17 @@ interface HistoryEntry {
   ui: WorkspaceUI;
 }
 const stateKey = "agentWorkbenchNavigation";
+const backendIds = [
+  "codex",
+  "claude",
+  "opencode",
+  "hermes",
+  "gemini",
+  "gemini-acp",
+  "qwen",
+  "copilot",
+  "brainstorm-mix",
+] as const;
 let sequence = 0;
 const newId = () => `${Date.now().toString(36)}-${++sequence}`;
 const NAVIGATION_SNAPSHOT_LIMIT = 100;
@@ -42,9 +53,14 @@ export function rememberNavigationSnapshot<T>(
   }
 }
 
+function allowedBackend(value: string | null | undefined): string | undefined {
+  return value && (backendIds as readonly string[]).includes(value) ? value : undefined;
+}
+
 function readStoredBackend(): string {
   try {
-    return window.localStorage.getItem("agent-workbench-native-backend") || "codex";
+    // Treat browser storage as untrusted and fall back to the default agent.
+    return allowedBackend(window.localStorage.getItem("agent-workbench-native-backend")) ?? "codex";
   } catch {
     return "codex";
   }
@@ -56,21 +72,7 @@ function readRoute(): WorkspaceRoute {
   const view = params.get("view"),
     previous = params.get("returnView");
   return {
-    backendId:
-      backend &&
-      [
-        "codex",
-        "claude",
-        "opencode",
-        "hermes",
-        "gemini",
-        "gemini-acp",
-        "qwen",
-        "copilot",
-        "brainstorm-mix",
-      ].includes(backend)
-        ? backend
-        : readStoredBackend(),
+    backendId: allowedBackend(backend) ?? readStoredBackend(),
     view:
       view === "settings" || view === "board" || view === "graph" || view === "projects"
         ? view

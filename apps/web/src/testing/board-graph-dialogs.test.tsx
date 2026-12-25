@@ -14,6 +14,7 @@ import { DEFAULT_HANDOFF_INSTRUCTIONS, HANDOFF_SECTIONS } from "@agent-workbench
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { notifyBoardMove } from "../boardMoves";
 import { GraphDialog } from "../GraphDialog";
 import { HandoffCenter } from "../HandoffCenter";
 import { NewSessionDialog } from "../NewSessionDialog";
@@ -147,6 +148,15 @@ function RouteProbe() {
   return (
     <output data-testid="route-probe">
       {route.view}:{route.returnView ?? "none"}
+    </output>
+  );
+}
+
+function BackendProbe() {
+  const { route } = useWorkspaceNavigation();
+  return (
+    <output data-testid="backend-probe">
+      {route.backendId}:{route.profile ?? "none"}
     </output>
   );
 }
@@ -921,8 +931,10 @@ describe("SessionActions, SessionSummary, SessionTags & WorkspaceCommandPalette"
       <SessionActionsMenu
         anchor={anchor}
         detailsExpanded={false}
+        loadBoard={vi.fn().mockResolvedValue({ todo: [], doing: [], done: [] })}
         newTabUrl="/?session=sess-act-1"
         onAddToStack={onAddToStack}
+        onMove={vi.fn().mockResolvedValue(undefined)}
         onClose={onClose}
         onDelete={onDelete}
         onEditTags={onEditTags}
@@ -963,8 +975,10 @@ describe("SessionActions, SessionSummary, SessionTags & WorkspaceCommandPalette"
     const { unmount } = render(
       <SessionActionsMenu
         anchor={anchor}
+        loadBoard={vi.fn().mockResolvedValue({ todo: [], doing: [], done: [] })}
         newTabUrl="/?session=sess-act-2"
         onClose={onClose}
+        onMove={vi.fn().mockResolvedValue(undefined)}
         onDelete={onDelete}
         onSave={onSave}
         session={session}
@@ -982,8 +996,10 @@ describe("SessionActions, SessionSummary, SessionTags & WorkspaceCommandPalette"
     const iconRender = render(
       <SessionActionsMenu
         anchor={anchor}
+        loadBoard={vi.fn().mockResolvedValue({ todo: [], doing: [], done: [] })}
         newTabUrl="/?session=sess-act-2"
         onClose={onClose}
+        onMove={vi.fn().mockResolvedValue(undefined)}
         onDelete={onDelete}
         onSave={onSave}
         session={session}
@@ -1002,8 +1018,10 @@ describe("SessionActions, SessionSummary, SessionTags & WorkspaceCommandPalette"
     render(
       <SessionActionsMenu
         anchor={anchor}
+        loadBoard={vi.fn().mockResolvedValue({ todo: [], doing: [], done: [] })}
         newTabUrl="/?session=sess-act-2"
         onClose={onClose}
+        onMove={vi.fn().mockResolvedValue(undefined)}
         onDelete={onDelete}
         onSave={onSave}
         session={session}
@@ -1148,5 +1166,368 @@ describe("SessionActions, SessionSummary, SessionTags & WorkspaceCommandPalette"
     } finally {
       window.history.replaceState(null, "", originalHref);
     }
+  });
+});
+
+describe("sidebar board shortcuts and new session preferences", () => {
+  const listing: DirectoryBrowserResponse = {
+    path: "/workspace",
+    parentPath: "/",
+    gitRepository: false,
+    entries: [
+      { name: "alpha-app", path: "/workspace/alpha-app", gitRepository: true, hidden: false },
+    ],
+  };
+
+  it("moves a Hermes profile session from the sidebar without opening it", async () => {
+    const session = makeSession({
+      backendId: "hermes",
+      backendName: "Mad Hermes",
+      displayName: "Hermes Alpha",
+      id: "sess-hermes-1",
+      profile: "alpha",
+    });
+    const trigger = document.createElement("button");
+    document.body.append(trigger);
+    const onClose = vi.fn();
+    const onMove = vi.fn().mockResolvedValue(undefined);
+    const loadBoard = vi.fn().mockResolvedValue({
+      todo: [],
+      doing: [session.id],
+      done: [],
+    } satisfies SessionBoardState);
+    const anchor = { x: 100, y: 100, alignEnd: false, surface: "sidebar" as const, trigger };
+
+    render(
+      <SessionActionsMenu
+        anchor={anchor}
+        loadBoard={loadBoard}
+        newTabUrl="/?session=sess-hermes-1"
+        onClose={onClose}
+        onDelete={vi.fn().mockResolvedValue(undefined)}
+        onMove={onMove}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+        session={session}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move on Board" }));
+    expect(loadBoard).toHaveBeenCalledWith("hermes", expect.any(AbortSignal));
+    const group = await screen.findByRole("group", { name: "Board column" });
+    const doing = within(group).getByRole("menuitemradio", { name: "Doing" });
+    const todo = within(group).getByRole("menuitemradio", { name: "To do" });
+    const done = within(group).getByRole("menuitemradio", { name: "Done" });
+    await waitFor(() => {
+      expect(doing).not.toBeDisabled();
+    });
+    expect(doing).toHaveAttribute("aria-checked", "true");
+
+    act(() => doing.focus());
+    fireEvent.keyDown(screen.getByRole("menu", { name: "Session actions" }), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(done);
+    fireEvent.keyDown(screen.getByRole("menu", { name: "Session actions" }), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(doing);
+
+    fireEvent.click(doing);
+    expect(onMove).not.toHaveBeenCalled();
+
+    fireEvent.click(todo);
+    await waitFor(() => {
+      expect(onMove).toHaveBeenCalledWith({
+        backendId: "hermes",
+        sessionId: "sess-hermes-1",
+        column: "todo",
+      });
+    });
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
+    });
+    trigger.remove();
+  });
+
+  it("applies sidebar moves to an open Board without another load", async () => {
+    const sessions = [
+      makeSession({ id: "sess-board-todo", displayName: "Board Todo" }),
+      makeSession({ id: "sess-board-doing", displayName: "Board Doing" }),
+    ];
+    const onLoad = vi.fn().mockResolvedValue({
+      todo: ["sess-board-todo"],
+      doing: ["sess-board-doing"],
+      done: [],
+    } satisfies SessionBoardState);
+    const { unmount } = render(
+      <SessionBoard
+        backendId="hermes"
+        backendName="Mad Hermes"
+        cardDetails={{ isExpanded: () => true, setAll: vi.fn(), toggle: vi.fn() }}
+        loading={false}
+        onLoad={onLoad}
+        onManageTags={vi.fn()}
+        onMove={vi.fn().mockResolvedValue({ todo: [], doing: [], done: [] })}
+        onOpen={vi.fn()}
+        onSessionMenu={vi.fn()}
+        onTagsChange={vi.fn()}
+        onViewStack={vi.fn()}
+        onViewportChange={vi.fn()}
+        restoreKey="hermes:board"
+        selectedTags={[]}
+        sessions={sessions}
+        sessionTags={{}}
+        stacks={[]}
+        tags={[]}
+        tagsLoaded
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Board Todo")).toBeInTheDocument();
+    });
+    const loads = onLoad.mock.calls.length;
+    act(() => {
+      notifyBoardMove("hermes", { todo: [], doing: ["sess-board-todo"], done: [] });
+    });
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("region", { name: "Doing" })).getByText("Board Todo"),
+      ).toBeInTheDocument();
+    });
+    expect(onLoad).toHaveBeenCalledTimes(loads);
+    unmount();
+  });
+
+  it("applies sidebar moves to an open Graph without polling", async () => {
+    const step = makeSession({ id: "sess-graph-step", displayName: "Graph Step" });
+    const stack: SessionStack = {
+      id: "stack-graph",
+      name: "Graph Stack",
+      sessionIds: [step.id],
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({ todo: [step.id], doing: [], done: [] }),
+    );
+    const { container, unmount } = render(
+      <SessionGraph
+        backendId="hermes"
+        backendName="Mad Hermes"
+        onIntentHandled={vi.fn()}
+        onManageTags={vi.fn()}
+        onOpen={vi.fn()}
+        onSessionMenu={vi.fn()}
+        onStackChange={vi.fn()}
+        onTagsChange={vi.fn()}
+        organization={makeOrganization({
+          graph: makeGraph({ stacks: [stack] }),
+          loaded: true,
+        })}
+        selectedTags={[]}
+        sessions={[step]}
+        stackId={stack.id}
+        token="test-token"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-graph-node="sess-graph-step"] .graph-node-status.todo'),
+      ).toBeInTheDocument();
+    });
+    act(() => {
+      notifyBoardMove("hermes", { todo: [], doing: [step.id], done: [] });
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-graph-node="sess-graph-step"] .graph-node-status.doing'),
+      ).toBeInTheDocument();
+    });
+    unmount();
+  });
+
+  it("remembers the split and Board lane preferences for new sessions", async () => {
+    window.localStorage.setItem("agent-workbench.new-session.right", "true");
+    window.localStorage.setItem("agent-workbench.new-session.column", "doing");
+    const props = {
+      backendName: "Codex CLI",
+      canSplit: true,
+      creating: false,
+      onBrowse: vi.fn().mockResolvedValue(listing),
+      onClose: vi.fn(),
+      onCreate: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const first = render(<NewSessionDialog {...props} />);
+    await waitFor(() => {
+      expect(screen.getByText("alpha-app")).toBeInTheDocument();
+    });
+    const split = screen.getByRole("checkbox", { name: "Open to the right" });
+    expect(split).toBeChecked();
+    expect(screen.getByRole("button", { name: "Doing" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(split);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    first.unmount();
+
+    render(<NewSessionDialog {...props} />);
+    await waitFor(() => {
+      expect(screen.getByText("alpha-app")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("checkbox", { name: "Open to the right" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Done" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Doing" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("ignores tampered new-session and backend preferences", async () => {
+    window.localStorage.setItem("agent-workbench.new-session.right", "yes");
+    window.localStorage.setItem(
+      "agent-workbench.new-session.column",
+      "done'); DROP TABLE sessions; --",
+    );
+    window.localStorage.setItem("agent-workbench-native-backend", "hermes/../../evil");
+    const originalHref = window.location.href;
+    try {
+      render(
+        <NewSessionDialog
+          backendName="Codex CLI"
+          canSplit
+          creating={false}
+          onBrowse={vi.fn().mockResolvedValue(listing)}
+          onClose={vi.fn()}
+          onCreate={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByText("alpha-app")).toBeInTheDocument();
+      });
+      expect(screen.getByRole("checkbox", { name: "Open to the right" })).not.toBeChecked();
+      expect(screen.getByRole("button", { name: "To do" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Done" })).toHaveAttribute("aria-pressed", "false");
+
+      window.history.replaceState(null, "", "/?view=board");
+      render(<BackendProbe />);
+      expect(screen.getByTestId("backend-probe")).toHaveTextContent("codex:none");
+    } finally {
+      window.history.replaceState(null, "", originalHref);
+    }
+  });
+
+  it("remembers the new tab preference independently of the split preference", async () => {
+    window.localStorage.setItem("agent-workbench.new-session.tab", "true");
+    const props = {
+      backendName: "Codex CLI",
+      canSplit: true,
+      creating: false,
+      onBrowse: vi.fn().mockResolvedValue(listing),
+      onClose: vi.fn(),
+      onCreate: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const first = render(<NewSessionDialog {...props} />);
+    await waitFor(() => {
+      expect(screen.getByText("alpha-app")).toBeInTheDocument();
+    });
+    const newTab = screen.getByRole("checkbox", { name: "Open in new tab" });
+    expect(newTab).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Open to the right" })).not.toBeChecked();
+
+    // Changing one target leaves the stored value of the other untouched.
+    fireEvent.click(newTab);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Open to the right" }));
+    expect(window.localStorage.getItem("agent-workbench.new-session.tab")).toBe("false");
+    expect(window.localStorage.getItem("agent-workbench.new-session.right")).toBe("true");
+    first.unmount();
+
+    render(<NewSessionDialog {...props} />);
+    await waitFor(() => {
+      expect(screen.getByText("alpha-app")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("checkbox", { name: "Open in new tab" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Open to the right" })).toBeChecked();
+  });
+
+  it("fails tampered new tab and split preferences closed to false", async () => {
+    window.localStorage.setItem("agent-workbench.new-session.tab", "yes");
+    window.localStorage.setItem("agent-workbench.new-session.right", "1");
+    render(
+      <NewSessionDialog
+        backendName="Codex CLI"
+        canSplit
+        creating={false}
+        onBrowse={vi.fn().mockResolvedValue(listing)}
+        onClose={vi.fn()}
+        onCreate={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("alpha-app")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("checkbox", { name: "Open in new tab" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Open to the right" })).not.toBeChecked();
+  });
+
+  it("renders and forwards Open in new tab without split support", async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    render(
+      <NewSessionDialog
+        backendName="Codex CLI"
+        canSplit={false}
+        creating={false}
+        onBrowse={vi.fn().mockResolvedValue(listing)}
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("alpha-app")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("checkbox", { name: "Open in new tab" })).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "Open to the right" })).not.toBeInTheDocument();
+    await expectNoA11yViolations(screen.getByRole("dialog", { name: "New session" }));
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Open in new tab" }));
+    expect(window.localStorage.getItem("agent-workbench.new-session.tab")).toBe("true");
+
+    const pathInput = screen.getByRole("textbox", { name: "Folder path" });
+    fireEvent.change(pathInput, { target: { value: "/workspace/alpha-app" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create session" }));
+    await waitFor(() => {
+      expect(onCreate).toHaveBeenCalledWith("/workspace/alpha-app", undefined, {
+        column: "todo",
+        createCwd: false,
+        openInNewTab: true,
+        openToRight: false,
+      });
+    });
+  });
+
+  it("forwards the new tab and split targets together with split support", async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    render(
+      <NewSessionDialog
+        backendName="Codex CLI"
+        canSplit
+        creating={false}
+        onBrowse={vi.fn().mockResolvedValue(listing)}
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText("alpha-app")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Open in new tab" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Open to the right" }));
+
+    const pathInput = screen.getByRole("textbox", { name: "Folder path" });
+    fireEvent.change(pathInput, { target: { value: "/workspace/alpha-app" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create session" }));
+    await waitFor(() => {
+      expect(onCreate).toHaveBeenCalledWith("/workspace/alpha-app", undefined, {
+        column: "todo",
+        createCwd: false,
+        openInNewTab: true,
+        openToRight: true,
+      });
+    });
   });
 });

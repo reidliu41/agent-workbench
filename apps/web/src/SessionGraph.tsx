@@ -10,6 +10,7 @@ import { Alert, Button, Card } from "@madronis/react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch, isAuthError } from "./auth";
+import { watchBoardMoves } from "./boardMoves";
 import { GraphCanvas } from "./GraphCanvas";
 import { GraphDialog } from "./GraphDialog";
 import type { SessionMenuHandler } from "./SessionActions";
@@ -50,6 +51,15 @@ export default function SessionGraph({
 }): React.JSX.Element {
   const { graph, loaded, busy, clearError, holdRefresh } = organization;
   const [board, setBoard] = useState<SessionBoardState>({ todo: [], doing: [], done: [] });
+  const boardRevision = useRef(0);
+  useEffect(
+    () =>
+      watchBoardMoves(backendId, (saved) => {
+        boardRevision.current++;
+        setBoard(saved);
+      }),
+    [backendId],
+  );
   const selectedId = stackId ?? "";
   const onStackChangeRef = useRef(onStackChange);
   onStackChangeRef.current = onStackChange;
@@ -79,6 +89,7 @@ export default function SessionGraph({
 
   const reload = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
+      const revision = boardRevision.current;
       const query = `backendId=${encodeURIComponent(backendId)}`;
       const response = await apiFetch(`/api/session-board?${query}`, { signal }, token);
       if (!response.ok)
@@ -86,7 +97,7 @@ export default function SessionGraph({
           status: response.status,
         });
       const nextBoard = (await response.json()) as SessionBoardState;
-      if (!signal?.aborted) setBoard(nextBoard);
+      if (!signal?.aborted && revision === boardRevision.current) setBoard(nextBoard);
     },
     [backendId, token],
   );
