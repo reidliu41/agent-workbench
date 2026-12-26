@@ -758,6 +758,7 @@ export async function prepareGateway(
         pinned: { type: "boolean" },
         launch: { type: "object", required: ["network"], additionalProperties: false, properties: {
           network: { type: "string", enum: ["auto", "proxy", "direct"] }, model: { type: "string", maxLength: 128 },
+          effort: { type: "string", maxLength: 32 },
         } },
         saveDefault: { type: "boolean" },
       },

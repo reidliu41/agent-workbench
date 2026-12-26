@@ -27,7 +27,11 @@ export async function codexResumeArgs(cwd: string, sessionId: string, codexHome 
   uiSocket?: (upstream: string, legacy: boolean) => Promise<string>, options?: { launch: SessionLaunch; env: NodeJS.ProcessEnv }): Promise<string[]> {
   const launch = options?.launch;
   const resume = ["resume"];
-  const session = [...(launch?.model ? ["--model", launch.model] : []), "--cd", cwd, sessionId];
+  const session = [
+    ...(launch?.model ? ["--model", launch.model] : []),
+    ...(launch?.effort ? ["-c", `model_reasoning_effort=${JSON.stringify(launch.effort)}`] : []),
+    "--cd", cwd, sessionId,
+  ];
   const ui = ["-c", "tui.fullscreen_transcript=true", "-c", "tui.collapse_turn_details=true", "-c", 'tui.alternate_screen="always"'];
   // A running shared daemon cannot inherit this client's explicit proxy choice.
   if (launch && launch.network !== "auto") return ["--no-daemon", ...resume, ...ui, ...session];

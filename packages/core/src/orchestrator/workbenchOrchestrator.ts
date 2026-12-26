@@ -88,7 +88,7 @@ import {
 } from "../integrations/codexSessions.js";
 import { deleteNativeCodexThread, listNativeCodexThreads, readNativeCodexThread, startNativeCodexThread } from "../integrations/codexRpc.js";
 import { prepareLaunch } from "../integrations/sessionLaunch.js";
-import { codexModels } from "../mix/mixModels.js";
+import { codexModelOptions } from "../mix/mixModels.js";
 import { hasProxy } from "../mix/mixNetwork.js";
 import { listNativeCodexQuestions } from "../integrations/codexQuestions.js";
 import { deleteOpenCodeSession, findOpenCodeSession, listOpenCodeSessions, listOpenCodeSessionQuestions } from "../integrations/opencodeSessions.js";
@@ -359,7 +359,7 @@ export class WorkbenchOrchestrator {
     return {
       ...settings,
       proxyAvailable: hasProxy(process.env) || hasProxy(this.options.mixProxy ?? {}),
-      codexModels: backend === "codex" ? await codexModels() : [],
+      ...(backend === "codex" ? await codexModelOptions() : { codexModels: [] }),
     };
   }
 
@@ -424,11 +424,15 @@ export class WorkbenchOrchestrator {
     if (backendId === MIX_BACKEND_ID) {
       return this.createMix(project, { backendId, projectId: project.id, title: input.title }, input.mix);
     }
-    const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd, settings?.env, settings?.launch.model) : undefined;
+    const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd, settings?.env, settings?.launch.model, settings?.launch.effort) : undefined;
     const existing = saved ?? (thread ? (await this.options.store.listTasks()).find((task) => task.backendId === "codex" && task.agentSessionId === thread.id) : undefined);
     const agentSessionId = thread?.id ?? claude?.id ?? opencode?.id ?? existing?.agentSessionId ?? (backendId === "opencode" ? `ses_${randomUUID().replaceAll("-", "")}` : usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
-    if (settings && agentSessionId && (input.saveDefault || settings.launch.network !== "auto" || settings.launch.model)) {
-      await this.options.store.updateSessionCustomization({ backendId, sessionId: agentSessionId, launch: settings.launch, saveDefault: input.saveDefault });
+    // Only a new session can automatically update the model preference. Explicit empty fields clear it.
+    const rememberModel = backendId === "codex" && (input.launch?.model !== undefined || input.launch?.effort !== undefined);
+    if (settings && agentSessionId && (input.saveDefault || rememberModel || settings.launch.network !== "auto" || settings.launch.model || settings.launch.effort)) {
+      await this.options.store.updateSessionCustomization({
+        backendId, sessionId: agentSessionId, launch: settings.launch, saveDefault: input.saveDefault,
+      }, rememberModel);
     }
     return this.updateTask({
       ...existing,

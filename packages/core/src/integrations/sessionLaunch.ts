@@ -1,5 +1,5 @@
 import type { SessionLaunch } from "@agent-workbench/protocol";
-import { isModelId } from "../mix/mixModels.js";
+import { isModelId, isReasoningEffort } from "../mix/mixModels.js";
 import { mixEnvironment } from "../mix/mixNetwork.js";
 
 function normalizeLaunch(backend: string, input: SessionLaunch): SessionLaunch {
@@ -7,10 +7,13 @@ function normalizeLaunch(backend: string, input: SessionLaunch): SessionLaunch {
     !["auto", "proxy", "direct"].includes(input.network) ||
     (input.model !== undefined && typeof input.model !== "string")) throw new Error("Invalid session connection settings.");
   const model = input.model?.trim();
-  if (!model) return { network: input.network };
-  if (backend === "claude" || !isModelId(model)) throw new Error("Invalid model ID.");
-  if (backend === "opencode" && !/^[^/]+\/.+/.test(model)) throw new Error("Invalid OpenCode model. Use provider/model.");
-  return { network: input.network, model };
+  if (model && (backend === "claude" || !isModelId(model))) throw new Error("Invalid model ID.");
+  if (model && backend === "opencode" && !/^[^/]+\/.+/.test(model)) throw new Error("Invalid OpenCode model. Use provider/model.");
+  const effort = input.effort;
+  if (effort !== undefined && effort !== "" && (backend !== "codex" || !isReasoningEffort(effort))) {
+    throw new Error("Invalid session reasoning effort.");
+  }
+  return { network: input.network, ...(model && { model }), ...(effort && { effort }) };
 }
 
 // The environment and CLI arguments are short-lived. Only normalized choices are stored.

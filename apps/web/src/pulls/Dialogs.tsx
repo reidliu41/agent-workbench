@@ -13,20 +13,45 @@ import {
   type SavedPrompt,
 } from "@agent-workbench/protocol";
 import { agents } from "../AgentSelector";
+import { ChoiceSelect } from "../ChoiceSelect";
 import { type Api, linkPull, messageOf, query, refOf } from "./api";
 import "./pulls.css";
 
 const choices = agents.filter((a) => a.id !== "brainstorm-mix");
-export function Dialog({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
+export function Dialog({ title, close, children, anchor }: {
+  title: string; close: () => void; children: React.ReactNode; anchor?: DOMRect;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    return () => dialog.close();
-  }, []);
+    if (!anchor) return () => dialog.close();
+    const place = () => {
+      if (window.innerWidth < 540) {
+        dialog.style.cssText = "";
+        return;
+      }
+      const left = Math.min(anchor.left, window.innerWidth - dialog.offsetWidth - 12);
+      const bottomLimit = window.innerHeight - dialog.offsetHeight - 12;
+      const above = anchor.top - dialog.offsetHeight - 5;
+      const top = anchor.bottom + 5 <= bottomLimit ? anchor.bottom + 5 : above >= 12 ? above : bottomLimit;
+      dialog.style.margin = "0";
+      dialog.style.left = Math.max(12, left) + "px";
+      dialog.style.top = Math.max(12, top) + "px";
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(dialog);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      dialog.close();
+    };
+  }, [anchor]);
   return createPortal(
     <dialog
-      className="pr-dialog"
+      className={anchor ? "pr-dialog pr-tag-dialog" : "pr-dialog"}
       ref={ref}
       aria-label={title}
       onCancel={(e) => {
@@ -85,11 +110,8 @@ export function PullInput({
       {repos.length > 0 && (
         <label>
           Repository
-          <select value={target} onChange={(e) => setTarget(e.target.value)}>
-            {repos.map((row) => (
-              <option key={row.repo}>{row.repo}</option>
-            ))}
-          </select>
+          <ChoiceSelect label="Repository" value={target ?? ""} onChange={setTarget}
+            choices={repos.map(r => ({ id: r.repo, name: r.repo }))} />
         </label>
       )}
       <form
@@ -248,10 +270,11 @@ export function SessionPicker({
         onChange={(e) => setSearch(e.target.value)}
       />
       {error && <p role="alert">{error}</p>}
-      <div className="pr-choices">
+      <div className="pr-choices pr-session-choices">
         {items.map((s) => (
           <button
             className="secondary pr-session-choice"
+            title={`${s.displayName}\n${s.cwd}\n${s.id}`}
             disabled={busy}
             key={s.backendId + s.id}
             onClick={async () => {
@@ -267,7 +290,9 @@ export function SessionPicker({
           >
             <strong>{s.displayName}</strong>
             <small>
-              {s.backendName} · {s.cwd} · {s.id.slice(0, 8)}
+              {s.backendName} ·
+              <span>{s.cwd}</span>
+              <code>{s.id.slice(0, 8)}</code>
             </small>
           </button>
         ))}
@@ -307,33 +332,24 @@ export function StartDialog({
       <small>{pullUrl(pull)}</small>
       <label>
         Agent
-        <select value={agent} onChange={(e) => setAgent(e.target.value)}>
-          {choices.map((a) => (
-            <option value={a.id} key={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
+        <ChoiceSelect label="Agent" value={agent} choices={choices} onChange={setAgent} />
       </label>
       <label>
         Prompt
-        <select
+        <ChoiceSelect
+          label="Prompt"
           value={selected}
-          onChange={(e) => {
-            const value = e.target.value;
+          choices={[
+            { id: "", name: "No prompt · Link only" },
+            { id: "custom", name: "Write a prompt…" },
+            ...prompts.map(p => ({ id: p.id, name: p.title })),
+          ]}
+          onChange={value => {
             setSelected(value);
             const prompt = prompts.find((p) => p.id === value);
             setContent(value ? "PR: " + pullUrl(pull) + "\nHead: " + pull.sha + "\n\n" + (prompt?.content ?? "") : "");
           }}
-        >
-          <option value="">No prompt · Link only</option>
-          <option value="custom">Write a prompt…</option>
-          {prompts.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.title}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       {selected && (
         <>

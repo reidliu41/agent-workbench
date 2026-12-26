@@ -231,6 +231,12 @@ aw-pr-check-*/
 aw-pr-desktop.png
 aw-pr-mobile.png
 aw-pr-ci*.png
+aw-pr-picker-*.png
+aw-pr-states*.png
+aw-pr-tag-*.png
+aw-pr-session-prompt*.png
+aw-pr-session-model*.png
+aw-pr-sidebar-*.png
 
 # Custom local CLI profiles and copied live-session/inbox metadata.
 claude-profile/

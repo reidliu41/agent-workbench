@@ -83,7 +83,7 @@ export interface WorkbenchStore {
   moveSessionOnBoard(move: MoveSessionBoardRequest, sessions: readonly BoardSession[]): Promise<SessionBoardState>;
   getSessionCustomizations(backendId: string): Promise<Record<string, SessionCustomization>>;
   getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined>;
-  updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization>;
+  updateSessionCustomization(input: UpdateSessionCustomizationRequest, rememberModel?: boolean): Promise<SessionCustomization>;
   deleteNativeSessions(backendId: string, sessionIds: string[]): Promise<string[]>;
   appendEvent(taskId: string, event: AgentEvent): Promise<void>;
   listEvents(taskId: string): Promise<AgentEvent[]>;
@@ -310,9 +310,12 @@ export class LocalStore implements WorkbenchStore {
     return (await this.read()).launchDefaults[backendId];
   }
 
-  async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
+  async updateSessionCustomization(input: UpdateSessionCustomizationRequest, rememberModel = false): Promise<SessionCustomization> {
     return this.mutate((data) => {
       if (input.launch && input.saveDefault) data.launchDefaults[input.backendId] = input.launch;
+      else if (input.launch && rememberModel) {
+        data.launchDefaults[input.backendId] = { ...input.launch, network: data.launchDefaults[input.backendId]?.network ?? "auto" };
+      }
       const entries = data.sessionCustomizations[input.backendId] ??= {};
       const next = mergeSessionCustomization(entries[input.sessionId] ?? {}, input);
       if (Object.keys(next).length) entries[input.sessionId] = next;

@@ -300,13 +300,20 @@ export class SqliteStore implements WorkbenchStore {
   }
 
   async getLaunchDefault(backendId: string): Promise<SessionLaunch | undefined> {
+    return this.readLaunchDefault(backendId);
+  }
+
+  private readLaunchDefault(backendId: string): SessionLaunch | undefined {
     const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(`launch_default:${backendId}`) as { value: string } | undefined;
     return row ? parseJson<SessionLaunch>(row.value) : undefined;
   }
 
-  async updateSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {
+  async updateSessionCustomization(input: UpdateSessionCustomizationRequest, rememberModel = false): Promise<SessionCustomization> {
     return this.open().transaction(() => {
-      if (input.launch && input.saveDefault) this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(`launch_default:${input.backendId}`, JSON.stringify(input.launch));
+      if (input.launch && (input.saveDefault || rememberModel)) {
+        const launch = input.saveDefault ? input.launch : { ...input.launch, network: this.readLaunchDefault(input.backendId)?.network ?? "auto" };
+        this.open().prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(`launch_default:${input.backendId}`, JSON.stringify(launch));
+      }
       const key = `session_customizations:${input.backendId}`;
       const row = this.open().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
       const entries = row ? parseJson<Record<string, SessionCustomization>>(row.value) : {};

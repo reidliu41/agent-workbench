@@ -1,13 +1,21 @@
-import type { PullEntry, PullItem, PullOverview, PullSection } from "@agent-workbench/protocol";
+import type { PullEntry, PullItem, PullOverview, PullReview, PullSection } from "@agent-workbench/protocol";
 
 export function pullError(message: string, statusCode = 400): never {
   throw Object.assign(new Error(message), { code: "PULL_ERROR", statusCode });
 }
 
-type Limits = { core: number; search: number; secondary: number; delay: number };
+type Limits = { core: number; search: number; secondary: number; delay: number; searchBudget?: { left: number; reset: number } };
 export function createGitHubReader() {
   const limits: Limits = { core: 0, search: 0, secondary: 0, delay: 0 };
-  return (path: string, etag?: string) => githubGet(path, limits, etag);
+  const get = (path: string, etag?: string) => githubGet(path, limits, etag);
+  get.checkReviewBudget = (needed: number) => {
+    checkLimit(limits, "search");
+    const budget = limits.searchBudget;
+    // Leave a search available for the next list. A partial batch can't establish a decision.
+    if (budget && budget.left <= needed && budget.reset > Date.now())
+      pullError("GitHub search quota low. Retry after " + new Date(budget.reset).toISOString() + ".", 429);
+  };
+  return get;
 }
 
 function checkLimit(limits: Limits, bucket: "core" | "search") {
@@ -35,8 +43,11 @@ async function githubGet(path: string, limits: Limits, etag?: string) {
       ...(etag ? { "If-None-Match": etag } : {}),
     },
   }).catch(() => pullError("Cannot reach GitHub. Check the gateway network and retry.", 502));
-  const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
+  const remaining = response.headers.get("x-ratelimit-remaining");
+  const exhausted = remaining === "0";
   const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+  if (bucket === "search" && remaining !== null && Number.isFinite(reset) && reset > Date.now())
+    limits.searchBudget = { left: Number(remaining), reset };
   if (exhausted && Number.isFinite(reset) && reset > Date.now()) limits[bucket] = reset;
   if (response.ok || response.status === 304) limits.delay = 0;
   if (response.status === 304) return;
@@ -102,12 +113,18 @@ function array(value: unknown) {
 }
 function item(repo: string, row: RecordValue): PullItem {
   if (!Number.isSafeInteger(row.number) || !string(row.title)) pullError("Invalid PR response from GitHub.", 502);
+  const mergedAt = string(row.merged_at) || string(record(row.pull_request).merged_at);
+  const state = row.merged === true || mergedAt ? "merged" : row.state === "closed" ? "closed" : "open";
+  const created = string(row.created_at);
   return {
     repo,
     number: count(row.number),
     title: string(row.title),
+    author: string(record(row.user).login) || undefined,
+    created,
+    state,
+    eventAt: state === "merged" ? mergedAt : state === "closed" ? string(row.closed_at) : created,
     updated: string(row.updated_at),
-    state: row.merged_at || record(row.pull_request).merged_at ? "merged" : row.state === "closed" ? "closed" : "open",
   };
 }
 
@@ -137,7 +154,8 @@ export function overview(repo: string, number: number, value: unknown): PullOver
   };
 }
 
-export function listPath(repo: string, state: string, sort: string, labels: string[], page: number) {
+export function listPath(repo: string, state: string, sort: string, labels: string[], page: number,
+  review?: { status: PullReview; since: string; until: string }) {
   const paging = new URLSearchParams({ per_page: "100", page: String(page) });
   const order = sort === "oldest" ? "asc" : "desc";
   const field = sort === "updated" ? "updated" : sort === "comments" ? "comments" : "created";
@@ -145,8 +163,11 @@ export function listPath(repo: string, state: string, sort: string, labels: stri
   // unfiltered open lists can still page through the pulls endpoint.
   if (page <= 10 || labels.length || state !== "open" || field === "comments") {
     if (page > 10) pullError("GitHub Search returns at most 1,000 results per query. Narrow the filters.");
-    const status = state === "closed" ? "is:closed -is:merged" : "is:" + state;
-    const q = ["repo:" + repo, "is:pr", status, ...labels.map((name) => 'label:"' + name + '"')].join(" ");
+    const query = ["repo:" + repo, "is:pr"];
+    if (state) query.push(state === "closed" ? "is:closed -is:merged" : "is:" + state);
+    for (const name of labels) query.push('label:"' + name + '"');
+    if (review) query.push("review:" + review.status, "created:" + review.since + ".." + review.until);
+    const q = query.join(" ");
     return "/search/issues?" + new URLSearchParams({ q, sort: field, order }) + "&" + paging;
   }
   return "/repos/" + repo + "/pulls?state=open&sort=" + field + "&direction=" + order + "&" + paging;

@@ -16,7 +16,23 @@ export const sessionKey = (session: Pick<NativeCliSession, "backendId" | "id">) 
 export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNavigation>, catalogs: Catalogs, openTask: OpenTask) {
   const { route: { backendId, view, sessionId }, getRoute, getPaneIds, navigate } = navigation;
   const [panes, setPanes] = useState<Pane[]>([]);
+  const [reviewKey, setReviewKey] = useState<string>();
+  const review = view === "prs" && reviewKey ? panes.find(p => sessionKey(p.session) === reviewKey) : undefined;
   const requests = useRef(new Map<string, AbortController>());
+
+  // The PR pane borrows an already mounted terminal when possible. It never
+  // replaces the user's normal session selection or saved split layout.
+  function showReview(session?: NativeCliSession, task?: Task) {
+    const key = session && sessionKey(session);
+    if (key === reviewKey) return;
+    const saved = getPaneIds();
+    setReviewKey(key);
+    setPanes(current => {
+      const next = current.filter(p => sessionKey(p.session) !== reviewKey || saved.includes(sessionKey(p.session)));
+      if (session && !next.some(p => sessionKey(p.session) === key)) next.push({ session, task });
+      return next;
+    });
+  }
 
   function selectKey(key: string | undefined, next: string[], replace: boolean) {
     const route = getRoute();
@@ -28,7 +44,16 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
   // Retain mounted terminals behind Board and Graph. Restore each pane from
   // its own catalog, including when another agent has an identical session ID.
   useLayoutEffect(() => {
-    if (view !== "session") return;
+    if (reviewKey && view !== "prs") showReview();
+    if (view !== "session") {
+      // Keep the visible title, icon and launch settings in sync after edits.
+      if (review) {
+        const { backendId, id } = review.session;
+        const session = catalogs[backendId]?.sessions?.find(s => s.id === id);
+        if (session && session !== review.session) setPanes(items => items.map(p => p === review ? { ...p, session } : p));
+      }
+      return;
+    }
     if (!sessionId) {
       if (panes.length) setPanes([]);
       return;
@@ -56,7 +81,7 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
       const resolved = next.map(p => sessionKey(p.session));
       selectKey(selected ?? resolved[0], resolved, true);
     }
-  }, [backendId, view, sessionId, catalogs, navigation.ui.paneIds, getPaneIds, navigate, panes]);
+  }, [backendId, view, sessionId, catalogs, navigation.ui.paneIds, getPaneIds, navigate, panes, reviewKey, review]);
 
   useLayoutEffect(() => () => {
     for (const controller of requests.current.values()) controller.abort();
@@ -65,13 +90,13 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
 
   useEffect(() => {
     for (const [key, controller] of requests.current) {
-      if (!panes.some(p => sessionKey(p.session) === key)) {
+      if (!panes.some(p => sessionKey(p.session) === key) || (view === "prs" && key !== reviewKey)) {
         controller.abort();
         requests.current.delete(key);
       }
     }
-    if (view !== "session") return;
-    const keys = getPaneIds();
+    if (view !== "session" && !review) return;
+    const keys = review ? [sessionKey(review.session)] : getPaneIds();
     for (const { session, task, error } of panes) {
       const key = sessionKey(session);
       if (task || error || requests.current.has(key) || !keys.includes(key)) continue;
@@ -80,13 +105,14 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
       const settle = (result: Partial<Pane>) => {
         if (controller.signal.aborted) return;
         requests.current.delete(key);
-        if (getRoute().view !== "session" || !getPaneIds().includes(key)) return;
+        const target = getRoute().view;
+        if (target === "prs" ? key !== reviewKey : target !== "session" || !getPaneIds().includes(key)) return;
         setPanes(current => current.map(p => sessionKey(p.session) === key ? { ...p, ...result } : p));
       };
       void openTask(session, controller.signal).then(task => settle({ task }), failure =>
         settle({ error: failure instanceof Error ? failure.message : String(failure) }));
     }
-  }, [panes, view, openTask, getRoute, getPaneIds]);
+  }, [panes, view, openTask, getRoute, getPaneIds, review, reviewKey]);
 
   function select(session: NativeCliSession, append = false, task?: Task) {
     selectSession(session, append, task && { session, task });
@@ -118,6 +144,7 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
   function remove(agent: string, ids: Set<string>) {
     const current = getRoute(), before = getPaneIds();
     const removed = new Set([...ids].map(id => agent + ":" + id));
+    if (reviewKey && removed.has(reviewKey)) setReviewKey(undefined);
     const next = before.filter(key => !removed.has(key));
     if (before.length !== next.length) {
       const active = current.backendId + ":" + current.sessionId;
@@ -136,5 +163,5 @@ export function useSessionPanes(navigation: ReturnType<typeof useWorkspaceNaviga
     setPanes(current => current.map(p => p.task?.id === task.id ? { ...p, task } : p));
   }
 
-  return { panes, select, selectSession, focus, remove, update, retry };
+  return { panes, review, showReview, select, selectSession, focus, remove, update, retry };
 }

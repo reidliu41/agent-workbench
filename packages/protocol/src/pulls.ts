@@ -2,16 +2,32 @@ export interface PullRef {
   repo: string;
   number: number;
 }
+export type PullReview = "approved" | "changes_requested" | "required";
+export const pullTagIcons = [
+  "check", "book", "eye", "bookmark", "flag",
+  "bolt", "clock", "target", "idea", "message",
+  "bug", "code", "branch", "flask", "speed",
+  "layers", "shield", "rocket", "heart", "tag",
+] as const;
+export interface PullTag {
+  id: number;
+  name: string;
+  icon: typeof pullTagIcons[number];
+}
 export interface PullRow extends PullRef {
   title: string;
-  starred?: boolean;
+  state: "open" | "closed" | "merged";
+  author?: string;
+  /** Creation, closure or merge time according to state. */
+  eventAt?: string;
+  /** Omitted until checked, null when there is no matching review decision. */
+  review?: PullReview | null;
+  tagIds?: number[];
   changed?: boolean;
 }
-export interface PullItem extends PullRef {
-  title: string;
-  state: "open" | "closed" | "merged";
+export interface PullItem extends PullRow {
+  created?: string;
   updated: string;
-  starred?: boolean;
   seen?: string;
 }
 export interface PullOverview extends PullItem {
@@ -54,6 +70,7 @@ export interface PullPage<T> {
   more: boolean;
   checked: number;
   incomplete?: boolean;
+  warning?: string;
 }
 export interface PullStart extends PullRef {
   agent: string;

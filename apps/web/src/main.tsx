@@ -204,6 +204,30 @@ function loadCatalog(id: string, force: boolean, signal: AbortSignal) {
   return api<NativeCliSessionListResponse>(`/api/native-sessions?backendId=${encodeURIComponent(id)}${force ? "&refresh=1" : ""}`, { signal });
 }
 
+const sidebarPreference = "agent-workbench.sidebar-collapsed";
+
+function WorkspaceSidebar({ children }: { children: React.ReactNode }) {
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return !mobile && localStorage.getItem(sidebarPreference) === "true"; }
+    catch { return false; }
+  });
+  const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+  function toggle() {
+    setCollapsed(!collapsed);
+    try { localStorage.setItem(sidebarPreference, String(!collapsed)); }
+    catch { /* Keep the control usable without browser storage. */ }
+  }
+  return <>
+    <aside className="sidebar native-sidebar" id="workspace-sidebar" hidden={collapsed}>{children}</aside>
+    {!mobile && <button className="workspace-sidebar-toggle" type="button" title={label} aria-label={label}
+      aria-expanded={!collapsed} aria-controls="workspace-sidebar" onClick={toggle}>
+      <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor">
+        <path d="M7.15 4.3a1 1 0 0 1 1.7 0l4 6.2A1 1 0 0 1 12 12H4a1 1 0 0 1-.85-1.5Z" />
+      </svg>
+    </button>}
+  </>;
+}
+
 function App(): React.JSX.Element {
   const navigation = useWorkspaceNavigation();
   const { backendId, view, sessionId, tags: selectedTags } = navigation.route;
@@ -223,9 +247,10 @@ function App(): React.JSX.Element {
   const catalogLoaded = Boolean(catalogs[backendId]?.sessions);
   const layout = useSessionPanes(navigation, catalogs, loadSessionTask);
   const panes = layout.panes;
-  const split = panes.length > 1;
+  const review = layout.review;
+  const split = !!review || panes.length > 1;
   const mixed = split && panes.some(p => p.session.backendId !== backendId);
-  const activeKey = sessionId && backendId + ":" + sessionId;
+  const activeKey = review ? sessionKey(review.session) : sessionId && backendId + ":" + sessionId;
   const canSplit = !mobile && view === "session" && Boolean(sessionId && panes.length);
   const drag = usePaneDrag(canSplit, panes.map(p => sessionKey(p.session)), session => openSession(session, true));
   const activePane = panes.find(p => sessionKey(p.session) === activeKey);
@@ -302,6 +327,13 @@ function App(): React.JSX.Element {
     if (split && view === "session") revealOpenPane(session);
   }
 
+  function openPullSession(session: NativeCliSession, task?: Task) {
+    if (view === "prs" && !mobile) {
+      if (review && sessionKey(session) === activeKey) revealOpenPane(session);
+      else layout.showReview(session, task);
+    } else layout.select(session, false, task);
+  }
+
   async function createSession({ cwd, createCwd, name, settings, launch, column, openInNewTab, openToRight }: NewSessionOptions): Promise<void> {
     if (creatingRef.current) return;
     const backendId = creationBackend;
@@ -368,7 +400,8 @@ function App(): React.JSX.Element {
       if (!openInNewTab || openToRight) {
         setCreationWarning(warnings.length ? { backendId: task.backendId, sessionId: session.id, message: warnings.join(" ") } : undefined);
         if (prompt && !tab) passPrompt(task.id,prompt);
-        layout.select(session, openToRight, task);
+        if (pull && !openToRight) openPullSession(session, task);
+        else layout.select(session, openToRight, task);
       }
       if (tab) {
         const opened = tab.open(session, prompt);
@@ -418,6 +451,10 @@ function App(): React.JSX.Element {
     });
     // Invalidate older catalog requests so they cannot overwrite a just-saved preference.
     if (patch.name !== undefined) setCreationWarning((current) => current?.backendId === session.backendId && current.sessionId === session.id ? undefined : current);
+    if (!catalogs[session.backendId]?.sessions && review?.session === session) {
+      await refresh(session.backendId, true, true);
+      return;
+    }
     update(session.backendId, (current) => current.map((item) => item.backendId === session.backendId && item.id === session.id
       ? { ...item, customization, originalDisplayName: item.originalDisplayName ?? item.displayName, displayName: customization.name || item.originalDisplayName || item.displayName }
       : item));
@@ -436,7 +473,8 @@ function App(): React.JSX.Element {
 
   const visibleSessions = [...sessionSearch].sort((left, right) => Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)));
   const boardSessions = visibleSessions.filter((session) => matchesSessionTags(session.id, organization.graph.sessionTags, selectedTags));
-  const menuSession = sessionMenu ? catalogs[sessionMenu.backendId]?.sessions?.find((session) => session.backendId === sessionMenu.backendId && session.id === sessionMenu.sessionId) : undefined;
+  const menuSession = sessionMenu ? catalogs[sessionMenu.backendId]?.sessions?.find(s => s.id === sessionMenu.sessionId)
+    ?? (review && sessionKey(review.session) === sessionMenu.backendId + ":" + sessionMenu.sessionId ? review.session : undefined) : undefined;
   const detailsSurface = projects && sessionMenu?.surface === "sidebar" ? undefined : sessionMenu?.surface;
   const restoringSession = Boolean(view === "session" && sessionId && !activePane && !error);
   const routeSession = catalogLoaded && sessionId ? sessions.find((session) => session.id === sessionId || session.taskId === sessionId) : undefined;
@@ -452,7 +490,7 @@ function App(): React.JSX.Element {
     <VoiceProvider token={token} sessions={catalogs.codex?.sessions ?? sessions}>
     <SessionActivityProvider backendId={projects || mixed ? "all" : backendId} token={token}>
     <main className="app-shell native-shell" data-mobile-view={mobile ? view === "session" && sessionId ? "detail" : view : undefined}>
-      <aside className="sidebar native-sidebar">
+      <WorkspaceSidebar>
         <div className="brand">
           <span className="brand-mark">AW</span>
           {(!mobile || !sessionId || view !== "session") && activity}
@@ -495,7 +533,7 @@ function App(): React.JSX.Element {
           {mobile && error && view === "session" && !sessionId && <div className="error" role="alert">{error}</div>}
           <div className="native-session-list">
             {visibleSessions.map((session) => {
-              const selected = Boolean(sessionId && (session.id === sessionId || session.taskId === sessionId));
+              const selected = review ? sessionKey(session) === activeKey : Boolean(sessionId && (session.id === sessionId || session.taskId === sessionId));
               return (
                 <article aria-current={selected ? "page" : undefined} className={`task-button native-session-row ${selected ? "selected" : ""} ${sidebarCards.isExpanded(session.id) ? "" : "is-collapsed"}`} data-session-id={session.id} key={`${session.backendId}:${session.id}`}
                   draggable={canSplit} onDragStart={event => drag.start(event, session)} onDragEnd={drag.end}
@@ -514,8 +552,8 @@ function App(): React.JSX.Element {
           </div>
           </>}
         </section>
-      </aside>
-      <section className="native-main-panel">
+      </WorkspaceSidebar>
+      <section className={review ? "native-main-panel with-pr-session" : "native-main-panel"}>
         {mobile && view === "session" && sessionId && <header className="mobile-session-bar">
           <div className="mobile-back"><button type="button" className="secondary" onClick={() => navigation.navigate({ view: "session", sessionId: undefined, returnView: undefined })}>
             <span aria-hidden="true">‹</span> {projects ? "Projects" : "Sessions"}
@@ -524,10 +562,11 @@ function App(): React.JSX.Element {
           {activity}
         </header>}
         {error ? <div className="error" role="alert">{error}</div> : null}
-        {view === "session" && creationWarning?.backendId === backendId && creationWarning.sessionId === sessionId ? <div className="error" role="alert">{creationWarning.message}</div> : null}
+        {(view === "session" || review) && creationWarning && creationWarning.backendId + ":" + creationWarning.sessionId === activeKey ? <div className="error" role="alert">{creationWarning.message}</div> : null}
         {view === "prs" && <React.Suspense fallback={<p className="empty">Loading pull requests…</p>}>
           <PullWorkspace api={api} sessions={Object.values(catalogs).flatMap(c=>c.sessions ?? [])} agent={backendId}
-            open={session=>openSession(session)} start={pull=>setFolderDialog({agent:pull.agent,path:pull.path,pull})}/>
+            review={review?.session} closeReview={() => layout.showReview()}
+            open={session=>openPullSession(session)} start={pull=>setFolderDialog({agent:pull.agent,path:pull.path,pull})}/>
         </React.Suspense>}
         {view === "settings" ? (
           <SettingsWorkspace agent={backendId} backends={backends} config={runtimeConfig} doctor={doctor} doctorRunning={doctorRunning} onRefresh={() => void refreshSettings()} />
@@ -541,14 +580,16 @@ function App(): React.JSX.Element {
           backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId} key={backendId} onIntentHandled={() => setGraphSessionToAdd(undefined)}
           onOpen={(session) => void openSession(session)} onSessionMenu={showSessionMenu} sessions={sessions} token={token} organization={organization} selectedTags={selectedTags} onTagsChange={setSelectedTags} onManageTags={() => { organization.clearError(); setTagEditor({}); }}
           stackId={navigation.route.stackId} onStackChange={(stackId, replace = false) => { if (navigation.getRoute().view === "graph") navigation.navigate({ stackId }, { replace }); }} /></React.Suspense> : null}
-        <div className="native-session-view" hidden={view !== "session"} {...drag.target}>
+        <div className="native-session-view" hidden={view !== "session" && !review} {...drag.target}>
         {mix && !mixed && !mixReady ? <p className="empty">{backends.length ? "Restart the Workbench gateway to enable Mix." : "Loading Mix…"}</p>
         : panes.length && (view !== "session" || sessionId) ? (
           <div className={split ? "session-pane-strip is-split" : "session-pane-strip"}>
-            {panes.map(({ session, task, error: paneError }) => (
-              <SessionPane key={`${session.backendId}:${session.id}`} session={session} active={sessionKey(session) === activeKey} mixed={mixed}
-                split={split} visible={view === "session"} onFocus={() => layout.focus(session)} onMenu={showSessionMenu}
-                onClose={() => layout.remove(session.backendId, new Set([session.id]))}>
+            {panes.map(pane => {
+              const { session, task, error: paneError } = pane;
+              const visible = view === "session" || pane === review;
+              return <SessionPane key={sessionKey(session)} session={session} active={sessionKey(session) === activeKey} mixed={mixed}
+                split={split} visible={visible} onFocus={() => layout.focus(session)} onMenu={showSessionMenu}
+                onClose={() => pane === review ? layout.showReview() : layout.remove(session.backendId, new Set([session.id]))}>
                 {paneError ? <div className="error" role="alert">{paneError} <button type="button" onClick={() => layout.retry(session)}>Retry</button></div>
                   : !task ? <p className="empty">Opening session…</p>
                   : <React.Suspense fallback={<p className="empty">Opening session…</p>}>
@@ -556,11 +597,11 @@ function App(): React.JSX.Element {
                       ? <MixWorkspace id={task.id} visible={view === "session"} title={session.displayName}
                         notes={<SessionNotesPanel task={task} onSave={text => saveNotes(task, text)} />} token={token} api={api}
                         onDeleted={() => { layout.remove(session.backendId, new Set([session.id])); void refresh(session.backendId, true); }} />
-                      : <NativeTerminalWorkspace api={api} visible={view === "session"} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
+                      : <NativeTerminalWorkspace api={api} visible={visible} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
                         task={{ ...task, title: session.displayName, worktreePath: session.cwd }} token={token} />}
                   </React.Suspense>}
-              </SessionPane>
-            ))}
+              </SessionPane>;
+            })}
           </div>
         ) : (
           <section className="native-session-empty">

@@ -101,7 +101,36 @@ textarea {
 
 .app-shell.native-shell {
   grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
+
+/* Share the sidebar's grid cell so the toggle costs no space when expanded. */
+.native-shell:not([data-mobile-view]) > .native-sidebar,
+.workspace-sidebar-toggle { grid-area: 1 / 1; }
+.native-sidebar[hidden] { display: none; }
+.app-shell.native-shell:has(> .native-sidebar[hidden]) {
+  grid-template-columns: 12px minmax(0, 1fr);
+}
+.workspace-sidebar-toggle {
+  place-self: center end;
+  z-index: 2;
+  transform: translateX(50%);
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 48px;
+  padding: 0;
+  border-radius: 5px;
+  border-color: var(--aw-divider);
+  background: #304333;
+  color: var(--aw-accent);
+}
+.workspace-sidebar-toggle:is(:hover, :focus-visible) {
+  background: var(--aw-control-hover);
+  border-color: var(--aw-border-hover);
+}
+.workspace-sidebar-toggle svg { width: 14px; height: 14px; }
+.workspace-sidebar-toggle[aria-expanded=false] svg { transform: rotate(-90deg); }
 
 .native-sidebar {
   display: flex;
@@ -480,15 +509,28 @@ button.session-actions-button > svg { height: 18px; width: 18px; }
 .network-buttons button.secondary:is([aria-pressed=true], [aria-checked=true]) { border-color: #83a16d; background: #2b3c30; color: var(--aw-accent); }
 .session-launch { display: grid; flex: none; gap: 9px; min-width: 0; padding: 10px 12px; background: var(--aw-panel); border: 1px solid var(--aw-divider); border-radius: 8px; color: var(--aw-secondary); font-size: 12px; }
 .session-network { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.session-network > span { width: 98px; }
+.session-network > span { width: 110px; }
 .session-network label { display: flex; gap: 6px; align-items: center; }
 .session-network input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--aw-accent); }
-.session-model { display: grid; grid-template-columns: 98px minmax(0, 1fr); align-items: center; gap: 8px; }
-.session-model input { padding: 8px; min-width: 0; font-size: 13px; }
+.session-model { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 8px; }
+.session-model-input { position: relative; min-width: 0; }
+.session-model input { padding: 8px; width: 100%; min-width: 0; font-size: 13px; }
+.session-model input[role=combobox] { padding-right: 35px; }
+.session-model button.aw-choice { margin: 0; min-height: 34px; font-size: 13px; padding: 7px 8px; min-width: 0; }
+.aw-choice[aria-expanded=true] svg { transform: rotate(180deg); }
+.aw-choice > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-model-input .model-list-toggle {
+  display: grid; place-items: center; position: absolute; inset: 2px 2px 2px auto;
+  width: 31px; padding: 0; min-height: 0; border: none; background: transparent; color: var(--aw-secondary);
+}
+.model-list-toggle svg { width: 16px; height: 16px; }
+.session-model-input .model-list-toggle:is(:hover,[aria-expanded=true]) { color: var(--aw-accent); background: var(--aw-hover); }
+.model-list-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 .session-launch small { line-height: 1.45; font-size: 12px; }
 .session-launch [role=alert] { color: #ffb6a8; }
 @media (max-width: 520px) {
-  .session-model { grid-template-columns: minmax(0, 1fr); }
+  .session-model:not(.session-effort) { grid-template-columns: minmax(0, 1fr); }
+  .session-effort { grid-template-columns: auto minmax(0, 1fr); }
   .session-network > span { width: auto; }
   .session-network .network-buttons button { padding-inline: 7px; min-height: 32px; }
 }
@@ -554,6 +596,29 @@ button.agent-select:hover, button.agent-select[aria-expanded="true"] { backgroun
 .agent-selector-options > button[aria-selected="true"] { color: var(--aw-accent, #d7ff7a); }
 .agent-selector-options > button > span { color: var(--aw-accent, #d7ff7a); width: 14px; }
 .agent-selector-options > button[aria-disabled="true"] { cursor: default; opacity: .55; }
+div.agent-selector-options.aw-option-list {
+  display: block;
+  position: fixed;
+  z-index: 1100;
+  right: auto;
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #728779 var(--aw-sidebar);
+}
+.aw-option-list.agent-selector-options > button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-height: 36px;
+  padding: 7px 9px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.aw-option-list > button > span { flex: none; }
+.aw-option-list > button[aria-selected=true] { background: #a1cd7214; }
+.aw-option-list:not(:has(button:hover)) > button[data-active=true] { background: var(--aw-hover); }
+
 
 .native-session-list .native-session-row:hover {
   background: #2b3233;

@@ -165,9 +165,10 @@ export async function deleteNativeCodexThread(id: string): Promise<void> {
   }
 }
 
-export async function startNativeCodexThread(cwd: string, env?: NodeJS.ProcessEnv, model?: string): Promise<CodexThread> {
+export async function startNativeCodexThread(cwd: string, env?: NodeJS.ProcessEnv, model?: string, effort?: string): Promise<CodexThread> {
   const thread = await withCodexRpc(async (rpc) => {
-    const { thread } = await rpc.request<{ thread: CodexThread }>("thread/start", { cwd, ephemeral: false, model });
+    const config = effort ? { model_reasoning_effort: effort } : undefined;
+    const { thread } = await rpc.request<{ thread: CodexThread }>("thread/start", { cwd, ephemeral: false, model, config });
     // Codex keeps a brand-new empty thread in memory until it has durable metadata.
     // Naming and unloading it flushes that metadata before the native TUI resumes it.
     await rpc.request("thread/name/set", { threadId: thread.id, name: "New session" });

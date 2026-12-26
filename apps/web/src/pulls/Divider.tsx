@@ -1,14 +1,18 @@
 import React, { useRef } from "react";
 
 // Keep the split on the grid so dragging never rerenders the PR or the list.
-export function Divider() {
+export function Divider({ session = false }: { session?: boolean }) {
   const offset = useRef(0);
+  const property = session ? "--pr-session-width" : "--pr-list-width";
   function resize(handle: HTMLDivElement, x?: number) {
     const parent = handle.parentElement!;
-    if (x === undefined) parent.style.removeProperty("--pr-list-width");
+    if (x === undefined) parent.style.removeProperty(property);
     else {
-      const ratio = (100 * (x - parent.getBoundingClientRect().left)) / parent.clientWidth;
-      parent.style.setProperty("--pr-list-width", Math.max(0, Math.min(100, ratio)) + "%");
+      const rect = parent.getBoundingClientRect();
+      const padding = session ? parseFloat(getComputedStyle(parent).paddingRight) : 0;
+      const width = session ? rect.right - padding - x - handle.offsetWidth : x - rect.left;
+      const ratio = 100 * width / (parent.clientWidth - 2 * padding);
+      parent.style.setProperty(property, Math.max(0, Math.min(100, ratio)) + "%");
     }
   }
   return (
@@ -16,7 +20,7 @@ export function Divider() {
       className="pr-divider"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize PR list"
+      aria-label={session ? "Resize PR session" : "Resize PR list"}
       tabIndex={0}
       title="Drag to resize · Double-click to reset"
       onPointerDown={(e) => {

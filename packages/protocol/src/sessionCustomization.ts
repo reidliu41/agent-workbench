@@ -1,10 +1,11 @@
 import type { MixNetwork } from "./mix.js";
 
-export interface SessionLaunch { network: MixNetwork; model?: string }
+export interface SessionLaunch { network: MixNetwork; model?: string; effort?: string }
 export interface LaunchOptions {
   launch: SessionLaunch;
   proxyAvailable: boolean;
   codexModels: string[];
+  codexEfforts?: Record<string, string[]>;
   fromMix?: boolean;
 }
 

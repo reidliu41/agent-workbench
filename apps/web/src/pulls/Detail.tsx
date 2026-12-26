@@ -38,6 +38,7 @@ const names = {
 type Link = PullLink & { reviewed?: string };
 export type Actions = {
   sessions: NativeCliSession[];
+  review?: NativeCliSession;
   agent: string;
   path?: string;
   open: (s: NativeCliSession) => void;
@@ -210,7 +211,8 @@ function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; a
         const s = match(link);
         return (
           <div key={link.backendId + link.sessionId}>
-            <button className="secondary pr-linked-name" title={s?.cwd} disabled={!s} onClick={() => s && actions.open(s)}>
+            <button className="secondary pr-linked-name" title={s?.cwd} disabled={!s} onClick={() => s && actions.open(s)}
+              aria-current={actions.review?.backendId === link.backendId && actions.review.id === link.sessionId || undefined}>
               {s?.displayName ?? (loading ? "Loading…" : link.sessionId)} <small>· {s?.backendName ?? link.backendId}</small>
             </button>
             {link.reviewed && link.reviewed !== pull.sha && (

@@ -221,7 +221,7 @@ export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptio
         {!choosingMembers && <div className="new-session-options">
           {connection ? <>
             <OptionToggle name="connection" label={backendId === "claude" ? "Connection" : "Connection & model"}
-              value={launch.blocked ? "Proxy unavailable" : connection.network + (connection.model ? ` · ${connection.model}` : "")}
+              value={launch.blocked ? "Proxy unavailable" : [connection.network, connection.model, connection.effort].filter(Boolean).join(" · ")}
               expanded={showLaunch} disabled={creating} toggle={() => setShowLaunch(!showLaunch)} />
             {showLaunch && launch.fields}
           </> : launch.fields}

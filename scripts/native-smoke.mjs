@@ -194,7 +194,12 @@ try {
   const options = await request("/api/native-sessions/launch-options?backendId=codex");
   assert.equal(options.proxyAvailable, true);
   assert.equal(JSON.stringify(options).includes("proxy.invalid"), false);
-  const created = await request(open, { ...candidate, launch: { network: "proxy", model: "example-mini" } });
+  const defaults = "/api/native-sessions/launch-options?backendId=codex";
+  const choice = { model: "example-mini", effort: "adaptive" };
+  await assert.rejects(request(open, { ...candidate, launch: { network: "auto", effort: 'high"\nother=true' } }), /Invalid session reasoning effort/);
+  const created = await request(open, { ...candidate, launch: { network: "proxy", ...choice } });
+  assert.deepEqual((await request(defaults)).launch, { network: "auto", ...choice }, "remember model and effort without saving the proxy");
+  assert.deepEqual((await request(defaults + "&sessionId=" + threads[0].id)).launch, { network: "auto" }, "other sessions keep their settings");
   assert.equal(created.worktreePath, missing);
   assert.ok((await stat(missing)).isDirectory());
   assert.ok(created.agentSessionId);
@@ -204,8 +209,10 @@ try {
   assert.equal(isolated.cwd, missing);
   assert.equal(isolated.args[0], "--no-daemon");
   assert.equal(isolated.args[isolated.args.indexOf("--model") + 1], "example-mini");
+  assert.ok(isolated.args.includes('model_reasoning_effort="adaptive"'));
   assert.equal(isolated.proxy, true);
   assert.equal(launches.find(e => e.method === "thread/start").params.model, "example-mini");
+  assert.equal(launches.find(e => e.method === "thread/start").params.config.model_reasoning_effort, choice.effort);
   assert.equal((await request("/api/native-sessions?backendId=codex&refresh=1")).sessions.length, 6);
   const shell = await attach(task, "shell", 70, 25);
   assert.equal(shell.terminal.cwd, project);
@@ -265,7 +272,9 @@ try {
   await request(`/api/sessions/${task.id}`, undefined, "DELETE");
   assert.ok((await stat(project)).isDirectory(), "removing a binding must preserve the native project directory");
   assert.equal(JSON.parse(await readFile(statePath, "utf8")).threads.some((thread) => thread.id === threads[0].id), true, "removing a binding must preserve Codex history");
-  const deletionTarget = await request("/api/native-sessions/open", { backendId: "codex", cwd: project, launch: { network: "direct" } });
+  const deletionTarget = await request("/api/native-sessions/open", { backendId: "codex", cwd: project, launch: { network: "direct", model: "", effort: "" } });
+  assert.deepEqual((await request(defaults)).launch, { network: "auto" }, "clearing model and effort restores CLI defaults");
+  assert.deepEqual((await request(defaults + "&sessionId=" + created.agentSessionId)).launch, { network: "proxy", ...choice });
   const deletionChild = await request("/api/native-sessions/open", { backendId: "codex", cwd: project });
   const targetId = deletionTarget.agentSessionId;
   const childId = deletionChild.agentSessionId;
