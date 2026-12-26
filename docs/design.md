@@ -1,148 +1,50 @@
-# Design
+# Interface and interaction design
 
-## Product Thesis
+Use the existing AW controls and layout when extending a workspace. The page should let someone follow a running task, switch context and return without losing their place or accidentally sending input.
 
-Agent Workbench is a session-native workbench for operating coding agents.
+## Workspace layouts
 
-It preserves native agent behavior where that matters, especially Gemini CLI, Codex CLI, Claude Code, Qwen Code, and GitHub Copilot CLI, and adds the missing operator layer:
+| Context | Desktop behavior | State to preserve |
+| --- | --- | --- |
+| Sessions | Collapsible sidebar beside the active workspace. A normal click selects a session. Dropping a card or **Open to the right** adds a pane. | Active pane, each terminal's identity and the sidebar preference. |
+| Projects | The sidebar can group sessions by full working directory across agents. | Native agent and conversation identity even when several folders have the same name. |
+| Board and Graph | The main area shows columns or dependency nodes for the chosen backend. | Board ordering, filters, Graph positions and Stack membership. |
+| PR | Start with the list. Open details in a second pane. A linked session can occupy a third pane on the right. | List position, active PR, independent sidebar collapse and the session process. |
+| Agent CLI | Terminal in the main pane. Open Shell, a linked PR or Study beside it. Side Chat floats over the reading area. | Draft input, scroll position where supported, focus and per-terminal zoom. |
+| Mix | A shared conversation, roster, queue and assignments. | Group identity, reply target, pending turns and room revision. |
 
-- multi-project visibility,
-- multi-session coordination,
-- isolated worktrees,
-- reviewable changes,
-- snapshots,
-- delivery actions,
-- dashboard-level progress.
+A session split and a Shell split have different meanings. A **session split** compares conversations. A **Shell split** starts another shell with its own prompt and working directory. A second browser view of the same terminal shares that process. Show the selected destination before sending a command.
 
-## Design Principles
+## Compact controls
 
-### Local First
+- Use the existing theme variables, compact buttons and focus treatments. Keep status icons understandable through shape, text or a tooltip as well as color.
+- Sessions and Board have independent card expansion controls. Keep the title, state indicator, pin and menu reachable when collapsed. Expanded cards expose directory, time and other metadata.
+- Prefer preview-on-hover for supporting text. Keep the pointer path from the trigger to the popup usable. Support keyboard navigation, Escape and touch for controls that also open on hover.
+- Keep menu heights within the available viewport. Long lists scroll inside the panel. Leave clearance for scrollbars, including when the platform draws them on top of content.
+- A native selection can be for copying. Explicit **Select commands** starts rectangle selection. A command preview remains editable until confirmation. Opening a menu or hovering over a command must never execute it.
 
-All projects, events, sessions, diffs, snapshots, and terminals are local by default.
+## Terminal interaction
 
-### Web UI, Local Gateway
+The frontend renders xterm.js. A displayed CLI menu can be the native terminal's own interface. Status and Model controls use backend-specific behavior. Keep the terminal available if the current screen cannot be recognized reliably. Avoid sending text over a draft or a permission prompt.
 
-The browser renders the UI. The local Node gateway owns filesystem access, git, PTY, agent CLI integration, and storage.
+Preserve composition, dictation and text selection when overlays open and close. Restore focus only to the intended input. Keep Shell input separate from Agent CLI. On desktop the question index and position indicator aid long transcript navigation. An estimated fullscreen position is marked with `≈`.
 
-### Session Native
+## Mobile
 
-A Workbench session should bind to the real backend session when possible. For Gemini, Codex, Claude, Qwen, and Copilot, that means native session IDs and native terminal attach/resume.
+`/mobile/` shares the application. Touch devices may select it automatically. The layout uses session navigation, a compact Tools menu and separate Agent CLI and Shell views. Keyboard controls expose **Esc**, arrows and **Enter** for native menus. The user still chooses trust and approval decisions.
 
-### Worktree Isolation
+Use the visual viewport when the software keyboard changes height. A connected desktop can determine the shared terminal dimensions. The phone can pan across a larger terminal. The Board supports a drag grip, press-and-hold and column changes from the card.
 
-Agent work happens in isolated worktrees. Each implementation session owns one real branch checked out in one isolated worktree.
+## Performance and regression checks
 
-### Review First
+The main entry lazy-loads terminal, PR, Projects, Graph, Mix, Capture and Backup views. The terminal workspace also defers Shell, Notes and Learn. Keep heavy work behind the action that needs it.
 
-The main daily value is not raw protocol logs. The main daily value is reviewing and shaping code changes.
+| Interaction | Check |
+| --- | --- |
+| Type in a search field | Reuse available metadata. Avoid fetching a transcript for every row. |
+| Open the bell or switch views | Reuse activity subscriptions. Show details on demand and respect reduced motion. |
+| Resize or close a pane | Keep unrelated processes, focus and terminal state intact. |
+| Open a PR or change a tab | Fetch only the selected content. Ignore stale responses after navigation. |
+| Return from a modal or a phone keyboard | Keep the active field and its actions visible. Test an IME composition and a native decision prompt. |
 
-### Debug Secondary
-
-Raw events, tool payloads, and backend traces belong in Diagnostics. They are important for development, not the default operator surface.
-
-### Delivery Is One Click By Default
-
-The user can manually add, commit, and push. But Draft PR should be a product-level action that performs the whole delivery chain when possible.
-
-## Layout
-
-### Left Sidebar
-
-- app identity,
-- settings,
-- projects,
-- Session Overview entry,
-- sessions,
-- session search,
-- session actions.
-
-### Center Workspace
-
-Session tabs:
-
-- Changes,
-- Events,
-- Snapshots,
-- Diagnostics,
-- Terminal.
-
-The center workspace owns review, editing, snapshots, delivery, diagnostics, and the optional read-only terminal projection.
-
-Terminal projection is intentionally read-only. It mirrors the useful transcript from the native terminal, preserves terminal styling where possible, filters live prompt/footer/status chrome, and supports independent zoom.
-
-### Right Panel
-
-The right panel keeps the native Agent Terminal visible for the selected session.
-
-It is intentionally separate from the independent project shell. Agent Terminal is for the native coding CLI; project shell is for manual work inside the same session worktree.
-
-## Core Interactions
-
-### Delivery
-
-Tooltip:
-
-```text
-Stage, commit, push, and create a draft PR from this session branch.
-```
-
-### Apply Patch
-
-Tooltip:
-
-```text
-Apply reviewed changes from the isolated session worktree into another branch. This is an advanced fallback, not the default shipping path.
-```
-
-### Session Branch
-
-Tooltip:
-
-```text
-This session owns one real branch checked out in one isolated worktree.
-```
-
-### Draft PR
-
-Tooltip:
-
-```text
-Create a draft PR from the session branch. Workbench automatically stages, commits, pushes, then creates the draft PR.
-```
-
-## Branch Model
-
-One implementation session maps to one user-visible git branch and one isolated worktree.
-
-User-facing session branch management is intentionally small:
-
-- rename branch,
-- show base branch,
-- show worktree path.
-
-Delivery uses the session branch.
-
-## Snapshot Model
-
-Snapshots are user-visible restore points. They can include:
-
-- label,
-- description,
-- timestamp,
-- patch content,
-- rollback target.
-
-Snapshots are intended for risky review/edit cycles.
-
-## Events Model
-
-Events are still stored because audit and debugging matter. The UI, however, should show operator-level events by default:
-
-- user messages,
-- final agent replies,
-- approvals,
-- key read/edit/shell actions,
-- apply patch/snapshot/delivery actions,
-- failures.
-
-Verbose tool payloads stay behind Diagnostics.
+See `apps/web/src/main.tsx`, `NativeTerminalWorkspace.tsx`, `theme.css`, `mobile.ts`, `mobile.css` and the feature components in `pulls/` and `learn/`. [Validation commands](implementation_plan.md)

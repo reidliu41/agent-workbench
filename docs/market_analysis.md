@@ -1,94 +1,32 @@
-# Market Analysis
+# Where Agent Workbench fits
 
-## Direction
+This comparison focuses on one practical question. When a developer returns to work, which environment still has the right conversation, files and running process? The examples describe documented workflows. They provide no evidence about market share or relative adoption.
 
-Coding-agent tools are moving from single chat sessions toward agent workbenches:
+## Common starting points
 
-- many tasks,
-- background sessions,
-- branch and PR workflows,
-- reviewable diffs,
-- native terminal/IDE/web surfaces,
-- human supervision.
+| Starting point | Documented workflow | What to check when choosing |
+| --- | --- | --- |
+| Native terminal | [Claude Code's CLI reference](https://code.claude.com/docs/en/cli-reference) describes starting, continuing, resuming and forking sessions. | Is one CLI's own conversation picker sufficient? |
+| Editor or agent window | [VS Code's agent overview](https://code.visualstudio.com/docs/agents/overview) covers editor interactions, parallel tasks and switching among sessions across repositories. | Do you need the editor's language tools and code navigation in the same window? |
+| Repository on the web | [GitHub's web and mobile guide](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-on-github) describes repository questions, planning changes and reviewing pull requests. | Does the work belong in a hosted repository workflow with team review? |
+| Browser connected to a development host | [AW's native session workflow](session_native_direction.md) combines local CLI catalogs, live terminals and project folders. | Do you need the processes, dependencies or files already on that machine? |
 
-Agent Workbench fits this direction as a local-first operator surface.
+## What AW adds to a local CLI setup
 
-## What Existing Tools Do Well
+Consider a developer reviewing a public PR while a long-running test uses a separate checkout.
 
-### Native CLIs
+1. **Projects** shows conversations from multiple agents by directory. The developer can distinguish checkouts with the same folder name.
+2. **PR** keeps the list and diff visible beside a linked session. A personal tag can mark the PR for follow-up without changing the remote repository.
+3. **Shell** runs a command in a chosen terminal. **Activity** surfaces a pending decision in another session.
+4. **Study** keeps a Markdown note on the host. A phone can reopen the same session while the host remains available.
 
-Gemini CLI, Claude Code, Codex-style CLIs, and similar tools are strong at native terminal workflows.
+The tradeoffs follow from the architecture. The operator maintains the host, CLI profiles and network access. Sessions in one directory can affect one another. Anyone with full AW access can operate the host's tools. Public PR metadata and local review markers serve a different purpose from submitting a team review.
 
-They already provide:
+## Questions for future evaluation
 
-- prompt loops,
-- slash commands,
-- tool execution,
-- terminal UX,
-- model integration.
+- How long does it take to find the correct session across many similarly named projects?
+- Can someone tell which terminal will receive a command before sending it?
+- Can someone distinguish a live process from a resumable conversation after a restart?
+- Can a reviewer reopen a cached PR and tell which revision they reviewed?
 
-### IDEs
-
-IDEs are strong at:
-
-- code editing,
-- file navigation,
-- inline diff,
-- language services.
-
-### Cloud Agents
-
-Cloud PR agents are strong at:
-
-- background work,
-- branch creation,
-- PR-centered review,
-- CI integration.
-
-## Gap
-
-The gap is local multi-agent operations:
-
-- Which local sessions are running?
-- Which repo and branch are they using?
-- What changed?
-- Which changes overlap?
-- Which sessions are ready to review?
-- Can I inspect the native terminal?
-- Can I edit and ship safely?
-
-Agent Workbench targets this gap.
-
-## Differentiation
-
-Agent Workbench is not trying to out-chat native agents.
-
-It differentiates by combining:
-
-- local-first operation,
-- multi-project/session dashboard,
-- native Gemini CLI attach,
-- isolated worktrees,
-- visual review,
-- snapshots,
-- one-click delivery.
-
-## Current Best First Backend
-
-Gemini CLI remains the best first backend because:
-
-- it is terminal-native,
-- it has a real CLI session model,
-- it exposes ACP,
-- it supports native command workflows,
-- it is easy for developers to install and test locally.
-
-## Product Bet
-
-The long-term product is not "a web version of one CLI." The long-term product is:
-
-```text
-a local operating surface for many coding-agent sessions
-```
-
-Gemini CLI is the first backend that makes this practical.
+These are evaluation questions, not measured results. See [roadmap](roadmap.md) and [validation](implementation_plan.md).

@@ -2,7 +2,9 @@
   <img src="docs/assets/agent-workbench-banner.webp" alt="Agent Workbench" width="100%" />
 </h1>
 
-Agent Workbench is a local web workspace for managing native coding-agent sessions and tracking tasks in development and test environments.
+Agent Workbench (AW) is a browser workspace for Codex CLI, Claude Code and OpenCode sessions on your development machine. Resume conversations in their original folders, compare live terminals, discuss a problem in Mix and review public GitHub pull requests alongside a session.
+
+[Quick start](#install-and-run) · [User workflows](docs/product.md) · [Architecture](docs/architecture.md) · [Backup and recovery](docs/data_model.md) · [All documentation](#documentation)
 
 ## Why Agent Workbench
 
@@ -10,7 +12,7 @@ Coding agents often run directly on a development machine or a test server, wher
 
 Desktop tools can also tie a workflow to a particular operating system or local setup. A browser-based interface lets you access the workspace across operating systems and devices, without depending on a specific desktop app or terminal. The coding agents and test tools still run in the environment where they are installed.
 
-Agent Workbench brings session management, task status, and dependencies into a visual workspace, while keeping sessions connected to their original working directories and environments. Follow progress on the Board, explore task relationships in Graph, and return to the agent or open a shell to continue working and testing in the same environment.
+Use **Projects** to find conversations across agents, **Activity** to see who needs input, **Board** to track progress and **Graph** to connect related tasks. Open a Shell to test in the same environment. Sessions in one checkout share file changes. Choose separate working directories or Git worktrees when you need independent edits.
 
 ## Interface previews
 
@@ -87,20 +89,28 @@ Connect to your Workbench, browse sessions, choose a working folder, and use Age
 ## Requirements
 
 - Node.js 20.19 or newer, npm, and git.
-- An installed Codex CLI with `app-server` session APIs, or Claude Code, depending on the agent you use.
+- Install the agents you want to use. AW supports Codex CLI with `app-server` session APIs, Claude Code and OpenCode v2. Mix uses Codex CLI and Claude Code members.
 - Authenticate the selected CLI or configure its supported local model provider before starting a session.
 - Native transcript disclosure requires a Codex version supporting `tui.fullscreen_transcript` and `tui.collapse_turn_details` (verified with 0.174.0).
-- Install and authenticate other coding CLIs separately if you use them.
+- Linux with a systemd user manager is required for the managed service and the optional HTTPS and private mobile gateways. The foreground server runs without systemd.
 
 ## Install and run
 
 ```bash
 npm install -g @agent-workbench/cli
-aw start --host 0.0.0.0 --port 3031
+aw serve
+```
+
+Open the private link printed by the foreground server. A fresh setup listens on `127.0.0.1:3030`. Keep the terminal open while using AW.
+
+For a background service on Linux, use this alternative after installation. Choose one startup mode per address and port.
+
+```bash
+aw start
 aw url
 ```
 
-`aw` is the short command; `agent-workbench` provides the same commands if the short name is already used by another tool. Both run the packaged CLI directly.
+`aw` and `agent-workbench` run the same packaged CLI. Anyone with the link and network access can operate terminals on the host. See [connection options and access controls](docs/security.md) before enabling remote access.
 
 <details>
 <summary>Tab completion for Bash, Zsh, Fish and PowerShell</summary>
@@ -142,10 +152,10 @@ aw --version
 
 `status` hides the token; `url` deliberately prints private, tokenized access links. Service credentials remain in `~/.agent-workbench/gateway-service.env` with owner-only permissions. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
 
-Use a foreground server on any supported platform, or where a systemd user service is unavailable:
+For a foreground server on a different local port, run the following command.
 
 ```bash
-aw serve --host 0.0.0.0 --port 3031
+aw serve --host 127.0.0.1 --port 3031
 ```
 
 </details>
@@ -163,7 +173,7 @@ node dist/cli/index.js serve
 
 The foreground server prints a URL containing its access token. The default bind address is `127.0.0.1:3030`.
 
-To access the service through the machine's IP:
+For access from a different device, see [connection options](docs/security.md#choose-how-to-connect). On a trusted network with appropriate access controls, the following command exposes HTTP on all IPv4 interfaces.
 
 ```bash
 node dist/cli/index.js serve --host 0.0.0.0 --port 3031
@@ -193,7 +203,7 @@ The installer checks existing executable names, refuses to overwrite unrelated c
 <details>
 <summary>Phone access and home screen installation</summary>
 
-Open the private link from `aw url` in your phone browser. The phone layout opens at `/mobile/`. If the installed app has separate storage, paste the link or token into **Connect**. Keep the link private.
+Open an address reachable from your phone. A loopback link points to the device you open it on. Use the LAN HTTPS or private mobile gateway options below for a host listening only on loopback. The phone layout opens at `/mobile/`. If the installed app has separate storage, paste the private AW link or token into **Connect**. Keep the link private.
 
 - Tap a session to open Agent CLI. **Tools** opens prompts, skills, commands, zoom and the question index. Switch between **Shell** and **Agent CLI** without splitting the screen.
 - Use **← ↑ ↓ →** under Agent CLI or Shell to navigate a terminal menu without opening the phone keyboard. Check the highlighted option, then tap **Enter** to confirm or **Esc** to cancel. Workbench never selects a trust decision for you.
@@ -291,7 +301,7 @@ OpenCode discovers saved top-level sessions across projects from the native SQLi
 
 Board, Graph, names, pins, icons, tags, summaries, favorite folders, new tabs, Prompts, saved Shell commands and the independent Shell work with OpenCode sessions. Working indicators reuse the existing output-driven, coalesced subscription and read only the native session's busy/idle timestamps. The question list reads only the selected session's user text; jumps are available when that question is in retained terminal scrollback. OpenCode's native scrolling and history controls stay available. Handoff delivery remains limited to Codex and Claude Code.
 
-Personal OpenCode Skills use `~/.config/opencode/skills/<name>/SKILL.md`, respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`. The same create/edit/delete checks and confirmations apply. Nothing is preinstalled. Session deletion requires confirmation and delegates to `opencode session delete <id>`, verifies removal and cleans Workbench metadata while preserving project directories and unrelated sessions. Native titles are never overwritten by Workbench aliases.
+Personal OpenCode Skills use `~/.config/opencode/skills/<name>/SKILL.md`, respecting `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`. The same create/edit/delete checks and confirmations apply. When Capture is enabled, AW also manages its bundled `aw-capture` definition in the personal profile. Session deletion requires confirmation and delegates to `opencode session delete <id>`, verifies removal and cleans Workbench metadata while preserving project directories and unrelated sessions. Native titles are never overwritten by Workbench aliases.
 
 The executable respects `OPENCODE_CLI_COMMAND`; the native database defaults to `$XDG_DATA_HOME/opencode/opencode.db` or `~/.local/share/opencode/opencode.db`, with `OPENCODE_DB` respected. OpenCode v2 is the tested target; basic metadata discovery also recognizes the older `session` table. No CLI install, upgrade, login change, auto-approval flag or extra provider API is added. Existing OpenCode authentication, providers, permissions and commands stay native.
 
@@ -329,7 +339,7 @@ Opening Projects reads local session listings on demand. Browsing folders never 
 <details>
 <summary>PR · browse public GitHub pull requests and link sessions</summary>
 
-Open **PR → + Repo** and enter a public GitHub repository or its URL. By default, Workbench shows the 100 newest open PRs. Each title has a state icon and a byline with the PR number, author and event time. Green means open, purple means merged, and red means closed without merging. Hover over the time for the exact local timestamp. Workbench automatically fills in missing dates and authors when loading an older repository page.
+Open **PR → + Repo** and enter a public GitHub repository or its URL. A fresh browser starts with up to 100 of the newest open PRs. Linking a session keeps its working directory and leaves the checked-out branch unchanged. Each title has a state icon and a byline with the PR number, author and event time. Green means open, purple means merged, and red means closed without merging. Hover over the time for the exact local timestamp. Workbench automatically fills in missing dates and authors when loading an older repository page.
 
 - Drag the dotted handle on a filter to rearrange the row. You can also focus the handle and use the left and right arrow keys. This browser remembers the layout, PR state and sort order across repositories. **Labels** applies the selected repository's labels on GitHub before pagination. Use **Load more** for the next page. The search box searches saved titles and numbers locally. Use the refresh button to check the list for new PRs.
 - Click the tag icon beside a PR and choose **+ New tag** to name a tag and pick from 20 icons. New libraries start empty. Previously starred PRs keep their marks under **Saved**. Apply multiple tags, hover over an icon to see their names, or use the pencil to edit or delete a tag across repositories.
@@ -370,7 +380,7 @@ Use **Pin / Unpin** in a session card's three-dot or right-click menu in either 
 
 In the sidebar, open **… → Move on Board** and choose **To do**, **Doing** or **Done** without leaving the current session. The highlighted column is the current one. Moving to Done follows the same handoff settings as dragging the card on Board.
 
-When Codex or Claude is working, its icon pulses in the sidebar and in the open Board or Graph. Hover over the icon for **AI working**. Board uses the card icon. Graph shows it beside the step number. Leaving either view removes its activity indicators. Returning shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. For listed Codex conversations resumed outside Workbench, the same indicators can also use the local turn index described under Activity. Workbench uses each Codex terminal’s native activity signals when available, so opening Status or reading earlier messages keeps the indicator in sync. Older Codex versions and Claude use the visible working line. Only state changes trigger updates. Activity never scans conversation text, polls processes or calls a model. Custom icons are preserved. Reduced-motion preferences show a static marker.
+When Codex, Claude Code or OpenCode is working, its icon pulses in the sidebar and in the open Board or Graph. Hover over the icon for **AI working**. Board uses the card icon. Graph shows it beside the step number. Leaving either view removes its activity indicators. Returning shows the current state. All three surfaces share one metadata-only connection, without extra polling, terminal streams or animation timers. Idle open CLIs remain static, and native approval prompts, completed turns and exited processes stop the pulse. This reflects the native live working indicator in CLI processes opened through Workbench, including sessions running in the background. For listed Codex conversations resumed outside Workbench, the same indicators can also use the local turn index described under Activity. Workbench uses each Codex terminal’s native activity signals when available, so opening Status or reading earlier messages keeps the indicator in sync. Older Codex versions and Claude Code use the visible working line. OpenCode uses native busy and idle timestamps when available. Only state changes trigger updates. Activity never scans conversation text, polls processes or calls a model. Custom icons are preserved. Reduced-motion preferences show a static marker.
 
 </details>
 
@@ -434,17 +444,25 @@ All three searches run in the browser using memoized text and deferred filtering
 </details>
 
 <details>
-<summary>Native Skills · Codex CLI and Claude Code</summary>
+<summary>Personal Skills · Codex CLI, Claude Code and OpenCode</summary>
 
-**Skills** sits immediately to the left of **Prompts**. It manages actual `SKILL.md` files separately from the Workbench prompt library. Nothing is preinstalled. New skills start with an empty Markdown scaffold, with no language selector: YAML `name` / `description`, a Markdown title and blank sections. Fill in **Title**, **Skill name** (the directory name), description and instructions in any language, preview the generated file, then save. Descriptions are required and limited to 1–1024 characters; the editor shows the count without truncating pasted text. Longer instructions belong in the Markdown body. Hover or focus an entry to read its full `SKILL.md` in the same large-text preview as Prompts, beside the library with scrolling and text selection. **Edit generated SKILL.md** supports custom YAML frontmatter and Markdown. Editing an existing skill changes only `SKILL.md`, preserving its other files.
+**Skills** sits immediately to the left of **Prompts**. It manages actual `SKILL.md` files separately from the Workbench prompt library. The editor shows your personal entries. The bundled `aw-capture` Skill is managed separately in **Settings → Capture**. New skills start with a Markdown scaffold containing YAML `name` and `description`, a title and blank sections. Fill in **Title**, **Skill name** (the directory name), description and instructions in any language, preview the generated file, then save. Descriptions are required and limited to 1–1024 characters; the editor shows the count without truncating pasted text. Longer instructions belong in the Markdown body. Hover or focus an entry to read its full `SKILL.md` in the same large-text preview as Prompts, beside the library with scrolling and text selection. **Edit generated SKILL.md** supports custom YAML frontmatter and Markdown. Editing an existing skill changes only `SKILL.md`, preserving its other files.
 
-The quick editor manages personal skills only, available across projects for the selected CLI. Codex uses `~/.codex/skills/<name>/SKILL.md`, respecting `CODEX_HOME`; Claude Code uses `~/.claude/skills/<name>/SKILL.md`, respecting `CLAUDE_CONFIG_DIR`. Project directories and the shared `~/.agents/skills` directory are neither scanned nor listed, and there is no project-scope selector. Existing files in those directories are left intact. The editor displays the exact personal destination before saving. Linked, malformed or oversized entries remain managed outside this quick editor.
+The quick editor manages personal skills shared across projects for the selected CLI.
+
+| Agent | Default location | Profile override |
+| --- | --- | --- |
+| Codex CLI | `~/.codex/skills/<name>/SKILL.md` | `CODEX_HOME` |
+| Claude Code | `~/.claude/skills/<name>/SKILL.md` | `CLAUDE_CONFIG_DIR` |
+| OpenCode | `~/.config/opencode/skills/<name>/SKILL.md` | `OPENCODE_CONFIG_DIR` or the OpenCode directory under `XDG_CONFIG_HOME` |
+
+Project directories and the shared `~/.agents/skills` directory are neither scanned nor listed, and there is no project-scope selector. Existing files in those directories are left intact. The editor displays the exact personal destination before saving. Linked, malformed or oversized entries remain managed outside this quick editor.
 
 Workbench manages the native files. The CLI discovers each skill and can select it when a task matches its description, unless native configuration disables automatic invocation. The Skills library has no Use button and never inserts text into the CLI. Saving, editing, searching and deleting never call a model API. The separate Prompts library retains its explicit insertion behavior.
 
 Pasting a complete `SKILL.md` into Instructions is detected automatically. A **Title** you enter takes precedence over the imported Markdown heading; leaving Title empty preserves the original file exactly. The native YAML header, description and remaining body are preserved, without a second wrapper. **Edit** also offers the Title field and keeps it synchronized with the Markdown heading. The directory name must still match the file's YAML `name`. Plain instructions keep the regular form and generated header.
 
-These files follow the [Agent Skills format](https://agentskills.io/specification). [Codex](https://developers.openai.com/codex/skills/) detects skill changes, but an existing CLI can retain a stale completion list. Open `/skills`, choose **Enable/Disable Skills**, then close that menu with Esc without changing a toggle; Codex refreshes its native list when that menu closes. If the installed version still misses a new file, restart only that CLI when convenient. [Claude Code](https://code.claude.com/docs/en/skills#edit-a-skill-during-a-session) detects local skill edits and provides `/reload-skills` when needed. Workbench does not restart sessions or change native configuration. Plugin packages and supporting scripts can be maintained through the CLI or filesystem.
+These files follow the [Agent Skills format](https://agentskills.io/specification). To check which Skills the running [Codex CLI](https://learn.chatgpt.com/docs/build-skills) can see, open `/skills` or type `$`. If an entry is missing, check the destination and active profile before restarting that CLI when convenient. [Claude Code](https://code.claude.com/docs/en/skills#edit-a-skill-during-a-session) can detect local edits. Workbench leaves session restarts to you. Manage plugin packages and supporting scripts through the CLI or filesystem.
 
 Personal files stay outside the checkout. This checkout also ignores `.agents/` and `.claude/` along with other private native state. Saves reject duplicate folders and stale revisions, and never follow linked skill files or directories.
 
@@ -487,7 +505,7 @@ Open **Study** beside **Shell** in a Codex, Claude Code or OpenCode session. Hov
 
 - The default location is `~/.agent-workbench/notes/<backend>/<session-id>.md`. A custom store uses the `notes` folder beside the store file. Settings → Backup includes these files. Each file can hold up to 8 MiB.
 - Open the same session on another device connected to this Workbench to read the saved file. If the file changed while you were editing, copy your draft before reloading from disk.
-- To migrate earlier browser notes, open **Study → Notes** for each session in the original browser at the original Workbench address. A missing file is created automatically. If a different file exists, choose **Append browser note** to keep both. The browser copy remains until the save succeeds.
+- To migrate earlier browser notes, open **Study → Notes** for each session in the original browser at the original Workbench address. Workbench migrates the browser note when no file exists yet. If a different file exists, choose **Append browser note** to keep both. The browser copy remains until the save succeeds.
 
 **Learn** opens the visual lesson panel. **Try offline** plays a KV Cache example without sending anything.
 
@@ -509,7 +527,7 @@ Closing Learn cancels an isolated request. An unavailable Codex connection never
 <details>
 <summary>Capture a local preview · screenshots, comparisons and video</summary>
 
-Open **Capture** next to **Model** in a native session, or choose **Tools → Capture** on a phone. **Screenshot** and **Record video** insert an editable request for the session's agent. Add the local preview URL and the behavior to verify, then send it. Capture itself makes no model calls. Sending a request uses the current CLI's usual configuration and permissions.
+Open **Capture** in the Agent CLI toolbar, or choose **Tools → Capture** on a phone. **Screenshot** and **Record video** insert an editable request for the session's agent. Add the local preview URL and the behavior to verify, then send it. Capture itself makes no model calls. Sending a request uses the current CLI's usual configuration and permissions.
 
 For a direct test, run these commands in the session's **Shell**. Replace the example URL and selectors with your own local development page. The first run downloads the headless browser and recorder if needed. Use `aw capture install` to prepare them in advance.
 
@@ -605,22 +623,24 @@ Both paths reuse the CLI's existing authentication and model/provider configurat
 npm run dev
 ```
 
-The Vite development server proxies HTTP and WebSocket requests to the local gateway.
+The Vite development server proxies HTTP and WebSocket requests to the local gateway. Keep the development servers on loopback. The server script uses a predictable fallback token. See [technology and configuration](docs/tech_stack.md) for ports and environment variables.
 
 <details>
 <summary>Validation commands and regression coverage</summary>
 
-Validation:
+Choose checks for the part you changed. The [validation guide](docs/implementation_plan.md) lists browser prerequisites, fixture modes and additional coverage.
 
 ```bash
 npm run typecheck
 npm run build:package
+npm run check:package
 npm run smoke:cli
 npm run smoke:links
 npm run smoke:directories
 npm run smoke:clipboard
 npm run smoke:skills
 npm run smoke:activity
+node --import tsx scripts/approval-gateway-smoke.mjs
 node --import tsx scripts/voice-approval-smoke.mjs
 npm run smoke:side-chat
 npm run smoke:native
@@ -631,6 +651,10 @@ npm run smoke:claude
 npm run smoke:opencode
 npm run smoke:handoffs
 npm run smoke:handoffs:claude
+npm run smoke:mix
+npm run smoke:backup
+node --import tsx scripts/study-notes-smoke.mjs
+node --import tsx scripts/pulls-browser-check.mjs
 ```
 
 The Handoff checks use fictional temporary profiles and cover exact reviewed delivery, duplicate requests, native reply correlation, recovery without replay, provider isolation, and native hold/refuse rules. Run the shared browser suite with `AGENT_WORKBENCH_BROWSER_CHECK=scripts/handoff-browser-check.mjs` for either Handoff smoke command. For an opt-in real Claude CLI check using an already installed local Ollama model, run `AGENT_WORKBENCH_TEST_CLAUDE_MODEL=<local-model> npm run smoke:handoffs:claude:local`. Its sessions, provider settings and data remain in temporary directories and are removed afterward.
@@ -689,21 +713,18 @@ Additional legacy backend checks are available through `npm run smoke`.
 
 ## Structure
 
-- `apps/web`: React, xterm.js, session browser, session board, native terminal views, and summaries.
-- `apps/server`: Fastify HTTP/WebSocket gateway, PTYs, and terminal screen snapshots.
-- `apps/cli`: `serve` and `doctor` commands.
-- `packages/core`: session metadata, Codex session-service integration, and persistence.
-- `packages/protocol`: shared request, response, and event types.
-- `packages/adapters`: coding-agent backend integrations.
+The [architecture and code map](docs/architecture.md) explains how the React desktop and mobile clients, Fastify gateway, session host and CLI integrations fit together. A managed gateway reload preserves live terminals. After a full shutdown, AW can resume saved conversations through their original CLI.
 
-Workbench metadata, including personal prompts, Stacks, dependencies, node layouts and tags, is stored in `~/.agent-workbench/store.json`. The local store, its backups, and private prompt, graph and tag exports are excluded by `.gitignore` when saved inside the repository. Codex remains responsible for its own session history. Terminal screen state is held in memory across managed gateway restarts. After a cold restart, selecting a session resumes it through Codex again.
+## Storage and backup
+
+The default AW catalog is `~/.agent-workbench/store.json`. Activity, PRs, Mix, Notes and Capture have separate files. Native histories live in CLI profiles. Learn lessons and selected preferences live in the browser. See the [storage and recovery map](docs/data_model.md) for paths, custom locations and backup coverage.
 
 <details>
 <summary>Download and restore a private backup</summary>
 
 Save pending edits and let active tasks finish for the most consistent snapshot. Click **Settings → Backup → Download backup**. On supported browsers over HTTPS or localhost, choose a file name and folder on the device running the browser. Cancelling the picker leaves the backup unstarted. The suggested name starts with the selected agent and uses the browser’s local time down to the second, for example `codex-2026-12-20-07-14-08.tar.gz`. Each download covers **all supported agents** on this Workbench machine.
 
-- The archive includes Workbench metadata, saved model and reasoning effort settings, activity history and muted sessions, prompts, shell commands, boards, graphs, PR tags, cache and session links, Mix, Markdown notes, captures, saved Codex and Claude Code transcripts, OpenCode session data and personal `SKILL.md` files.
+- The archive includes Workbench metadata, saved model and reasoning effort settings, recent activity history, read status, muted sessions, prompts, shell commands, boards, graphs, PR tags, cache and session links, Mix, Markdown notes, captures, saved Codex and Claude Code transcripts, OpenCode session data and personal `SKILL.md` files.
 - Learn lessons and selected preferences, including sidebar visibility, PR filters and mobile zoom, come from this browser at this address. That browser data goes to your Workbench gateway for packaging.
 - Dedicated login and configuration files, project folders, running terminals and unsaved drafts are excluded. The archive is **unencrypted**. Messages, images and commands may contain sensitive information. Use a trusted connection and store the file privately.
 - If the browser cannot open a system save dialog, as on a plain HTTP LAN address, the same click downloads the finished archive using the browser’s download settings.
@@ -713,10 +734,20 @@ Save pending edits and let active tasks finish for the most consistent snapshot.
 
 </details>
 
-Local state, credentials, environment files, logs, browser profiles, test reports, screenshots, dependencies, and build output are excluded from Git. Keep custom runtime data under `.agent-workbench/` or `data/` when storing it inside the checkout, and use sanitized `.env.example` templates for shared configuration. Private screenshots and exports are excluded from the npm package. Existing Git history is unaffected by ignore rules.
+## Packaging and license
 
-The npm package uses an explicit list of public documents, preview images and built application files. A `prepack` check rejects unexpected files, including private README or LICENSE variants that npm would otherwise include automatically. Run `npm run check:package` to inspect release contents without publishing.
+Keep private runtime data outside the checkout or under ignored directories such as `.agent-workbench/` or `data/`. Use sanitized `.env.example` templates for shared configuration. Check custom paths and new screenshots before committing. Ignore rules cannot remove files already tracked by Git.
+
+The npm package uses an explicit list of public documents, preview images and built application files. A `prepack` check rejects unexpected files, including private README or LICENSE variants that npm would otherwise include automatically. Run `npm run check:package` to inspect release contents without publishing. The animated Study preview and full recording are repository media. The npm package includes the still preview.
 
 The project uses the [MIT license](LICENSE). Required dependency licenses and copyright notices are included in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt), regenerated by `npm run build:package`. Coding-agent executables are installed separately and are not bundled with Workbench.
 
-Detailed design notes, including earlier worktree and review workflows, are in `docs/`.
+## Documentation
+
+| Topic | Guides |
+| --- | --- |
+| Using AW | [Product workflows](docs/product.md) · [Interaction design](docs/design.md) · [Session lifecycle](docs/session_native_direction.md) |
+| Runtime | [Architecture and code map](docs/architecture.md) · [Agent integrations](docs/adapters.md) · [Technology and configuration](docs/tech_stack.md) |
+| Operations | [Data and recovery](docs/data_model.md) · [Security and remote access](docs/security.md) |
+| Contributing | [Implementation and validation](docs/implementation_plan.md) · [Status and roadmap](docs/roadmap.md) |
+| Background | [Workflow comparison](docs/market_analysis.md) · [Gemini and earlier task workflows](docs/gemini_parity.md) |

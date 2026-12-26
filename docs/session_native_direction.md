@@ -1,73 +1,73 @@
-# Native Session Direction
+# Native session lifecycle
 
-## Decision
+A saved conversation, a running process and a pane can have different lifetimes. For example, two browser tabs can display one running Codex process. Closing both tabs can leave that process running. After a full host shutdown, the CLI can still resume a saved conversation, but its previous terminal screen and unfinished input are gone.
 
-Agent Workbench should be session-native.
+## Which ID should I use?
 
-That means the user's real unit of work is the durable session, not a one-shot prompt and not a raw event stream.
+| Identifier | Example use |
+| --- | --- |
+| Backend ID plus native session ID | Find the original conversation, its customization, Board card, Graph position, PR links and note. |
+| Workbench project ID | Find the local directory registered for a task. Separate subdirectories can have separate project records. |
+| Workbench task ID | Open a terminal, ask for its questions or address a session route such as `/api/sessions/:id/study-note`. |
+| Shell pane ID within the task | Choose the actual shell process for a selected command. |
+| Mix task ID | Address the room. Each member can also have a distinct native CLI session ID. |
 
-## Why
+A catalog entry can exist without an AW task ID. The first open binds it to a task. The same visible title can belong to several conversations. Always match by ID and backend.
 
-Developer agent work is becoming:
+## Opening and attaching
 
-- parallel,
-- branch-based,
-- session-based,
-- review-heavy,
-- PR-oriented.
-
-The product should help operators manage that complexity.
-
-## Native CLI Sessions
-
-For Gemini CLI, Codex CLI, Claude Code, Qwen Code, and GitHub Copilot CLI, Workbench should preserve native behavior:
-
-- native session IDs,
-- native terminal attach,
-- native slash commands,
-- native auth/settings,
-- native resume where supported.
-
-Workbench should add:
-
-- project/session dashboard,
-- isolated worktrees,
-- review,
-- snapshots,
-- delivery.
-
-## Debug Is Secondary
-
-Raw tool events and protocol details are still important, but they are not the daily workflow.
-
-Default UI should show:
-
-- user intent,
-- agent outcome,
-- key actions,
-- changed files,
-- delivery state.
-
-Diagnostics should show raw details.
-
-## Review Is Primary
-
-The center of the product is the review loop:
-
-```text
-agent works
-developer reviews
-developer edits if needed
-snapshot
-deliver
+```mermaid
+sequenceDiagram
+    participant UI as Browser
+    participant GW as Gateway
+    participant AW as Orchestrator
+    participant CLI as Native CLI or catalog
+    UI->>GW: GET /api/native-sessions
+    GW->>AW: List and decorate metadata
+    AW->>CLI: Read session index
+    GW-->>UI: Sessions with optional task IDs
+    UI->>GW: POST /api/native-sessions/open
+    GW->>AW: Resolve backend, session and directory
+    AW->>CLI: Resolve existing ID or prepare a new session
+    AW-->>GW: Save or reuse AW task binding
+    GW-->>UI: Task with working directory
+    UI->>GW: terminal.open with task ID
+    alt Live Agent CLI
+        GW-->>UI: Attach to existing screen
+    else No live process
+        GW->>CLI: Launch in the resolved directory
+        GW-->>UI: Attach to new terminal
+    end
 ```
 
-## Terminal Is Part Of The Session
+The diagram shows the common path. New Claude Code and OpenCode IDs can be allocated before the CLI saves a conversation. Codex creates its thread through the app-server first. Catalog lookup does not require a running interactive terminal.
 
-The terminal is not just an escape hatch. It preserves native CLI behavior.
+- Creating a folder is an explicit part of final session creation. Browsing and cancelling leave missing directories alone.
+- Resuming uses the directory recorded for the conversation. A custom AW name changes the label. It does not move the folder or rename the native history.
+- Existing-session opens in flight are coalesced. The terminal manager checks for a live process again after asynchronous launch preparation, so concurrent viewers can share it.
+- **Auto**, **Proxy** and **Direct** affect the next process launch. Saving a new model or connection preference cannot alter the environment of an existing process. See [launch behavior](adapters.md).
 
-For Gemini, Codex, Claude, Qwen, and Copilot, the attached terminal lets the user keep using the CLI naturally while Workbench tracks changes and delivery.
+## What does closing something do?
 
-The terminal can be split so the main workspace shows a read-only transcript projection while input remains in the native terminal panel.
+| Action | Result |
+| --- | --- |
+| Close a session pane, change PRs, navigate away or lose the connection | Detaches the view. A managed CLI can keep running. |
+| Reopen a live session in a second tab | Both viewers control the same process. Input from one can affect the other. |
+| Collapse Shell | Hides the Shell workspace and retains its processes. |
+| Close a Shell terminal with **×** | Ends that Shell for all viewers of the session. |
+| Stop Agent CLI | Stops the managed CLI. Saved native history remains available for resume. |
+| Unlink a PR | Removes that local association and keeps the conversation. |
+| Confirm **Delete** on a native session | Requests permanent deletion of native conversation data, including applicable child history. |
+| Delete a Mix room | Removes its AW discussion and tasks. The individual native member conversations remain. |
 
-Split projection is for review, not input. It preserves terminal colors where possible, filters CLI input/footer/status chrome, and provides browser-local zoom controls so long agent output is easier to read.
+A native deletion needs the exact ID. Codex checks for active work and releases an eligible idle writer before calling the CLI. If another process holds the conversation open, inspect it there before retrying. Successful deletion also cleans up associated AW task records, activity entries and PR links. Manage separately stored files and browser data independently.
+
+## Finding the right failure boundary
+
+- **Missing from the list** — Check the selected agent, filters, executable and profile used by the gateway. Refresh the catalog. A different user or profile can expose a different set of sessions.
+- **Listed but cannot open** — Check the original directory and the native ID. An AW label alone cannot reconstruct missing native history.
+- **Opens with the previous launch settings** — Check whether a live process is being reused. Save work before stopping it.
+- **Feature missing after an update** — Refresh the page and review the [restart boundaries](architecture.md#restart-boundaries). A managed reload keeps the old host objects.
+- **Different preferences on another device** — Check the [storage map](data_model.md). Clients connected to the same gateway share its catalog. Each browser profile keeps separate preferences for each origin.
+
+[Architecture](architecture.md) · [Agent integrations](adapters.md) · [User workflows](product.md)

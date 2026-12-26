@@ -1,121 +1,71 @@
-# Data Model
+# Data storage and recovery
 
-## Storage
+Use this page to find where a setting lives and what a private backup can recover. The gateway and the browser can be on different devices. The directory containing a project is a third location with its own backup needs.
 
-Default storage is a local JSON store:
+## Host storage
 
-```text
-~/.agent-workbench/store.json
-```
+The active store factory creates a `LocalStore`. The default catalog path is `~/.agent-workbench/store.json`. Set `AGENT_WORKBENCH_STORE_PATH` to change the file path. In the table, `S` means that full path and `D` means its parent directory.
 
-The shared catalog keeps task metadata and organization settings. Mix stores its message history separately.
+| Location | Contents | Settings backup |
+| --- | --- | --- |
+| `S` | Projects, project pins, task bindings, session preferences, Board, Graph, handoffs, prompts and saved Shell commands | `workbench/store.json` |
+| `S.bak` | Previous catalog copy for local recovery | Excluded |
+| `S.activity.json` | Up to 100 finished or failed activity records, read state and muted session keys | `workbench/store.json.activity.json` |
+| `S.mix.sqlite` | Rooms, members, member defaults, tasks, conversation history and queue state | `workbench/store.json.mix.sqlite` |
+| `S.pr.sqlite` | Repositories, cached PRs, saved labels, tags and session links | `workbench/store.json.pr.sqlite` |
+| `D/notes/<backend>/<session-id>.md` | Saved Study notes | `workbench/notes/` |
+| `D/captures/` or `AGENT_WORKBENCH_CAPTURE_DIR` | Capture settings, index, pins, previews, images and recordings | `workbench/captures/` |
+| `~/.agent-workbench/{uploads,patches,snapshots,reports}/` | Clipboard images and artifacts from earlier workflows | Matching image, patch and Markdown files only |
+| `~/.agent-workbench/gateway-service.env` | Managed service configuration, including private connection data | Excluded |
 
-## Core Entities
+For example, setting the store path to `/data/aw/catalog.json` places PR data at `/data/aw/catalog.json.pr.sqlite` and notes in `/data/aw/notes/`. Archive paths still use `store.json`. Follow the custom path instructions in the archive when restoring.
 
-### Project
+### Catalog relationships
 
-A registered local git repository.
+- A project records a directory. A task references its project and backend. For a native session, `agentSessionId` links to the original CLI conversation, and `worktreePath` records its working directory. See [session identities](session_native_direction.md#which-id-should-i-use).
+- `sessionCustomizations` is keyed by backend and session. It holds display and launch preferences. `launchDefaults` holds per-agent choices for new sessions, including the remembered Codex model and reasoning effort.
+- `sessionBoards` and `sessionGraphs` separate agents. Graphs hold Stacks, positions, dependencies and tags. Handoff records track draft revisions and delivery state. Project pins use the folder path.
+- `prompts` and `shellCommands` are separate libraries. A personal Skill is a file in the corresponding CLI profile.
+- Older project tasks may also have events, approvals, diffs and snapshot records. These records cannot reproduce a live PTY or replace a native transcript.
 
-Fields:
+Writes to the catalog are queued in the process. AW writes a temporary file and renames it into place. The reader can recover a valid JSON prefix with trailing data or use a readable backup copy. `GET /api/storage/status` reports file statistics and the last recovery. The backup copy covers only the catalog.
 
-- id,
-- name,
-- path,
-- defaultBranch,
-- createdAt,
-- updatedAt.
+### Additional files
 
-### Task / Session
+**Activity.** The activity center stores identifiers, titles, timestamps, outcomes, read flags and mute preferences. It coalesces writes. An export can take the current saved-state representation from memory before the next write. A retained older session host falls back to the file. Working states and outstanding approval requests stay in memory.
 
-A durable agent session.
+**Mix.** `rooms` holds state and catalog metadata. `messages` is indexed by room and sequence. `member_defaults` stores connection and model choices. A room update can append messages and advance the queue in one transaction. The catalog can show counts without reading every message. Existing discussion events can populate a room on first open.
 
-Fields include:
+**PR.** `repos` holds folder and label selections. `pulls` holds list metadata, review state and viewing history. `cache` holds response data, validators and timestamps. `links` pairs a repository and PR number with a backend and session ID, optionally recording a reviewed revision. `pr_tags` defines names and icons. `pr_tag_links` assigns them to PRs. Deleting the database also loses personal tags and links.
 
-- id,
-- projectId,
-- backendId,
-- title,
-- status,
-- agentSessionId,
-- agentSessionKind,
-- agentSessionOrigin,
-- baseBranch,
-- modeId,
-- worktreePath,
-- worktreeBranch,
-- branches,
-- legacy discussion configuration when present,
-- timestamps.
+**Notes.** The gateway derives each path from the task. Saves include the previous content revision. A conflicting write returns HTTP 409 so the user can preserve a draft. The limit is 8 MiB per file. Open an old browser note at its original address to migrate it.
 
-Mix groups reference a project directory without creating an implementation worktree.
+## Native profiles
 
-### Event
+| Agent | Default source | Files eligible for export |
+| --- | --- | --- |
+| Codex CLI | `CODEX_HOME` or `~/.codex` | Active and archived rollout JSONL, history, session index, selected tables from the newest numbered state database and personal Skill definitions |
+| Claude Code | `CLAUDE_CONFIG_DIR` or `~/.claude` | Project transcripts including subagents, session indexes, matching project memory Markdown, history and personal Skill definitions |
+| OpenCode | `OPENCODE_DB` or the OpenCode database under the XDG data directory | Selected session tables, matching attachment blobs and personal Skill definitions from the configuration directory |
 
-Append-only record of session activity:
+An exported Skill includes its top-level `SKILL.md`. Back up any supporting scripts, templates and assets separately. The database table allowlists are in `packages/core/src/storage/backupDatabase.ts`. AW snapshots its own dedicated databases and copies only selected data from native databases. The archive's native SQLite files are partial exports. Use the supplied SQL with a matching initialized copy as described in `RESTORE.md`.
 
-- messages,
-- actions,
-- approvals,
-- terminal state,
-- diff updates,
-- legacy discussion rounds and participant responses,
-- apply patch/snapshot/delivery actions,
-- errors.
+## Browser and process state
 
-### Mix history
+| State | Lifetime and recovery |
+| --- | --- |
+| Learn lessons, annotations and progress | IndexedDB `aw-learn-v1`, stores `lessons` and `rooms`. Included in `browser.json` for the exporting browser and origin. |
+| Favorites, session opening options, card expansion, sidebar visibility, PR filters and order, desktop and mobile zoom, approval preferences | Selected localStorage keys in `apps/web/src/browserBackup.ts`. Browser restore adds missing entries and preserves existing values. |
+| Login tokens, pending prompt transfers, Shell focus and unsent input | Excluded from browser export. A different device or address may need a new connection. |
+| Side Chat exchanges and temporary Auto Yes choices | Held by the current UI. Reloading clears them. |
+| Terminal screens, Shell layouts and names, running jobs and pending decisions | Live host state. A managed router reload can retain it. A full shutdown ends processes. Mix can recover saved discussion state. |
 
-The backend ID `brainstorm-mix` remains stable for existing links, names, boards and graphs. On first open, Mix imports prior user messages, participant responses and round summaries from saved events. It leaves existing transcript files in place.
+## Making and checking a backup
 
-The private database defaults to `~/.agent-workbench/store.json.mix.sqlite` and follows the configured store path. The rooms table holds the folder, roster, CLI session IDs, context cursors, queue, automatic reply budget, tasks and edit revision. The messages table is indexed by group and sequence. Message inserts and queue updates share a transaction. The catalog reads timestamps and counts without loading message bodies.
+1. Save changes, wait for active work to settle and open **Settings → Backup → Download backup**. Choose a file on the browser device if prompted. The filename uses the selected agent and local time. The archive covers all supported agents.
+2. AW sends selected browser data to the gateway, assembles a private temporary `.tar.gz` file and reports progress. The download is single-use. An unclaimed archive expires two minutes after it becomes ready.
+3. Extract into a new private directory. Check `manifest.json` for the creation time, file sizes and skipped paths. Follow the included English `RESTORE.md` for the exact files present. Preserve the destination before replacing data.
+4. Restore the host files with AW and relevant CLI services stopped. Keep original IDs and paths where possible. After restarting, import `browser.json` through **Restore browser data** at the destination address and refresh.
+5. Verify a conversation, a note, a PR link, a tag and a lesson. Check the original CLI if a conversation is missing.
 
-The selected group receives a snapshot and live updates through its own authenticated WebSocket. Earlier messages load on demand. Only finished replies advance a member's native session cursor. Interrupted turns stay paused until the user continues or stops them. Deleting a group clears its Workbench records and leaves native CLI histories in place.
-
-### Diff Snapshot
-
-Stored view of changed files and patch text for a session.
-
-### Session Snapshot
-
-Named restore point with:
-
-- label,
-- optional description,
-- timestamp,
-- patch path/content metadata.
-
-### Delivery Entry
-
-Derived from session action events:
-
-- add,
-- commit,
-- push,
-- draft PR,
-- compare URL fallback,
-- branch,
-- commit sha,
-- remote,
-- status.
-
-## Branch Semantics
-
-Each implementation session owns one real branch checked out in one isolated Workbench worktree.
-
-Delivery operates on the session worktree branch. Apply Patch is an advanced fallback for moving reviewed changes into another branch.
-
-## File Uploads
-
-Clipboard images are saved under Workbench-controlled upload storage and inserted into prompts as file references.
-
-## Reliability
-
-Storage should preserve enough state to recover after restart:
-
-- projects,
-- sessions,
-- events,
-- diffs,
-- snapshots,
-- delivery history.
-
-Queued active process state is runtime state and should not unexpectedly continue after a deliberate stop/remove.
+**The archive is unencrypted.** Dedicated credentials, project directories and running processes are excluded. Prompts, transcripts, commands, notes, cached responses and captures may still contain private information. See [security](security.md) and [backup tests](implementation_plan.md).

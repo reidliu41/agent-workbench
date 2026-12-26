@@ -1,175 +1,92 @@
 # Architecture
 
-## Overview
+Agent Workbench (AW) runs on the machine that owns the projects and the CLI profiles. A browser on that machine or another device controls the same session host. The desktop page and the mobile page share the gateway, native sessions and Workbench catalog.
 
-Agent Workbench is a local web application.
+**Start here** · [Product workflows](product.md) · [Session lifecycle](session_native_direction.md) · [Storage and recovery](data_model.md) · [Security](security.md)
 
-```text
-Browser UI
-  React + Vite
-  |
-  | HTTP + WebSocket
-  |
-Local Node Gateway
-  Fastify
-  |
-  +-- Workbench Orchestrator
-  +-- Agent adapters
-  +-- PTY terminals
-  +-- Git client
-  +-- Storage
-  +-- Event bus
-  |
-Local machine
-  git repositories
-  isolated worktrees
-  Gemini CLI / Codex CLI / Claude Code / Qwen Code / GitHub Copilot CLI
+## Runtime
+
+```mermaid
+flowchart TB
+    Web["Browser (desktop or mobile)"] -->|HTTP and WebSocket| Gateway
+    Web -->|optional HTTPS| Relay["LAN proxy or private mobile gateway"]
+    Relay --> Gateway
+    subgraph Host["Workbench machine"]
+      Gateway["Fastify routes and WebSocket handlers"] --> HostState["Session host"]
+      Gateway --> PR["Public PR reader and local cache"]
+      Gateway --> Files["Notes, Skills, Capture and Backup"]
+      HostState --> Core["Orchestrator and catalog"]
+      HostState --> Term["TerminalManager and Shell layouts"]
+      HostState --> Activity["Activity center"]
+      Core --> Catalog["Native CLI catalogs"]
+      Core --> Mix["Mix queue and member processes"]
+      Term --> PTY["Agent CLI and Shell PTYs"]
+      PTY --> CWD["Selected working directories"]
+    end
+    PR -->|anonymous GET| GitHub["GitHub REST API"]
 ```
 
-The browser never directly reads local files or spawns local processes. All privileged actions go through the local gateway.
+The boxes show ownership. In the managed service the router and session host live in **one Node.js process**. The CLI programs, shells and optional network gateways run separately. Browser access to the gateway carries the privileges of the account running AW. See [access boundaries](security.md) before enabling remote access.
 
-## Monorepo
+## What happens when you open a session
 
-```text
-agent-workbench/
-  apps/
-    cli/
-    server/
-    web/
-  packages/
-    adapters/
-    core/
-    protocol/
-  docs/
-  scripts/
-```
+1. **List.** The browser requests `GET /api/native-sessions` for one backend. `WorkbenchOrchestrator.listNativeSessions` combines native metadata with AW names, pins, launch settings and task associations. Projects can combine several catalogs by working directory. Listing sessions leaves interactive terminals unopened.
+2. **Open.** `POST /api/native-sessions/open` resolves a saved session or creates one. The orchestrator finds or creates the directory's project record and a task binding. For a native session, `workspaceKind` is `native` and `worktreePath` holds the actual directory. Two sessions in that directory share filesystem changes. No branch is created.
+3. **Attach.** The web terminal sends `terminal.open` with the AW task ID over `/ws`. `TerminalManager` reuses a live handle or resolves launch arguments, working directory and environment, then starts the selected executable with `node-pty`.
+4. **Interact.** The browser renders xterm.js and sends input and size changes. The host maintains a headless terminal so a returning viewer can receive a screen snapshot and then live output. A Shell pane has its own PTY. Another view of the same Agent CLI shares its input and output.
+5. **Observe.** Working and waiting transitions feed the activity channel. A badge subscriber receives counts. Opening the activity panel requests entries. Closing a pane detaches that view. Stopping the process, deleting a native conversation and closing a view have [different effects](session_native_direction.md).
 
-## apps/cli
+Mix takes a separate path after folder selection. A room owns a speaker queue, message history and member CLI session IDs. The browser subscribes to the room and each speaking turn runs a CLI command. See [agent integrations](adapters.md).
 
-Responsibilities:
+## Interfaces
 
-- parse CLI arguments,
-- start the local server,
-- print tokenized URLs,
-- run doctor checks.
+The table lists representative routes implemented in `apps/server/src`. The shared message definitions live in `packages/protocol/src`.
 
-Important commands:
+| Surface | Transport | Responsibility |
+| --- | --- | --- |
+| Browser and capabilities | `/`, `/mobile/`, `/api/health`, `/api/runtime/config` | Serve the web build and report feature availability and configuration. |
+| Sessions and organization | `/api/native-sessions`, `/api/session-board`, `/api/session-graph`, `/api/handoffs` | Discover sessions, apply metadata changes and track handoff delivery. |
+| Agent CLI and Shell | `/ws`, `/api/sessions/:id/shell/layout`, `/api/sessions/:id/shell/selection` | Stream terminal data, manage the layout and check a command's destination. |
+| Activity and approvals | `/ws?activity=1`, `/api/activity`, `/ws/voice` | Send activity metadata, update read and mute state, and handle eligible Codex decisions. |
+| Mix | `/api/mix/:id`, `/ws/mix/:id` | Read and update rooms, then follow replies. |
+| Side Chat and Study | `/ws/side-chat/:id`, `/api/sessions/:id/learn/:requestId`, `/api/sessions/:id/study-note` | Sample a Codex thread, match a lesson reply or read and save a Markdown note. |
+| Pull requests | `/api/pr/list`, `/api/pr/detail`, `/api/pr/review-status`, `/api/pr/tags`, `/api/pr/link` | Read public PR data and maintain local tags and links. |
+| Media and export | `/api/captures`, `/api/backups/:agent` | Manage the gallery and build private archives on demand. |
 
-```bash
-npm run serve -- --host 127.0.0.1 --port 3030
-npm run doctor
-```
+## Loading a pull request
 
-## apps/server
+1. **Find a PR.** `GET /api/pr/list` returns rows for the current page. A number or URL uses `GET /api/pr/lookup` to find a row without marking it viewed. Title search, personal tags and viewing history use local SQLite data.
+2. **Fill in review decisions.** The browser can show titles before requesting `GET /api/pr/review-status` for up to 100 numbers. The gateway checks three review filters against GitHub when the request budget allows. Missing, conflicting or stale matches leave the decision unknown.
+3. **Open the overview.** `GET /api/pr/detail` with `live=1` checks the overview and records the visit. Opening Files, Comments, Commits or CI requests just the sections for that tab. If the revision changed, refresh the overview before loading those sections.
+4. **Link a session.** `POST /api/pr/link` associates a repository and PR number with a backend and native session ID in AW. This operation leaves the checkout and the remote PR unchanged.
 
-Fastify gateway.
+`apps/server/src/pullRequests.ts` shares concurrent reads for the same cache key and reuses saved responses when GitHub returns HTTP 304. CI can change even when the head commit stays the same, so its results have their own cache entry. The [PR database](data_model.md#additional-files) also holds personal tags and links.
 
-Responsibilities:
+## Restart boundaries
 
-- token auth,
-- origin checks,
-- HTTP APIs,
-- WebSocket event streams,
-- project directory browsing,
-- session terminal sockets,
-- project shell sockets,
-- static web asset serving.
+`apps/cli/src/managedGateway.ts` creates the session host once. A managed restart prepares a candidate router against that host, checks it with an authenticated configuration request and switches new traffic only after the check succeeds. Existing WebSockets keep their handlers. Retired routers finish outstanding HTTP responses.
 
-## apps/web
+| Operation | What changes | What survives |
+| --- | --- | --- |
+| Reload a browser tab | Frontend code and connections | Running PTYs, saved browser preferences and host data. Unsaved UI state can disappear. |
+| `aw restart` | Managed HTTP routes and handlers for new sockets | Existing connections, terminal processes and buffers, Shell layouts, activity state and Mix workers. |
+| `aw restart --cold` | Replaces the managed session host and router | Saved AW and native data. Live terminals and in-memory layouts end. |
+| Stop a foreground `aw serve` | Ends that independent process | Saved data. Managed service commands target a different instance. |
 
-React UI.
+Changes inside the host, including terminal process management, need a new host to take full effect. A new router must tolerate a retained host from an earlier build. For example, Backup reads saved activity from disk when the host lacks the in-memory snapshot callback. A running pre-reload service needs one planned cold restart to adopt the managed host.
 
-Responsibilities:
+## Code map
 
-- project and session management,
-- Session Overview dashboard,
-- Changes workspace,
-- snapshot UI,
-- Delivery UI,
-- Diagnostics UI,
-- native agent terminal attach,
-- voice input,
-- clipboard image upload.
+| Location | Start here |
+| --- | --- |
+| `apps/cli/src` | `index.ts` dispatches commands. `service.ts` controls the systemd user service. `managedGateway.ts` implements reloads. |
+| `apps/server/src` | `index.ts` defines `createSessionHost`, `prepareGateway` and `TerminalManager`. Feature modules register routes or integrate with the host. |
+| `apps/web/src` | `main.tsx` coordinates catalogs and views. `NativeTerminalWorkspace.tsx` owns the interactive session pane. Large views load on demand. |
+| `packages/core/src` | `orchestrator/` binds tasks to sessions. `integrations/` reads native state. `mix/` owns discussions. `storage/` owns the catalog, captures and exports. |
+| `packages/protocol/src` | Shared types and update rules for boards, graphs, handoffs, terminals, approvals and feature data. |
+| `packages/adapters/src` | Backend registrations and earlier structured task runners. Native terminal launch is handled in the server. |
+| `apps/cli/mobile` | Optional Go gateway for private remote access. |
 
-## packages/protocol
+The separate project/task routes still contain the earlier worktree, diff, snapshot and delivery workflows. The current Projects view groups native sessions. The PR view reads public pull requests and links them to sessions. Neither view automatically stages or publishes changes.
 
-Shared TypeScript types for frontend and backend:
-
-- Project,
-- Task,
-- AgentEvent,
-- DiffSnapshot,
-- SessionSnapshot,
-- Delivery responses,
-- Branch responses,
-- API request/response types.
-
-The UI depends on protocol types. It must not depend on Gemini internals.
-
-## packages/core
-
-Core orchestration:
-
-- create projects,
-- create sessions,
-- create isolated worktrees,
-- manage tasks,
-- normalize events,
-- collect diffs,
-- apply patch fallback,
-- manage snapshots,
-- manage delivery,
-- run git commands.
-
-## packages/adapters
-
-Agent backend adapters:
-
-- Gemini ACP backend,
-- one-shot Gemini fallback,
-- native Gemini terminal,
-- native Codex terminal,
-- native Claude Code terminal,
-- native Qwen Code terminal,
-- native GitHub Copilot CLI terminal,
-- generic PTY backend.
-
-The adapter boundary is intentionally capability-based so future agents can be added without rewriting the UI.
-
-## Worktree Flow
-
-1. User creates a session.
-2. User chooses a session branch.
-3. Workbench creates or reuses that real branch.
-4. Workbench checks the branch out in a dedicated isolated session worktree.
-5. Agent works in the isolated worktree.
-6. User reviews changes.
-7. User delivers the session branch through add/commit/push/draft PR.
-
-## Delivery Flow
-
-Delivery operates on the isolated session worktree branch:
-
-```text
-session worktree branch
-  |
-  +-- add selected files
-  +-- commit
-  +-- push
-  +-- draft PR
-```
-
-Draft PR can run the whole chain automatically.
-
-## Terminal Flow
-
-There are two different terminal concepts:
-
-- Agent Terminal: native Gemini, Codex, Claude, Qwen, or Copilot CLI session attached to the selected Workbench session.
-- Project shell: manual shell in the selected session worktree for tests, git inspection, and operator fixes.
-
-They are intentionally separate.
-
-The Agent Terminal can also be split: input stays in the right terminal panel, while a read-only transcript projection appears in the center workspace.
-
-The projection is rendered from xterm buffer cells rather than plain text. This lets Workbench preserve terminal colors and basic styling while filtering prompt/footer/status chrome. Projection zoom is independent from the real terminal.
+[UI behavior](design.md) · [Technology and configuration](tech_stack.md) · [Development and checks](implementation_plan.md)

@@ -1,61 +1,26 @@
-# Gemini CLI Support
+# Gemini and earlier task workflows
 
-## Goal
+**Compatibility note.** This page keeps the original documentation address for maintainers of existing installations. The current Sessions picker exposes Codex CLI, Claude Code, OpenCode and Mix. See [agent integrations](adapters.md) for the supported paths in that interface.
 
-Gemini CLI is the first complete backend for Agent Workbench.
+## What remains in the repository
 
-The goal is not to replace the terminal. The goal is to keep Gemini CLI useful while adding a web dashboard, multi-session management, review, snapshots, and delivery.
+| Component | Role |
+| --- | --- |
+| `packages/adapters/src/gemini/geminiAcpBackend.ts` | Structured task execution via the Gemini Agent Client Protocol integration. |
+| `packages/adapters/src/gemini/geminiBackend.ts` | The earlier command-based Gemini runner. |
+| `packages/core/src/integrations/geminiSessions.ts` | Profile and project session handling for the earlier integration. |
+| `apps/server/src/index.ts` | Backend registration, diagnostics, project session import and earlier task routes. |
+| `packages/core/src/orchestrator/workbenchOrchestrator.ts` | Project/task execution, worktree management, events, diffs, snapshots and delivery. |
 
-## Supported Today
+Gemini, Qwen and GitHub Copilot checks can appear in `aw doctor` because the command probes registered integrations. Settings filters the visible agent list. A successful executable check does not add an entry to the picker or verify a logged-in conversation.
 
-- Gemini ACP backend through `gemini --acp`.
-- Native Gemini terminal attach.
-- Gemini session creation from Workbench.
-- Gemini session import/resume from existing project sessions.
-- Linked native Gemini session IDs.
-- Gemini auth/settings reuse through the installed CLI.
-- WebSocket terminal input/output.
-- Voice input when browser permissions allow it.
-- Clipboard screenshot upload and inserted image path prompts.
-- Worktree isolation per session.
-- Review and diff around Gemini edits.
+## Reading older instructions
 
-## Native Terminal Coverage
+- Older guides start from a registered repository and a task branch. Current **New session** uses a chosen directory. The native workflow also works outside Git repositories.
+- A historical `worktreePath` can point to a managed checkout. For current native sessions it stores the actual working directory. Check `workspaceKind` before making assumptions about a task.
+- The old Changes, Snapshots and Delivery surfaces described a branch-based review flow. The current **PR** workspace reads public GitHub data and stores tags, review markers and links locally. It cannot publish the branch.
+- Earlier split documentation described a read-only projection. Today's desktop session splits open interactive conversations. Shell has a separate layout and processes.
 
-Slash commands and native Gemini CLI UX are primarily preserved through terminal attach.
+Keep legacy profiles, repositories and working trees when migrating. The current Settings backup covers the [documented agent files](data_model.md#native-profiles) and selected AW artifacts. Preserve other CLI profiles and project contents separately.
 
-Workbench should not reimplement every Gemini slash command if the real terminal already supports it.
-
-## Workbench-Native Coverage
-
-Workbench provides native controls for:
-
-- session management,
-- project management,
-- branch selection,
-- diff review,
-- file editing,
-- snapshots,
-- apply patch fallback,
-- delivery,
-- diagnostics.
-
-## Known Gaps
-
-- Not every Gemini CLI slash command has a separate web-native command.
-- Full Gemini settings UI is not complete.
-- ACP behavior depends on Gemini CLI's exposed protocol support.
-- Terminal resume is tied to Gemini's native session behavior.
-- Browser voice input requires a secure context or browser permission support.
-
-## Product Rule
-
-If Gemini CLI already does something well, Workbench should attach to it or surface it, not clone it poorly.
-
-If Workbench adds value, it should be in:
-
-- multi-session operation,
-- review,
-- safety,
-- delivery,
-- dashboard visibility.
+Use `npm run smoke` for earlier backend and queue checks. Validate modern native behavior with the [feature-specific tests](implementation_plan.md).
