@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { constants } from "node:fs";
-import { mkdir, mkdtemp, open, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { WebSocket } from "ws";
 import Fastify from "fastify";
 import { EventBus, GitClient, LocalStore, WorkbenchOrchestrator, extractToken, mapSessionFileOpenError, readFilePrefix, redactGitCredentials, sanitizePathSegment, sanitizedChildEnv, stripWorkbenchToken, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, HermesTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
-import { createWorkbenchServer, isAllInterfaces, normalizeApiError, redactTokenFromUrl, rejectSocket, TerminalManager, workbenchLoggerOptions } from "@agent-workbench/server";
+import { createWorkbenchServer, formatSocketError, isAllInterfaces, normalizeApiError, redactTokenFromUrl, rejectSocket, SERVER_VERSION, TerminalManager, workbenchLoggerOptions } from "@agent-workbench/server";
 
 const execFileAsync = promisify(execFile);
 
@@ -807,11 +807,15 @@ async function main() {
       assert(!res.body.includes("root:x:0:0"), `traversal leaked /etc/passwd on ${traversalPath}`);
     }
 
-    // 4b. Unauthenticated /api/health omits storagePath & sets security headers
+    // 4b. Unauthenticated /api/health omits storagePath, reports actual package version & sets security headers
+    const rootManifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
     const health = await rawRequest(port, "/api/health");
     assert.equal(health.status, 200);
     const healthJson = JSON.parse(health.body);
     assert.equal(healthJson.ok, true);
+    assert.equal(SERVER_VERSION, rootManifest.version, "SERVER_VERSION must match root package.json version");
+    assert.equal(healthJson.version, rootManifest.version, "/api/health version must match package.json");
+    assert.notEqual(healthJson.version, "0.1.0", "/api/health must not report hardcoded 0.1.0");
     assert.equal("storagePath" in healthJson, false, "/api/health must not disclose host storagePath");
     assert.equal(health.headers["x-content-type-options"], "nosniff");
     assert.equal(health.headers["x-frame-options"], "DENY");
@@ -942,6 +946,59 @@ async function main() {
       });
       assert.equal(strictNativeOpen.status, 400, "board UUID support must not relax native OpenCode resume validation");
       assert.equal((await strictNativeOpen.json()).code, "INVALID_AGENT_SESSION_ID");
+
+      // Invalid /api/native-sessions/open inputs must return HTTP 400 (never 500 or silently coerce).
+      for (const [payload, expectedMessage] of [
+        [{ backendId: "codex", cwd: 123 }, "Invalid cwd."],
+        [{ backendId: "codex", cwd: null }, "Invalid cwd."],
+        [{ backendId: "codex", sessionId: 123 }, "Invalid sessionId."],
+        [{ backendId: "codex", taskId: 123 }, "Invalid taskId."],
+        [{ backendId: "codex", createCwd: "true" }, "Invalid session folder creation flag."],
+        [{ backendId: "codex", createCwd: 1 }, "Invalid session folder creation flag."],
+        [{ backendId: "codex", extraProperty: true }, undefined],
+      ]) {
+        const res = await fetch(`http://127.0.0.1:${port}/api/native-sessions/open`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: JSON.stringify(payload),
+        });
+        assert.equal(res.status, 400, `expected 400 for ${JSON.stringify(payload)}, got ${res.status}`);
+        const body = await res.json();
+        assert.equal(body.code, "BAD_REQUEST");
+        if (expectedMessage) assert.equal(body.message, expectedMessage);
+      }
+
+      // Legacy mutation routes must reject unknown properties (400) and oversized bodies (413).
+      for (const [method, route, payload] of [
+        ["POST", "/api/sessions", { projectId: "missing-project", extra: 1 }],
+        ["PATCH", "/api/sessions/missing", { title: "ok", extra: 1 }],
+        ["POST", "/api/sessions/missing/messages", { prompt: "hi", extra: 1 }],
+        ["POST", "/api/sessions/missing/mode", { modeId: "default", extra: 1 }],
+        ["PUT", "/api/sessions/missing/files", { path: "a.txt", content: "hi", extra: 1 }],
+        ["POST", "/api/sessions/missing/directories", { path: "sub", extra: 1 }],
+        ["POST", "/api/sessions/missing/delivery/commit", { message: "msg", extra: 1 }],
+        ["POST", "/api/sessions/missing/push", { remote: "origin", extra: 1 }],
+        ["POST", "/api/sessions/missing/pr", { title: "t", extra: 1 }],
+      ]) {
+        const res = await fetch(`http://127.0.0.1:${port}${route}`, {
+          method,
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: JSON.stringify(payload),
+        });
+        assert.equal(res.status, 400, `${method} ${route} must reject unknown fields`);
+        assert.equal((await res.json()).code, "BAD_REQUEST");
+      }
+      const modeTooLarge = await fetch(`http://127.0.0.1:${port}/api/sessions/missing/mode`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ modeId: "x".repeat(8192) }),
+      });
+      assert.equal(modeTooLarge.status, 413, "oversized /mode body must be rejected with 413");
+      const emptyPush = await fetch(`http://127.0.0.1:${port}/api/sessions/missing/push`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(emptyPush.status, 404, "bodyless POST /push must still pass schema validation");
     } finally {
       for (const [key, value] of Object.entries(boardEnvironment)) {
         if (value === undefined) delete process.env[key];
@@ -1120,6 +1177,101 @@ async function main() {
     });
     assert.equal(wsOversized.upgradeExtensions, undefined, "perMessageDeflate must not be negotiated");
     assert.equal(wsOversized.code, 1009, `expected 1009 for oversized WS frame, got ${wsOversized.code}`);
+
+    // WebSocket error redaction: never leak internal filesystem paths or stack traces over WS.
+    assert.equal(
+      formatSocketError(new Error("ENOENT: no such file or directory, open '/home/secret/.env'\n    at Object.openSync (/app/server/index.ts:10:2)")),
+      "Internal server error",
+    );
+    const redactedNotFound = formatSocketError(new Error("Config '/home/secret/private/key.pem' not found\n    at load (/workspace/src/index.ts:42:5)"));
+    assert(!redactedNotFound.includes("/home/secret"), `WS error leaked POSIX path: ${redactedNotFound}`);
+    assert(!redactedNotFound.includes("at load"), `WS error leaked stack frame: ${redactedNotFound}`);
+    assert.equal(
+      formatSocketError(new Error("Permission denied: C:\\Users\\alice\\.ssh\\id_rsa")),
+      "Permission denied: [REDACTED_PATH]",
+    );
+    assert.equal(
+      formatSocketError(Object.assign(new Error("Permission denied: /secret"), { statusCode: 403 })),
+      "Permission denied: [REDACTED_PATH]",
+    );
+    assert.equal(
+      formatSocketError(Object.assign(new Error("Invalid cwd=/host/private/repo"), { statusCode: 400 })),
+      "Invalid cwd=[REDACTED_PATH]",
+    );
+    assert.equal(
+      formatSocketError(Object.assign(new Error("Blocked \\\\fileserver\\share\\secret.txt and file:///etc/passwd"), { statusCode: 400 })),
+      "Blocked [REDACTED_PATH] and [REDACTED_PATH]",
+    );
+    assert.equal(formatSocketError(new Error("Task not found.")), "Task not found.");
+    assert.equal(
+      formatSocketError(Object.assign(new Error("Invalid agentSessionId."), { statusCode: 400, code: "INVALID_AGENT_SESSION_ID" })),
+      "Invalid agentSessionId.",
+    );
+
+    const secretWsDir = join(tempDir, "ws-internal-secret-dir-sentinel");
+    const brokenWsProjectId = "44000000-0000-4000-8000-000000000000";
+    const brokenWsTaskId = "44000000-0000-4000-8000-000000000001";
+    await store.upsertProject({
+      id: brokenWsProjectId,
+      name: "ws-redaction-probe",
+      path: secretWsDir,
+      defaultBranch: "main",
+      createdAt: boardNow,
+      updatedAt: boardNow,
+    });
+    await store.upsertTask({
+      id: brokenWsTaskId,
+      projectId: brokenWsProjectId,
+      backendId: "codex",
+      title: "WS error redaction probe",
+      prompt: "",
+      status: "created",
+      workspaceKind: "native",
+      worktreePath: secretWsDir,
+      createdAt: boardNow,
+      updatedAt: boardNow,
+    });
+    const wsErrorMessages = await new Promise((resolveWs, rejectWs) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+      const requests = [
+        { type: "approval.respond", taskId: brokenWsTaskId, approvalId: "a1", decision: "deny" },
+        { type: "terminal.open", taskId: brokenWsTaskId },
+        { type: "terminal.restart", taskId: brokenWsTaskId },
+      ];
+      const errors = [];
+      const timer = setTimeout(() => {
+        socket.terminate();
+        rejectWs(new Error(`Timed out waiting for WS error frames (got ${errors.length}: ${JSON.stringify(errors)})`));
+      }, 8000);
+      socket.on("open", () => {
+        socket.send(JSON.stringify(requests[0]));
+      });
+      socket.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type === "error") {
+          errors.push(msg.error);
+          if (errors.length < requests.length) {
+            socket.send(JSON.stringify(requests[errors.length]));
+          } else {
+            clearTimeout(timer);
+            socket.close();
+            resolveWs(errors);
+          }
+        }
+      });
+      socket.on("error", (err) => {
+        clearTimeout(timer);
+        rejectWs(err);
+      });
+    });
+    assert.equal(wsErrorMessages.length, 3);
+    for (const msg of wsErrorMessages) {
+      assert.equal(typeof msg, "string");
+      assert.equal(msg, "Internal server error", `expected redacted WS error, got ${JSON.stringify(msg)}`);
+      assert(!msg.includes(secretWsDir), `WS error leaked internal path: ${msg}`);
+      assert(!msg.includes(tempDir), `WS error leaked tempDir: ${msg}`);
+      assert(!msg.includes("does not support approvals"), `WS error leaked internal backend detail: ${msg}`);
+    }
 
     // 4f. Session file symlink escape & sandboxed raw file CSP
     await writeFile(join(repoDir, "preview.html"), "<script>alert(1)</script>", "utf8");

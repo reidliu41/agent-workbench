@@ -133,14 +133,14 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function networkErrorMessage(error: unknown): string {
+export function networkErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return [
-    "Cannot reach the Agent Workbench server.",
+    "Cannot reach the Mad Fleet View server.",
     "",
-    "The web page is loaded, but the API request failed before the server responded. If you are using SSH port forwarding, this usually means the Workbench process stopped or the forwarded port is pointing at the wrong host/port.",
+    "The web page is loaded, but the API request failed before the server responded. If you are using SSH port forwarding, this usually means the Mad Fleet View server process stopped or the forwarded port is pointing at the wrong host/port.",
     "",
-    "Restart with `npm run serve -- --host 0.0.0.0 --port 3031`, then reload this page.",
+    "Restart with `npm run serve -- --host 127.0.0.1 --port 3031`, then reload this page.",
     message ? `Browser error: ${message}` : undefined,
   ]
     .filter(Boolean)

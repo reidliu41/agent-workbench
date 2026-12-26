@@ -4,8 +4,11 @@ import type {
   SystemDoctorResponse,
 } from "@agent-workbench/protocol";
 import { fireEvent, render, screen } from "@testing-library/react";
+import type React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { networkErrorMessage } from "../App";
 import { apiFetch, getToken, isAuthError, stripTokenFromUrl } from "../auth";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { parseRichMessage, RichMessage } from "../components/RichMessage";
 import { SessionNotesPanel } from "../components/SessionNotesPanel";
 import { SettingsWorkspace } from "../features/settings/SettingsWorkspace";
@@ -239,5 +242,63 @@ describe("browser authentication", () => {
     expect(isAuthError({ statusCode: 403 })).toBe(true);
     expect(isAuthError({ status: 500 })).toBe(false);
     expect(isAuthError(null)).toBe(false);
+  });
+});
+
+describe("networkErrorMessage", () => {
+  it("guides users to Mad Fleet View on loopback instead of 0.0.0.0", () => {
+    const message = networkErrorMessage(new Error("Failed to fetch"));
+    expect(message).toContain("Cannot reach the Mad Fleet View server.");
+    expect(message).not.toContain("Agent Workbench");
+    expect(message).toContain("npm run serve -- --host 127.0.0.1 --port 3031");
+    expect(message).not.toContain("0.0.0.0");
+    expect(message).toContain("Browser error: Failed to fetch");
+  });
+});
+
+function FlakyView({ state }: { state: { shouldThrow: boolean } }): React.JSX.Element {
+  if (state.shouldThrow) {
+    throw new Error("Simulated render failure at /host/private/secret.txt");
+  }
+  return <div>Recovered workspace</div>;
+}
+
+describe("ErrorBoundary", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders a recoverable, privacy-safe fallback UI when a child throws during render", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const state = { shouldThrow: true };
+    const onReset = vi.fn(() => {
+      state.shouldThrow = false;
+    });
+    const onReload = vi.fn();
+
+    const { container } = render(
+      <ErrorBoundary onReload={onReload} onReset={onReset}>
+        <FlakyView state={state} />
+      </ErrorBoundary>,
+    );
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Something went wrong" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/\/host\/private\/secret\.txt/)).not.toBeInTheDocument();
+    const boundaryLogs = errorLog.mock.calls.filter((args) =>
+      String(args[0] ?? "").startsWith("Mad Fleet View UI error"),
+    );
+    expect(boundaryLogs).toHaveLength(1);
+    expect(boundaryLogs[0]?.join(" ")).not.toContain("/host/private/secret.txt");
+    await expectNoA11yViolations(container);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload page" }));
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Recovered workspace")).toBeInTheDocument();
   });
 });

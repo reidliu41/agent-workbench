@@ -2,7 +2,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import websocket from "@fastify/websocket";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants, createReadStream } from "node:fs";
+import { constants, createReadStream, existsSync, readFileSync } from "node:fs";
 import { access, open, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { createRequire as createModuleRequire } from "node:module";
 import { homedir, networkInterfaces } from "node:os";
@@ -98,6 +98,64 @@ import type {
   UploadSessionImageResponse,
 } from "@agent-workbench/protocol";
 export { readStudyNote, writeStudyNote } from "./studyNotes.js";
+
+function resolveServerVersion(): string {
+  let current = dirname(fileURLToPath(import.meta.url));
+  let fallbackVersion: string | undefined;
+  for (let depth = 0; depth < 8; depth += 1) {
+    const packagePath = join(current, "package.json");
+    if (existsSync(packagePath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(packagePath, "utf8")) as { name?: unknown; version?: unknown };
+        if (parsed.name === "@agent-workbench/cli" && typeof parsed.version === "string" && parsed.version.trim()) {
+          return parsed.version.trim();
+        }
+        if (parsed.name === "@agent-workbench/server" && typeof parsed.version === "string" && parsed.version.trim()) {
+          fallbackVersion ??= parsed.version.trim();
+        }
+      } catch {
+        // Continue walking up if a candidate manifest cannot be parsed.
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return fallbackVersion ?? "0.0.0";
+}
+
+export const SERVER_VERSION = resolveServerVersion();
+
+function badRequestError(message: string): Error & { statusCode: number; code: string } {
+  return Object.assign(new Error(message), { statusCode: 400, code: "BAD_REQUEST" });
+}
+
+function validateNativeSessionOpenInput(body: unknown): void {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw badRequestError("Missing required field: backendId");
+  }
+  const input = body as Record<string, unknown>;
+  if (typeof input.backendId !== "string" || !input.backendId.trim()) {
+    throw badRequestError("Missing required field: backendId");
+  }
+  if (input.cwd !== undefined && typeof input.cwd !== "string") {
+    throw badRequestError("Invalid cwd.");
+  }
+  if (input.sessionId !== undefined && typeof input.sessionId !== "string") {
+    throw badRequestError("Invalid sessionId.");
+  }
+  if (input.taskId !== undefined && typeof input.taskId !== "string") {
+    throw badRequestError("Invalid taskId.");
+  }
+  if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") {
+    throw badRequestError("Invalid session folder creation flag.");
+  }
+  if (input.profile !== undefined) {
+    validateHermesProfile(input.profile);
+  }
+}
 
 export interface ServerOptions {
   host?: string;
@@ -290,7 +348,7 @@ export async function prepareGateway(
 
   app.get("/api/health", async () => ({
     ok: true,
-    version: "0.1.0",
+    version: SERVER_VERSION,
     features: { nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, activityCenter: 1, shellCommands: 1, shellPanes: terminals.shellLayouts ? 1 : undefined, nativeOpenCode: 1, nativeHermes: 1, capture: 1, studyNotes: 1, backups: 1 },
   }));
 
@@ -882,20 +940,65 @@ export async function prepareGateway(
     return handoffs.moveBoard(input, () => orchestrator.moveSessionOnBoard(input));
   });
 
-  app.post("/api/native-sessions/open", async (request) => {
+  const brainstormParticipantSchema = {
+    type: "string",
+    enum: ["gemini", "codex", "claude", "qwen", "copilot", "hermes"],
+  };
+  const defaultEmptyObjectBody = async (request: FastifyRequest) => {
+    if (request.body === undefined) {
+      request.body = {};
+    }
+  };
+
+  app.post("/api/native-sessions/open", {
+    bodyLimit: 16 * 1024,
+    preValidation: async (request) => {
+      validateNativeSessionOpenInput(request.body);
+    },
+    schema: {
+      body: {
+        type: "object",
+        required: ["backendId"],
+        additionalProperties: false,
+        properties: {
+          backendId: boardBackendSchema,
+          cwd: { type: "string", maxLength: 4096 },
+          sessionId: { type: "string", maxLength: 512 },
+          taskId: { type: "string", maxLength: 512 },
+          createCwd: { type: "boolean" },
+          profile: { type: "string", maxLength: 128 },
+        },
+      },
+    },
+  }, async (request) => {
     const input = request.body as OpenNativeCliSessionRequest;
-    if (!input || typeof input.backendId !== "string") throw new Error("Missing required field: backendId");
-    if (input.cwd !== undefined && typeof input.cwd !== "string") throw new Error("Invalid cwd.");
-    if (input.sessionId !== undefined && typeof input.sessionId !== "string") throw new Error("Invalid sessionId.");
-    if (input.taskId !== undefined && typeof input.taskId !== "string") throw new Error("Invalid taskId.");
-    if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") throw new Error("Invalid session folder creation flag.");
-    if (input.profile !== undefined) validateHermesProfile(input.profile);
+    validateNativeSessionOpenInput(input);
     return orchestrator.openNativeSession(input);
   });
 
   app.get("/api/sessions/overview", async () => orchestrator.listSessionOverviews());
 
-  app.post("/api/sessions", async (request) => {
+  app.post("/api/sessions", {
+    bodyLimit: 32 * 1024,
+    schema: {
+      body: {
+        type: "object",
+        required: ["projectId"],
+        additionalProperties: false,
+        properties: {
+          projectId: { type: "string", minLength: 1, maxLength: 256 },
+          title: { type: "string", maxLength: 512 },
+          backendId: { type: "string", minLength: 1, maxLength: 64 },
+          baseBranch: { type: "string", maxLength: 256 },
+          brainstormParticipants: { type: "array", maxItems: 16, items: brainstormParticipantSchema },
+          brainstormTopic: { type: "string", maxLength: 4096 },
+          workingBranch: { type: "string", maxLength: 256 },
+          modeId: { type: "string", maxLength: 128 },
+          agentSessionId: { type: "string", maxLength: 512 },
+        },
+      },
+    },
+  }, async (request) => {
     const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<CreateSessionRequest>;
     if (!body.projectId || typeof body.projectId !== "string") {
       throw new Error("Missing required field: projectId");
@@ -914,7 +1017,20 @@ export async function prepareGateway(
     });
   });
 
-  app.patch("/api/sessions/:id", async (request) => {
+  app.patch("/api/sessions/:id", {
+    bodyLimit: 256 * 1024,
+    schema: {
+      body: {
+        type: "object",
+        minProperties: 1,
+        additionalProperties: false,
+        properties: {
+          notes: { type: "string", maxLength: 200_000 },
+          title: { type: "string", maxLength: 512 },
+        },
+      },
+    },
+  }, async (request) => {
     const params = request.params as { id: string };
     const body = (request.body ?? {}) as Partial<UpdateSessionRequest & RenameSessionRequest>;
     if (Object.prototype.hasOwnProperty.call(body, "notes")) {
@@ -929,7 +1045,20 @@ export async function prepareGateway(
     return orchestrator.renameSession(params.id, body.title);
   });
 
-  app.post("/api/sessions/:id/messages", async (request) => {
+  app.post("/api/sessions/:id/messages", {
+    bodyLimit: 256 * 1024,
+    schema: {
+      body: {
+        type: "object",
+        required: ["prompt"],
+        additionalProperties: false,
+        properties: {
+          prompt: { type: "string", minLength: 1, maxLength: 200_000 },
+          brainstormParticipants: { type: "array", maxItems: 16, items: brainstormParticipantSchema },
+        },
+      },
+    },
+  }, async (request) => {
     const params = request.params as { id: string };
     const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<SendSessionMessageRequest>;
     if (!body.prompt || typeof body.prompt !== "string") {
@@ -940,7 +1069,19 @@ export async function prepareGateway(
     });
   });
 
-  app.post("/api/sessions/:id/mode", async (request) => {
+  app.post("/api/sessions/:id/mode", {
+    bodyLimit: 4096,
+    schema: {
+      body: {
+        type: "object",
+        required: ["modeId"],
+        additionalProperties: false,
+        properties: {
+          modeId: { type: "string", minLength: 1, maxLength: 128 },
+        },
+      },
+    },
+  }, async (request) => {
     const params = request.params as { id: string };
     const body = (request.body && typeof request.body === "object" && !Array.isArray(request.body) ? request.body : {}) as Partial<SetSessionModeRequest>;
     if (!body.modeId || typeof body.modeId !== "string") {
@@ -1025,7 +1166,20 @@ export async function prepareGateway(
     return orchestrator.listSessionTree(params.id);
   });
 
-  app.put("/api/sessions/:id/files", async (request): Promise<SessionFileContentResponse> => {
+  app.put("/api/sessions/:id/files", {
+    bodyLimit: 6 * 1024 * 1024,
+    schema: {
+      body: {
+        type: "object",
+        required: ["path", "content"],
+        additionalProperties: false,
+        properties: {
+          path: { type: "string", minLength: 1, maxLength: 4096 },
+          content: { type: "string", maxLength: 5 * 1024 * 1024 },
+        },
+      },
+    },
+  }, async (request): Promise<SessionFileContentResponse> => {
     const params = request.params as { id: string };
     const body = (request.body ?? {}) as Partial<UpdateSessionFileRequest>;
     if (!body.path || typeof body.path !== "string") {
@@ -1040,7 +1194,19 @@ export async function prepareGateway(
     });
   });
 
-  app.post("/api/sessions/:id/directories", async (request): Promise<SessionTreeEntry> => {
+  app.post("/api/sessions/:id/directories", {
+    bodyLimit: 8192,
+    schema: {
+      body: {
+        type: "object",
+        required: ["path"],
+        additionalProperties: false,
+        properties: {
+          path: { type: "string", minLength: 1, maxLength: 4096 },
+        },
+      },
+    },
+  }, async (request): Promise<SessionTreeEntry> => {
     const params = request.params as { id: string };
     const body = (request.body ?? {}) as Partial<CreateSessionDirectoryRequest>;
     if (!body.path || typeof body.path !== "string") {
@@ -1128,7 +1294,19 @@ export async function prepareGateway(
     return orchestrator.addOriginalRepositoryChanges(params.id, { files });
   });
 
-  app.post("/api/sessions/:id/delivery/commit", async (request) => {
+  app.post("/api/sessions/:id/delivery/commit", {
+    bodyLimit: 64 * 1024,
+    schema: {
+      body: {
+        type: "object",
+        required: ["message"],
+        additionalProperties: false,
+        properties: {
+          message: { type: "string", minLength: 1, maxLength: 32 * 1024 },
+        },
+      },
+    },
+  }, async (request) => {
     const params = request.params as { id: string };
     const body = (request.body ?? {}) as Partial<CommitProjectRequest>;
     if (!body.message || typeof body.message !== "string") {
@@ -1177,7 +1355,20 @@ export async function prepareGateway(
     });
   });
 
-  app.post("/api/sessions/:id/push", async (request) => {
+  app.post("/api/sessions/:id/push", {
+    bodyLimit: 64 * 1024,
+    preValidation: defaultEmptyObjectBody,
+    schema: {
+      body: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          commitMessage: { type: "string", maxLength: 32 * 1024 },
+          remote: { type: "string", maxLength: 256 },
+        },
+      },
+    },
+  }, async (request) => {
     const params = request.params as { id: string };
     const body = (request.body ?? {}) as Partial<CreateBranchRequest>;
     return orchestrator.pushSessionBranch(params.id, {
@@ -1186,7 +1377,23 @@ export async function prepareGateway(
     });
   });
 
-  app.post("/api/sessions/:id/pr", async (request) => {
+  app.post("/api/sessions/:id/pr", {
+    bodyLimit: 160 * 1024,
+    preValidation: defaultEmptyObjectBody,
+    schema: {
+      body: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          body: { type: "string", maxLength: 100_000 },
+          commitMessage: { type: "string", maxLength: 32 * 1024 },
+          draft: { type: "boolean" },
+          remote: { type: "string", maxLength: 256 },
+          title: { type: "string", maxLength: 512 },
+        },
+      },
+    },
+  }, async (request) => {
     const params = request.params as { id: string };
     const body = (request.body ?? {}) as Partial<CreatePullRequestRequest>;
     return orchestrator.createPullRequest(params.id, {
@@ -1308,6 +1515,16 @@ export async function prepareGateway(
       connection.send(JSON.stringify(message));
     });
 
+    const sendSocketError = (error: unknown) => {
+      const normalized = normalizeApiError(error);
+      if (normalized.statusCode >= 500) {
+        request.log.error({ err: error }, "WebSocket operation failed");
+      }
+      if (connection.readyState === undefined || connection.readyState === 1) {
+        connection.send(JSON.stringify({ type: "error", error: formatNormalizedSocketError(normalized) }));
+      }
+    };
+
     connection.on("message", (raw: { toString(): string }) => {
       try {
         const message = JSON.parse(raw.toString()) as ClientMessage;
@@ -1320,27 +1537,21 @@ export async function prepareGateway(
           connection.send(JSON.stringify({ type: "subscribed", taskId: message.taskId }));
         }
         if (message.type === "approval.respond" && message.taskId && message.approvalId && message.decision) {
-          void orchestrator.respondToApproval(message.taskId, message.approvalId, message.decision).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          void orchestrator.respondToApproval(message.taskId, message.approvalId, message.decision).catch(sendSocketError);
         }
         if (message.type === "terminal.open" && message.taskId) {
           void terminals.open(message.taskId, connection, {
             command: message.command,
             cols: message.cols,
             rows: message.rows,
-          }).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          }).catch(sendSocketError);
         }
         if (message.type === "terminal.restart" && message.taskId) {
           void terminals.restart(message.taskId, connection, {
             command: message.command,
             cols: message.cols,
             rows: message.rows,
-          }).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          }).catch(sendSocketError);
         }
         if (message.type === "terminal.clear" && message.taskId) {
           terminals.clear(message.taskId);
@@ -1363,17 +1574,13 @@ export async function prepareGateway(
             startExited: message.startExited,
             cols: message.cols,
             rows: message.rows,
-          }, message.paneId).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          }, message.paneId).catch(sendSocketError);
         }
         if (message.type === "shell.restart" && message.taskId) {
           void terminals.restartProjectShell(message.taskId, connection, {
             cols: message.cols,
             rows: message.rows,
-          }, message.paneId).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          }, message.paneId).catch(sendSocketError);
         }
         if (message.type === "shell.clear" && message.taskId) {
           terminals.clearProjectShell(message.taskId, message.paneId);
@@ -1444,7 +1651,7 @@ interface WorkbenchApiError {
 }
 
 export function normalizeApiError(error: unknown): WorkbenchApiError {
-  const source = error as { code?: unknown; message?: unknown; statusCode?: unknown };
+  const source = (error && typeof error === "object" ? error : {}) as { code?: unknown; message?: unknown; statusCode?: unknown };
   const rawMessage = typeof source.message === "string" && source.message.trim() ? source.message : "Unexpected server error.";
   const code = typeof source.code === "string" ? source.code : undefined;
 
@@ -1458,6 +1665,10 @@ export function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
+  if (code === "FST_ERR_VALIDATION") {
+    return apiError(400, "BAD_REQUEST", simplifyServerError(rawMessage), "Check the request payload and try again.");
+  }
+
   if (
     typeof source.statusCode === "number" &&
     source.statusCode >= 400 &&
@@ -1467,31 +1678,31 @@ export function normalizeApiError(error: unknown): WorkbenchApiError {
   }
 
   if (rawMessage.startsWith("Missing required field:")) {
-    return apiError(400, "BAD_REQUEST", rawMessage, "Check the request payload and include the required field.");
+    return apiError(400, "BAD_REQUEST", simplifyServerError(rawMessage), "Check the request payload and include the required field.");
   }
   if (/\bgh\b/i.test(rawMessage) && (/not found/i.test(rawMessage) || rawMessage.includes("auth"))) {
-    return apiError(424, "GITHUB_CLI_UNAVAILABLE", rawMessage, "Install and authenticate `gh`, or use branch/push output to create the PR manually.");
+    return apiError(424, "GITHUB_CLI_UNAVAILABLE", simplifyServerError(rawMessage), "Install and authenticate `gh`, or use branch/push output to create the PR manually.");
   }
   if (rawMessage.includes("not found") || rawMessage.includes("Not found")) {
-    return apiError(404, "NOT_FOUND", rawMessage, "Refresh the page and verify the project or session still exists.");
+    return apiError(404, "NOT_FOUND", simplifyServerError(rawMessage), "Refresh the page and verify the project or session still exists.");
   }
   if (rawMessage.includes("already running")) {
-    return apiError(409, "SESSION_BUSY", rawMessage, "Wait for the current turn to finish, or stop it before sending another message.");
+    return apiError(409, "SESSION_BUSY", simplifyServerError(rawMessage), "Wait for the current turn to finish, or stop it before sending another message.");
   }
   if (rawMessage.includes("No session changes") || rawMessage.includes("No snapshot")) {
-    return apiError(409, "NO_ACTIONABLE_CHANGES", rawMessage, "Continue the session until it creates changes, or choose another session.");
+    return apiError(409, "NO_ACTIONABLE_CHANGES", simplifyServerError(rawMessage), "Continue the session until it creates changes, or choose another session.");
   }
   if (rawMessage.includes("local changes") || rawMessage.includes("conflict") || rawMessage.includes("Patch does not apply cleanly")) {
-    return apiError(409, "APPLY_CONFLICT", rawMessage, "Review the Apply panel. Use export patch, create branch, or force apply only when you understand the overwrite risk.");
+    return apiError(409, "APPLY_CONFLICT", simplifyServerError(rawMessage), "Review the Apply panel. Use export patch, create branch, or force apply only when you understand the overwrite risk.");
   }
   if (rawMessage.includes("Permission denied")) {
-    return apiError(403, "PERMISSION_DENIED", rawMessage, "Check filesystem ownership and repository permissions for the worktree and original repository.");
+    return apiError(403, "PERMISSION_DENIED", simplifyServerError(rawMessage), "Check filesystem ownership and repository permissions for the worktree and original repository.");
   }
   if (rawMessage.includes("Failed to initialize checkpointing") && rawMessage.includes("initial-branch")) {
     return apiError(500, "BACKEND_CHECKPOINT_FAILED", simplifyServerError(rawMessage), "Upgrade Git or restart Workbench with Gemini checkpointing disabled.");
   }
   if (/['"`]origin['"`]|\bremote origin\b|\borigin remotes?\b|\bNo such remote\b/i.test(rawMessage) || rawMessage.includes("push branch")) {
-    return apiError(409, "GIT_REMOTE_UNAVAILABLE", rawMessage, "Check the repository origin remote and push permissions.");
+    return apiError(409, "GIT_REMOTE_UNAVAILABLE", simplifyServerError(rawMessage), "Check the repository origin remote and push permissions.");
   }
 
   const explicitStatus = typeof source.statusCode === "number" && source.statusCode >= 400 ? source.statusCode : 500;
@@ -1501,6 +1712,24 @@ export function normalizeApiError(error: unknown): WorkbenchApiError {
     explicitStatus >= 500 ? "Internal server error" : simplifyServerError(rawMessage),
     explicitStatus >= 500 ? undefined : "Open diagnostics for the session and retry after checking the underlying command output.",
   );
+}
+
+export function formatSocketError(error: unknown): string {
+  return formatNormalizedSocketError(normalizeApiError(error));
+}
+
+function formatNormalizedSocketError(normalized: WorkbenchApiError): string {
+  if (normalized.statusCode >= 500) {
+    return "Internal server error";
+  }
+  const simplified = simplifyServerError(normalized.message);
+  const sanitized = simplified
+    .replace(/\bfile:\/\/[^\s'"`),;]+/gi, "[REDACTED_PATH]")
+    .replace(/\\\\[^\s'"`),;\\]+\\[^\s'"`),;]+/g, "[REDACTED_PATH]")
+    .replace(/\b[A-Za-z]:\\[^\s'"`),;]+/g, "[REDACTED_PATH]")
+    .replace(/(^|[\s'"`(=:])\/[^\s'"`),;]+/g, "$1[REDACTED_PATH]")
+    .replace(/\s+at\s+[^\r\n]+(?:\([^\r\n]*\))?/g, "");
+  return sanitized.trim() || "Request failed.";
 }
 
 function apiError(statusCode: number, code: string, message: string, hint?: string): WorkbenchApiError {
@@ -1516,6 +1745,7 @@ function apiError(statusCode: number, code: string, message: string, hint?: stri
 function simplifyServerError(value: string): string {
   return value
     .replace(/\nusage: git init[\s\S]*$/m, "")
+    .replace(/\r?\n\s+at\s+[^\r\n]+/g, "")
     .replace(/\n\s+/g, "\n")
     .trim();
 }

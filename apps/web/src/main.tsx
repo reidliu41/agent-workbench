@@ -5,6 +5,7 @@ import { ThemeProvider } from "@madronis/themes";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ThemeAttributesBridge } from "./theme/ThemeAttributesBridge";
 import "./styles/app.css";
 
@@ -20,7 +21,9 @@ createRoot(rootElement).render(
       <MotionProvider>
         <TooltipProvider>
           <ToastProvider>
-            <App />
+            <ErrorBoundary>
+              <App />
+            </ErrorBoundary>
             <Toaster />
           </ToastProvider>
         </TooltipProvider>
