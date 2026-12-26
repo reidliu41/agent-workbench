@@ -138,7 +138,7 @@ export async function createSessionHost(options: ServerOptions) {
   const handoffs = new SessionHandoffs(store, orchestrator, (id) => terminals.ensureClaudeHandoffTarget(id));
   await Promise.all([handoffs.init(), center.init()]);
 
-  const backups: BackupState = { busy: false };
+  const backups: BackupState = { busy: false, activitySnapshot: () => center.snapshot() };
   const handoffTimer = setInterval(() => { void handoffs.observeReplies().catch(() => undefined); }, 5000);
   handoffTimer.unref();
   return {

@@ -17,7 +17,7 @@ async function info(path: string) {
 }
 
 export async function createBackup(directory: string, store: string, browser: string, signal: AbortSignal,
-  progress?: (update: BackupProgress) => void) {
+  progress?: (update: BackupProgress) => void, activity?: string) {
   const { pack } = await import("tar-stream");
   const home = homedir();
   const codex = resolve(process.env.CODEX_HOME || join(home, ".codex"));
@@ -27,8 +27,11 @@ export async function createBackup(directory: string, store: string, browser: st
   const captures = captureRoot(store);
   const files: { path: string; bytes: number }[] = [];
   const pending: { source: string; name: string; size: number; dev: number; ino: number }[] = [];
-  const browserBytes = Buffer.byteLength(browser);
-  let bytes = 0, totalBytes = browserBytes, totalFiles = 0;
+  const document = (path: string, content: string) => ({ path, content, size: Buffer.byteLength(content) });
+  const documents = [document("browser.json", browser)];
+  const activityPath = "workbench/store.json.activity.json";
+  if (activity !== undefined) documents.push(document(activityPath, activity));
+  let bytes = 0, totalBytes = documents.reduce((sum, doc) => sum + doc.size, 0), totalFiles = 0;
   let lastStage: BackupProgress["stage"] | undefined, nextUpdate = 0;
   // Never send paths or message text as progress. A single multi-GB transcript
   // should update the meter even when no new files have finished.
@@ -137,6 +140,8 @@ export async function createBackup(directory: string, store: string, browser: st
   try {
     report("scan");
     await file(store, "workbench/store.json", true, true);
+    // A gateway reload can keep an older session host without a snapshot callback.
+    if (activity === undefined) await file(store + ".activity.json", activityPath, false, true);
     await database(store + ".mix.sqlite", "workbench/store.json.mix.sqlite");
     await database(store + ".pr.sqlite", "workbench/store.json.pr.sqlite");
     await tree(join(dirname(store), "notes"), "workbench/notes", /^(codex|claude|opencode)\/[\w-]+\.md$/, 1);
@@ -167,12 +172,14 @@ export async function createBackup(directory: string, store: string, browser: st
     }
     await database(openCodeDatabasePath(), "opencode/sessions.sqlite", "opencode");
     await tree(join(data, "blobs"), "opencode/blobs", /^[a-f0-9]{64}$/, 0);
-    totalFiles = files.length + pending.length + 1;
+    totalFiles = files.length + pending.length + documents.length;
     report("compress", pending[0]?.name);
     for (const entry of pending) await writeFile(entry);
-    await text("browser.json", browser);
-    files.push({ path: "browser.json", bytes: browserBytes });
-    bytes += browserBytes;
+    for (const { path, content, size } of documents) {
+      await text(path, content);
+      files.push({ path, bytes: size });
+      bytes += size;
+    }
     report("finalize");
     await text("RESTORE.md", restoreGuide(files.map(file => file.path), skipped.length));
     await text("manifest.json", JSON.stringify({ version: 1, createdAt, files, skipped }, null, 2));

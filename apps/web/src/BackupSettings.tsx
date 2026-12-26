@@ -84,7 +84,7 @@ export default function BackupSettings({ token, agent, enabled, live }: { token:
         {transfer.meter ? "Cancel backup" : "Download backup"}
       </button>
     </header>
-    <p>Save sessions from all agents, Mix, PR links and cache, notes, prompts, commands, personal skill definitions, captures and settings. Includes Learn data from this browser.</p>
+    <p>Save sessions from all agents, activity history, Mix, PR tags, links and cache, notes, prompts, commands, personal skill definitions, captures and settings. Includes Learn data and preferences from this browser.</p>
     <small><strong>Unencrypted archive.</strong> Keep it private. Login files and project folders are excluded.</small>
     <div className="backup-help">
       <button type="button" className="secondary compact-button" disabled={!!transfer.meter || restoring} onClick={() => picker.current?.click()}>

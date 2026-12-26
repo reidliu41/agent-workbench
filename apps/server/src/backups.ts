@@ -16,6 +16,7 @@ type BrowserData = { version: number; settings: unknown[]; rooms: unknown[]; les
 
 export interface BackupState {
   busy: boolean;
+  activitySnapshot?: () => string;
   ready?: { id: string; secret: string; path: string; size: number; filename: string; timer: NodeJS.Timeout; dispose: () => Promise<void> };
 }
 
@@ -68,7 +69,7 @@ export function registerBackups(app: FastifyInstance, store: string, state: Back
         const { path, count, skipped } = await createBackup(directory, store, JSON.stringify(browser), controller.signal,
           stream ? progress => {
             if (!stream.writableNeedDrain) stream.write(JSON.stringify({ progress }) + "\n");
-          } : undefined);
+          } : undefined, state.activitySnapshot?.());
         const { size } = await stat(path);
         controller.signal.throwIfAborted();
         timer = setTimeout(() => void dispose(), lifetime);

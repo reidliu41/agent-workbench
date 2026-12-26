@@ -26,7 +26,13 @@ function fixture(name, sql) {
   db.exec(sql);
   return db;
 }
-const local = { version: 1, settings: [["agent-workbench.favorite-folders.v1",'["/example"]']],
+const local = { version: 1, settings: [
+    ["agent-workbench.favorite-folders.v1",'["/example"]'],
+    ["agent-workbench.terminal-zoom.mobile","130"], ["agent-workbench.shell-zoom.mobile","110"],
+    ["agent-workbench.pr-state","merged"], ["agent-workbench.pr-sort","updated"],
+    ["agent-workbench.pr-filter-order",'["tags","state","labels","sort"]'],
+    ["agent-workbench.pr-zoom","120"], ["agent-workbench.sidebar-collapsed","true"],
+  ],
   rooms: [["task", { positions: { lesson: 2 }, active: "lesson" }]],
   lessons: [[["task", "lesson"], { ...example(), id: "lesson" }]] };
 let app, browser;
@@ -39,7 +45,11 @@ try {
     AGENT_WORKBENCH_CAPTURE_DIR:path("media"), AGENT_WORKBENCH_STORE_PATH:path("state/aw.json"),
     CODEX_CLI_COMMAND:path("not-installed"), CLAUDE_CLI_COMMAND:path("not-installed"), OPENCODE_CLI_COMMAND:path("not-installed"),
   });
-  await put("state/aw.json", JSON.stringify({ prompts:[{ id: "prompt", title: "Example", content: "saved prompt" }] }));
+  const launch = { network:"auto", model:"example-model", effort:"high" };
+  await put("state/aw.json", JSON.stringify({ prompts:[{ id: "prompt", title: "Example", content: "saved prompt" }],
+    launchDefaults:{codex:launch}, sessionCustomizations:{codex:{test:{launch}}} }));
+  const activity = { id:"event", backendId:"codex", sessionId:"test", title:"Example", state:"finished", at:new Date().toISOString() };
+  await put("state/aw.json.activity.json", JSON.stringify({ history:[activity], muted:[] }));
   await put("state/notes/codex/test.md", "# Saved note\n笔记");
   await put("state/notes/claude/test.md", "# Another agent");
   await put("cx/sessions/2026/11/01/rollout-one.jsonl", '{"type":"session_meta"}\n');
@@ -70,10 +80,20 @@ try {
   fixture("cx/state_5.sqlite", codex + "; INSERT INTO threads VALUES ('test','Saved thread')");
   const native = fixture("oc.db", opencode + "; INSERT INTO session_v2 VALUES ('chat'); INSERT INTO session_message VALUES('msg',x'0001ff'); CREATE TABLE credential(value TEXT)");
   native.prepare("INSERT INTO credential VALUES (?)").run(excluded);
-  fixture("state/aw.json.pr.sqlite", "CREATE TABLE links(number INTEGER); INSERT INTO links VALUES (123)");
   fixture("state/aw.json.mix.sqlite", "CREATE TABLE messages(data TEXT); INSERT INTO messages VALUES ('mix reply')");
   const { createWorkbenchServer } = await import("../apps/server/src/index.ts");
   ({ app } = await createWorkbenchServer({ host:"127.0.0.1", port:0, token, skillHome:root, worktreeRoot:path("worktrees") }));
+  const patch = async (url, payload) => {
+    const res = await app.inject({method:"PATCH", url, headers:{authorization:"Bearer " + token}, payload});
+    assert.equal(res.statusCode,200);
+    return res.json();
+  };
+  const tag = await patch("/api/pr/tags", { name:"Read later", icon:"book" });
+  fixture("state/aw.json.pr.sqlite", `
+    INSERT INTO pulls(repo,number,title,state,review) VALUES('demo/project',123,'Example','open','approved');
+    INSERT INTO links(repo,number,backendId,sessionId) VALUES('demo/project',123,'codex','test');
+  `);
+  await patch("/api/pr/tag", {repo:"demo/project", number:123, id:tag.id, enabled:true});
   const base = "http://127.0.0.1:" + app.server.address().port;
   const post = (agent, auth = token, signal, accept = "application/json") => fetch(base + "/api/backups/" + agent + "?offset=480",
     { method:"POST", headers:{ Authorization:"Bearer " + auth, "Content-Type":"application/json", Accept:accept }, body:JSON.stringify(local), signal });
@@ -103,6 +123,8 @@ try {
   await assert.rejects(cancelled,{name:"AbortError"});
   await waitForScratch(0);
   console.log("Failure and disconnect cleanup passed. Health remained available during backup.");
+  await patch("/api/activity", {action:"read", id:activity.id});
+  await patch("/api/activity", {action:"mute", id:activity.id});
   const response = await post("codex");
   assert.equal(response.status,200);
   const { url, filename, skipped } = await response.json();
@@ -123,10 +145,18 @@ try {
   const saved = name => readFile(join(folder,name),"utf8");
   const guide = await saved("RESTORE.md");
   assert.doesNotMatch(guide, /\p{Script=Han}|Prepare link|Save Link As/iu);
-  for (const instruction of ["Download backup", "Save As", "Restore browser data", "store.json.pr.sqlite", "codex/restore.sql", "opencode/restore.sql"]) {
+  for (const instruction of ["Download backup", "Save As", "Restore browser data", "store.json.activity.json", "store.json.pr.sqlite", "codex/restore.sql", "opencode/restore.sql"]) {
     assert.ok(guide.includes(instruction), instruction);
   }
-  assert.match(await saved("workbench/store.json"),/saved prompt/);
+  const store = JSON.parse(await saved("workbench/store.json"));
+  assert.equal(store.prompts[0].content,"saved prompt");
+  assert.deepEqual(store.launchDefaults.codex,launch);
+  assert.deepEqual(store.sessionCustomizations.codex.test.launch,launch);
+  const { ActivityCenter } = await import("../apps/server/src/activityCenter.ts");
+  const restored = new ActivityCenter(join(folder,"workbench/store.json.activity.json"));
+  await restored.init();
+  assert.deepEqual(JSON.parse(restored.snapshot()), { history:[{...activity,read:true,muted:true}], muted:["codex:test"] });
+  await restored.close();
   assert.equal(await saved("workbench/notes/codex/test.md"),"# Saved note\n笔记");
   assert.equal(await saved("workbench/notes/claude/test.md"),"# Another agent");
   assert.equal(await saved("workbench/captures/codex/test/" + screenshot.id + "/screenshot.png"),"sample");
@@ -141,7 +171,9 @@ try {
     assert.equal((await readFile(join(folder, item.path))).length, item.bytes);
   }
   for (const [name, query, expected] of [["store.json.mix.sqlite","SELECT data FROM messages","mix reply"],
-    ["store.json.pr.sqlite","SELECT number FROM links",123],
+    ["store.json.pr.sqlite",`SELECT name || '/' || icon || '/' || review || '/' || sessionId
+      FROM pr_tags t JOIN pr_tag_links l ON l.tag=t.id JOIN pulls USING(repo,number) JOIN links USING(repo,number)
+      WHERE number=123`, "Read later/book/approved/test"],
     ["captures/captures.sqlite","SELECT count(*) FROM media",2]]) {
     const db = new Database(join(folder,"workbench",name), {readonly:true});
     assert.equal(db.prepare(query).pluck().get(),expected);
@@ -203,7 +235,8 @@ try {
     const panel = page.getByRole("region",{name:"Backup"});
     const input = panel.locator('input[type="file"]');
     await input.setInputFiles(join(folder,"browser.json"));
-    await panel.getByText(/Restored 3 missing/).waitFor();
+    await panel.getByText("Restored " + (local.settings.length + local.rooms.length + local.lessons.length) + " missing").waitFor();
+    await page.evaluate(() => localStorage.setItem("agent-workbench.shell-zoom.mobile","140"));
     await input.setInputFiles(join(folder,"browser.json"));
     await panel.getByText(/No missing entries/).waitFor();
     assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
@@ -235,7 +268,10 @@ try {
     assert.deepEqual(content.lessons,local.lessons);
     assert.deepEqual(content.rooms,local.rooms);
     assert.ok(!JSON.stringify(content).includes(token));
-    assert.ok(content.settings.some(([key,value]) => key === local.settings[0][0] && value === local.settings[0][1]));
+    const settings = new Map(content.settings);
+    for (const [key,value] of local.settings) {
+      assert.equal(settings.get(key),key === "agent-workbench.shell-zoom.mobile" ? "140" : value,key);
+    }
     if (!mobile) {
       // A headless browser cannot drive the OS dialog. Supply a real Chrome
       // origin-private file handle for the writable stream after testing cancel.

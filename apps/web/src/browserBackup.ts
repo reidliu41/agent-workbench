@@ -5,6 +5,7 @@ const preferences = new Set([
   "agent-workbench.new-session.tab", "agent-workbench.new-session.right",
   "agent-workbench.sidebar-collapsed",
   "agent-workbench.favorite-folders.v1", "agent-workbench.terminal-zoom", "agent-workbench.shell-zoom", "agent-workbench.pr-zoom",
+  "agent-workbench.terminal-zoom.mobile", "agent-workbench.shell-zoom.mobile",
   "agent-workbench.pr-state", "agent-workbench.pr-sort", "agent-workbench.pr-filter-order",
   "agent-workbench.session-summary-expanded", "agent-workbench.project-terminal-width",
   "agent-workbench-native-backend", "agent-workbench.approvals.codex.v2", "agent-workbench.voice.codex.v1",

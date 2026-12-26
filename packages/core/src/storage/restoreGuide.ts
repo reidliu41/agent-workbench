@@ -17,11 +17,12 @@ export function restoreGuide(paths: string[], skipped: number) {
     "## 3. Restore Workbench and CLI files",
     "For the default layout, copy the contents of `workbench/` into a new `~/.agent-workbench/` directory. This command stops if the destination already exists.",
     "~~~sh\nmkdir -m 700 ~/.agent-workbench && cp -R workbench/. ~/.agent-workbench/\n~~~",
-    "If you use `AGENT_WORKBENCH_STORE_PATH`, place `workbench/store.json` at that file path instead. Keep the original IDs so that session links, prompts, commands, tags, boards, graphs and tasks still match.",
+    "If you use `AGENT_WORKBENCH_STORE_PATH`, place `workbench/store.json` at that file path instead. It includes saved model and reasoning effort preferences. Keep the original IDs so that session links, prompts, commands, tags, boards, graphs and tasks still match.",
   ];
   if (has("workbench/notes/")) sections.push("**Notes** — Place `workbench/notes/` beside the store file. Preserve agent subdirectories and Markdown file names.");
   if (has("workbench/store.json.mix.sqlite")) sections.push("**Mix** — Copy `workbench/store.json.mix.sqlite` to the store file path with `.mix.sqlite` appended.");
-  if (has("workbench/store.json.pr.sqlite")) sections.push("**Pull requests** — Copy `workbench/store.json.pr.sqlite` to the store file path with `.pr.sqlite` appended to restore the cache, stars, history and session links.");
+  if (has("workbench/store.json.activity.json")) sections.push("**Activity center** — Copy `workbench/store.json.activity.json` to the store file path with `.activity.json` appended. This restores recent completed and failed activity, read status and muted sessions. Live tasks and pending approvals are excluded.");
+  if (has("workbench/store.json.pr.sqlite")) sections.push("**Pull requests** — Copy `workbench/store.json.pr.sqlite` to the store file path with `.pr.sqlite` appended to restore the cache, history, custom tags, icons and session links.");
   if (has("workbench/captures/")) sections.push("**Capture** — Restore the database and media in `workbench/captures/` together. Use `captures/` beside the store file or the directory set by `AGENT_WORKBENCH_CAPTURE_DIR`.");
   if (has("codex/")) sections.push("**Codex** — Copy any available `sessions/`, `archived_sessions/`, `session_index.jsonl`, `history.jsonl` and `skills/` from `codex/` into `~/.codex/` or `CODEX_HOME`.");
   if (has("claude/")) sections.push("**Claude Code** — Copy any available `projects/`, `history.jsonl` and `skills/` from `claude/` into `~/.claude/` or `CLAUDE_CONFIG_DIR`. Keep the subdirectory names in `projects/` because they correspond to project paths.");
@@ -40,7 +41,8 @@ export function restoreGuide(paths: string[], skipped: number) {
   }
   sections.push("## 4. Restore browser data and verify",
     "Run `aw start` and open the private link from `aw url` in your browser. Choose **Settings → Backup → Restore browser data**, select the extracted `browser.json` on that device and refresh the page. Workbench adds missing lessons, progress and preferences. It preserves existing entries and excludes login tokens.",
-    "Open saved sessions in Workbench and each CLI. Check recent messages, archived sessions, Study → Notes, Learn, Mix, Prompts, Skills and Capture.",
+    "Browser preferences such as sidebar visibility, PR filters and mobile zoom come only from the browser and site address used for the export.",
+    "Open saved sessions in Workbench and each CLI. Check recent messages, archived sessions, Activity, PR tags and links, Study → Notes, Learn, Mix, Prompts, Skills and Capture.",
     "If anything is missing, stop Workbench and the affected CLIs, move the restored copies aside and put the original directories back. Keep the originals until verification is complete. Then securely remove any extracted copies you no longer need.");
   return sections.join("\n\n") + "\n";
 }

@@ -50,6 +50,11 @@ export class ActivityCenter {
 
   detach(socket: Socket) { this.viewers.delete(socket); }
 
+  // Backups can run before the debounced write. Only include durable state.
+  snapshot() {
+    return JSON.stringify({ history: this.history, muted: [...this.muted] });
+  }
+
   transition(source: Source, state: ActivityState | "idle") {
     if (this.closed) return;
     const session = key(source);
@@ -159,7 +164,7 @@ export class ActivityCenter {
     this.timer = undefined;
     this.saving = this.saving.then(async () => {
       const tmp = this.file + "." + randomUUID() + ".tmp";
-      await writeFile(tmp, JSON.stringify({ history: this.history, muted: [...this.muted] }), { flag: "wx", mode: 0o600 });
+      await writeFile(tmp, this.snapshot(), { flag: "wx", mode: 0o600 });
       await rename(tmp, this.file);
     }).catch(() => console.warn("Could not save Workbench activity history."));
   }
