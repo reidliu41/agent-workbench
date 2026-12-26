@@ -20,13 +20,13 @@ Consider a developer reviewing a public PR while a long-running test uses a sepa
 3. **Shell** runs a command in a chosen terminal. **Activity** surfaces a pending decision in another session.
 4. **Study** keeps a Markdown note on the host. A phone can reopen the same session while the host remains available.
 
-The tradeoffs follow from the architecture. The operator maintains the host, CLI profiles and network access. Sessions in one directory can affect one another. Anyone with full AW access can operate the host's tools. Public PR metadata and local review markers serve a different purpose from submitting a team review.
+The tradeoffs follow from the architecture. The operator maintains the host, CLI profiles and network access. Sessions in one directory can affect one another. Anyone with full AW access can operate the host's tools. AW reads public PR data and keeps personal tags and session links local.
 
 ## Questions for future evaluation
 
 - How long does it take to find the correct session across many similarly named projects?
 - Can someone tell which terminal will receive a command before sending it?
 - Can someone distinguish a live process from a resumable conversation after a restart?
-- Can a reviewer reopen a cached PR and tell which revision they reviewed?
+- Can a reviewer reopen a cached PR and resume the linked session?
 
 These are evaluation questions, not measured results. See [roadmap](roadmap.md) and [validation](implementation_plan.md).

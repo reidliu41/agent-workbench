@@ -9,7 +9,6 @@ import {
   type PullRef,
   type PullSection,
   type PullStart,
-  type LinkedPull,
 } from "@agent-workbench/protocol";
 import { Diff } from "./Diff";
 import { CheckList } from "./CheckList";
@@ -35,7 +34,6 @@ const names = {
   checks: "Checks",
   statuses: "Commit statuses",
 };
-type Link = PullLink & { reviewed?: string };
 export type Actions = {
   sessions: NativeCliSession[];
   review?: NativeCliSession;
@@ -152,7 +150,7 @@ function Results({ api, item, section, split }: { api: Api; item: PullDetails; s
 
 function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; actions: Actions }) {
   const pull = item.overview;
-  const [links, setLinks] = useState<Link[]>([]);
+  const [links, setLinks] = useState<PullLink[]>([]);
   const [dialog, setDialog] = useState<"new" | "link">();
   const [error, setError] = useState("");
   const [extra, setExtra] = useState<NativeCliSession[]>([]);
@@ -163,7 +161,7 @@ function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; a
   useEffect(() => {
     let current = true;
     const read = () =>
-      api<Link[]>(query("links", refOf(pull)))
+      api<PullLink[]>(query("links", refOf(pull)))
         .then((result) => {
           if (current) setLinks(result);
         })
@@ -215,17 +213,6 @@ function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; a
               aria-current={actions.review?.backendId === link.backendId && actions.review.id === link.sessionId || undefined}>
               {s?.displayName ?? (loading ? "Loading…" : link.sessionId)} <small>· {s?.backendName ?? link.backendId}</small>
             </button>
-            {link.reviewed && link.reviewed !== pull.sha && (
-              <Source href={`https://github.com/${pull.repo}/compare/${link.reviewed}...${pull.sha}`}>Changes ↗</Source>
-            )}
-            <button
-              className="secondary"
-              disabled={link.reviewed === pull.sha}
-              title="Mark this revision reviewed locally for this session"
-              onClick={() => linkPull(api, { ...link, reviewed: pull.sha }).catch((e) => setError(messageOf(e)))}
-            >
-              {link.reviewed === pull.sha ? "Reviewed" : "Mark reviewed"}
-            </button>
             <button
               className="secondary"
               title="Unlink · Keep this session"
@@ -268,14 +255,12 @@ export function Detail({
   close,
   actions,
   onRead,
-  update,
 }: {
   api: Api;
   target: PullRef;
   close: () => void;
   actions?: Actions;
   onRead?: (item: PullDetails) => void;
-  update?: (content: string) => void;
 }) {
   const [item, setItem] = useState<PullDetails>();
   const [tab, setTab] = useState<Tab>("Overview");
@@ -339,7 +324,6 @@ export function Detail({
       setPending(false);
     };
   }, [api, repo, number, pull, busy, tab, warnings]);
-  const reviewed = (target as LinkedPull).reviewed;
   return (
     <section ref={detailRef} className="pr-detail" aria-label="Pull request details">
       <header className="pr-top">
@@ -393,25 +377,6 @@ export function Detail({
             <small>
               {pull.branch} → {pull.base} · {pull.sha?.slice(0, 8)}
             </small>
-            {update && reviewed && reviewed !== pull.sha && (
-              <button
-                className="secondary"
-                onClick={() =>
-                  update(
-                    "Review changes since my last review of " +
-                      pullUrl(pull) +
-                      "\nhttps://github.com/" +
-                      repo +
-                      "/compare/" +
-                      reviewed +
-                      "..." +
-                      pull.sha
-                  )
-                }
-              >
-                Insert follow-up prompt
-              </button>
-            )}
           </div>
           {actions && <LinkedSessions api={api} item={item} actions={actions} />}
           <nav ref={tabsRef} aria-label="PR tabs">

@@ -18,7 +18,7 @@ Gemini, Qwen and GitHub Copilot checks can appear in `aw doctor` because the com
 
 - Older guides start from a registered repository and a task branch. Current **New session** uses a chosen directory. The native workflow also works outside Git repositories.
 - A historical `worktreePath` can point to a managed checkout. For current native sessions it stores the actual working directory. Check `workspaceKind` before making assumptions about a task.
-- The old Changes, Snapshots and Delivery surfaces described a branch-based review flow. The current **PR** workspace reads public GitHub data and stores tags, review markers and links locally. It cannot publish the branch.
+- The old Changes, Snapshots and Delivery surfaces described a branch-based review flow. The current **PR** workspace reads public GitHub data and stores personal tags and session links locally. It cannot publish the branch.
 - Earlier split documentation described a read-only projection. Today's desktop session splits open interactive conversations. Shell has a separate layout and processes.
 
 Keep legacy profiles, repositories and working trees when migrating. The current Settings backup covers the [documented agent files](data_model.md#native-profiles) and selected AW artifacts. Preserve other CLI profiles and project contents separately.

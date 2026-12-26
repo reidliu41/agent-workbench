@@ -81,7 +81,7 @@ async function open({ tab = false, right = false } = {}) {
   assert.equal(await value(nameInput), "New session");
   assert.equal(await page.$eval(nameInput, (element) => element.maxLength), 200);
   await page.waitForSelector(`${submit}:not(:disabled)`);
-  assert.match(await page.$eval('.new-session-connection[aria-expanded="false"] span', el => el.textContent), /^auto$/i);
+  assert.match(await page.$eval('.new-session-connection[aria-expanded="false"] span', el => el.textContent), /^auto(?: · |$)/i);
   assert.equal(await page.$eval('.new-session-board[aria-expanded="false"] span', el => el.textContent), "To do");
   assert.equal(await page.$('.new-session-options .network-buttons'), null);
   assert.equal(await page.$eval(tabOption, el => el.textContent.trim()), "Open in new tab");
@@ -165,6 +165,21 @@ try {
   await page.waitForFunction((id) => document.querySelector(`.session-board-card[data-session-id="${id}"] strong`)?.textContent === "Sample task", {}, namedId);
   await page.waitForSelector(`[data-column="doing"] .session-board-card[data-session-id="${namedId}"]`);
   await page.click(`.session-board-card[data-session-id="${namedId}"] .session-board-card-open`); await title(namedId, "Sample task");
+  phase = "inline rename keeps the draft after a failed save and retries on blur";
+  const row = `.native-session-row[data-session-id="${namedId}"]`;
+  const input = row + ' input[aria-label="Rename session"]';
+  await page.click(row + " strong", { count: 2 });
+  await page.waitForSelector(input);
+  assert.equal(await page.$eval(input, el => el.value.slice(el.selectionStart, el.selectionEnd)), "Sample task");
+  await fill(input, "Quick rename"); failName = true;
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(row + ' [role="alert"]');
+  assert.equal(await value(input), "Quick rename");
+  await page.focus(input);
+  await page.click('.session-search');
+  await title(namedId, "Quick rename");
+  assert.equal(renames.length, 3);
+  phase = "menu rename";
   await rename(namedId, "Updated sample task"); await page.reload({ waitUntil: "networkidle0" }); await title(namedId, "Updated sample task");
 
   phase = "default and blank keep native naming";

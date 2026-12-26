@@ -478,13 +478,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
         </div>
         {pullError && <div role="alert">{pullError}</div>}
         <React.Suspense fallback={<p className="empty">Opening PR…</p>}>
-          <PullDetail api={api} key={pull.repo+"#"+pull.number} target={pull} close={toggleSide} onRead={({overview})=>updatePull(overview)} update={text=>{
-            try {
-              if(!connectionRef.current) throw new Error("Reconnect the agent first.");
-              connectionRef.current.insertPrompt(text,false);
-              if (mobile) setPanel(undefined);
-            } catch(e) {setPullError(String(e));}
-          }}/>
+          <PullDetail api={api} key={pull.repo+"#"+pull.number} target={pull} close={toggleSide} onRead={({overview})=>updatePull(overview)} />
         </React.Suspense>
       </aside>}
       {study && visible && <aside aria-label={study} className={`native-project-terminal ${study === "Learn" ? "learn-panel" : "notes-panel"}`}>

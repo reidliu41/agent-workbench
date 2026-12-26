@@ -32,7 +32,7 @@ Two sessions in one checkout can edit the same files. When independent edits nee
 
 Open a row to see the overview. Load changed files, comments, commits and CI separately. On desktop, **Link existing** associates a conversation. Open the linked session or create one in the right pane to keep the list and detail visible. Confirm the directory and any initial prompt before sending.
 
-Three different actions can look like a review. A GitHub review badge reflects remote information when available. **Mark reviewed** records a revision for one local session. An **Own Tag** is a personal label. Neither local action submits a review to GitHub.
+Review badges show GitHub’s review status when available. Use **Own Tags** to track your own progress. Applying a tag or linking a session leaves the PR unchanged on GitHub.
 
 ## Coordinate work
 

@@ -289,6 +289,8 @@ try {
     const old = new Database(storePath + ".pr.sqlite");
     old.exec(`CREATE TABLE pulls(repo TEXT, number INTEGER, title TEXT, state TEXT, updated TEXT,
       starred INTEGER DEFAULT 0, viewed INTEGER, seen TEXT, PRIMARY KEY(repo,number));
+      CREATE TABLE links(repo TEXT, number INTEGER, backendId TEXT, sessionId TEXT,
+        reviewed TEXT, PRIMARY KEY(repo,number,backendId,sessionId));
       CREATE TABLE cache(path TEXT PRIMARY KEY, data TEXT, etag TEXT, checked INTEGER);`);
     old.prepare("INSERT INTO pulls(repo,number,title,state,updated,starred) VALUES(?,499,'Old title','open',?,1)").run(repo, ago(120));
     old.prepare("INSERT INTO cache VALUES(?,?,?,1)").run(listPath(repo, "open", "newest", [], 1),
@@ -649,12 +651,22 @@ try {
     await page.locator(".pr-session-choice", { hasText: "Review session" }).click();
     await page.locator(".pr-linked-name").waitFor();
     assert.equal((await api("/api/tasks")).json().length, 0);
-    await click("Mark reviewed");
-    await page.getByText("Reviewed", { exact: true }).waitFor();
+    const linkedRow = page.locator(".pr-related > div").filter({ has: page.locator(".pr-linked-name") });
+    assert.equal(await linkedRow.locator("button, a").count(), 2, "linked sessions only offer open and unlink");
+    assert.ok(await linkedRow.getByRole("button", { name: "Unlink Review session" }).isVisible());
+    // Older installations may have recorded a revision before upgrading.
+    const legacy = new Database(storePath + ".pr.sqlite");
+    legacy.prepare("UPDATE links SET reviewed=? WHERE repo=? AND number=?").run("a".repeat(40), repo, number);
+    legacy.close();
+    assert.deepEqual((await api("/api/pr/links?repo=" + repo + "&number=" + number)).json(),
+      [{ repo, number, backendId: "codex", sessionId: id }]);
+    const [linkedPull] = (await api("/api/pr/links?backendId=codex&sessionId=" + id)).json();
+    assert.equal("reviewed" in linkedPull, false);
     await page.locator(".pr-linked-name").click();
     await openInSessions();
     await page.locator(".pr-session-links button").click();
     await page.locator(".pr-side .pr-summary").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Insert follow-up prompt" }).count(), 0);
     await page.locator(".pr-progress").waitFor({ state: "hidden" });
     assert.equal(await zoom.textContent(), "120%");
     const terminalZoom = page.getByLabel("Terminal zoom percentage");

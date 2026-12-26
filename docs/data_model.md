@@ -36,7 +36,7 @@ Writes to the catalog are queued in the process. AW writes a temporary file and 
 
 **Mix.** `rooms` holds state and catalog metadata. `messages` is indexed by room and sequence. `member_defaults` stores connection and model choices. A room update can append messages and advance the queue in one transaction. The catalog can show counts without reading every message. Existing discussion events can populate a room on first open.
 
-**PR.** `repos` holds folder and label selections. `pulls` holds list metadata, review state and viewing history. `cache` holds response data, validators and timestamps. `links` pairs a repository and PR number with a backend and session ID, optionally recording a reviewed revision. `pr_tags` defines names and icons. `pr_tag_links` assigns them to PRs. Deleting the database also loses personal tags and links.
+**PR.** `repos` holds folder and label selections. `pulls` holds list metadata, GitHub review status and viewing history. `cache` holds response data, validators and timestamps. `links` pairs a repository and PR number with a backend and session ID. `pr_tags` defines names and icons. `pr_tag_links` assigns them to PRs. Deleting the database also loses personal tags and links.
 
 **Notes.** The gateway derives each path from the task. Saves include the previous content revision. A conflicting write returns HTTP 409 so the user can preserve a draft. The limit is 8 MiB per file. Open an old browser note at its original address to migrate it.
 

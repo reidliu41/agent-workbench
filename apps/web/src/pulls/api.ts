@@ -11,7 +11,7 @@ export function query(path: string, values: object) {
   return "/api/pr/" + path + "?" + params;
 }
 
-export async function linkPull(api: Api, link: PullLink & { folder?: string; unlink?: boolean; reviewed?: string }) {
+export async function linkPull(api: Api, link: PullLink & { folder?: string; unlink?: boolean }) {
   const links = await api<LinkedPull[]>("/api/pr/link", { method: "POST", body: JSON.stringify(link) });
   window.dispatchEvent(new CustomEvent(linkChanged, { detail: { backendId: link.backendId, sessionId: link.sessionId, links } }));
   return links;

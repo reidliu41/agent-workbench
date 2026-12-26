@@ -73,20 +73,22 @@
 .is-split .native-session-heading { padding: 8px 12px; }
 .is-split .native-session-heading > div { gap: 3px; }
 .is-split .native-session-heading h2 { display: none; }
-.is-split .native-session-output { container: session-output / inline-size; }
-@container session-output (max-width: 1020px) {
-  .session-tabs.native-session-controls { gap: 5px; padding: 8px; }
+/* Shell, Study and PR details can narrow the terminal without resizing the window. */
+:root:not(.aw-mobile) .native-session-output { container: session-output / inline-size; }
+@container session-output (max-width: 1200px) {
+  .session-tabs.native-session-controls { align-items: center; gap: 5px; padding: 8px; }
   .native-session-controls .native-agent-controls { display: contents; }
-  .native-session-controls .terminal-status { margin-left: auto; }
   .session-tabs.native-session-controls button { padding: 4px 8px; min-height: 29px; font-size: 12px; }
   .native-session-controls .agent-shortcuts { gap: 4px; }
 }
+@container session-output (max-width: 1060px) {
+  .session-tabs.native-session-controls { gap: 4px; }
+  .session-tabs.native-session-controls button { gap: 4px; padding-inline: 6px; }
+}
 @container session-output (max-width: 600px) {
   .native-session-controls .agent-shortcuts::before { display: none; }
-  .native-session-controls .terminal-status { margin-left: 0; }
   .native-session-controls .agent-shortcuts svg,
   .native-session-controls .native-agent-controls > button > svg { display: none; }
-  .session-tabs.native-session-controls button { padding-inline: 6px; }
 }
 /* A side-by-side shell would leave too few columns for either terminal. */
 @container session-pane (max-width: 660px) {

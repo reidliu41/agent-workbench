@@ -24,19 +24,19 @@ import { RichMessage } from "./RichMessage";
 import { AgentSelector, isVisibleAgent } from "./AgentSelector";
 import { matchesSessionTags, SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { useSessionSearch } from "./useSessionSearch";
-import { ActivityButton, SessionActivityProvider, SessionActivityIcon } from "./SessionActivity";
+import { ActivityButton, SessionActivityProvider } from "./SessionActivity";
 import { useSessionOrganization } from "./useSessionOrganization";
 import { TagEditor } from "./TagEditor";
 import { SessionTagBadges } from "./SessionTags";
 import { SessionCardDetailsButton, useSessionCardDetails } from "./SessionCardDetails";
-import { SessionTimestamp } from "./SessionTimestamp";
+import { SessionRow } from "./SessionRow";
 import { useSessionCatalogs } from "./useSessionCatalogs";
 import { sessionKey, useSessionPanes } from "./useSessionPanes";
 import { revealOpenPane, SessionPane, usePaneDrag } from "./SessionPane";
 import { useWorkspaceNavigation, type WorkspaceView } from "./useWorkspaceNavigation";
 import { NewSessionDialog, type NewSessionOptions } from "./NewSessionDialog";
 import { HandoffCenter } from "./HandoffCenter";
-import { PinIcon, SessionActionButton, SessionActionsMenu, type SessionMenuAnchor, type SessionMenuHandler } from "./SessionActions";
+import { SessionActionsMenu, type SessionMenuAnchor, type SessionMenuHandler } from "./SessionActions";
 import { VoiceProvider, VoiceSettings } from "./VoiceApproval";
 import "./styles.css";
 import "./theme.css";
@@ -535,17 +535,11 @@ function App(): React.JSX.Element {
             {visibleSessions.map((session) => {
               const selected = review ? sessionKey(session) === activeKey : Boolean(sessionId && (session.id === sessionId || session.taskId === sessionId));
               return (
-                <article aria-current={selected ? "page" : undefined} className={`task-button native-session-row ${selected ? "selected" : ""} ${sidebarCards.isExpanded(session.id) ? "" : "is-collapsed"}`} data-session-id={session.id} key={`${session.backendId}:${session.id}`}
-                  draggable={canSplit} onDragStart={event => drag.start(event, session)} onDragEnd={drag.end}
-                  onClick={() => openSession(session)} onContextMenu={(event) => showSessionMenu(session, event, "sidebar")}>
-                  <button aria-current={selected ? "page" : undefined} className="native-session-row-open" title={`${session.displayName}\n${session.cwd}\n${session.id}${canSplit && !selected ? "\nDrag to the workspace to open side by side" : ""}`} type="button">
-                    <span className="session-row-title"><SessionActivityIcon session={session} /><strong>{openingId === session.id ? "Opening…" : session.displayName}</strong>{session.customization?.pinned ? <span aria-label="Pinned" className="session-pinned"><PinIcon /></span> : null}</span>
-                    <small>{session.cwd}</small>
-                    <SessionTagBadges ids={organization.graph.sessionTags[session.id]} limit={2} tags={organization.graph.tags} />
-                    <span className="session-row-meta"><SessionTimestamp value={session.lastUpdated} /><code>{session.id.slice(0, 8)}</code></span>
-                  </button>
-                  <SessionActionButton onMenu={showSessionMenu} session={session} surface="sidebar" />
-                </article>
+                <SessionRow key={sessionKey(session)} session={session} selected={selected} expanded={sidebarCards.isExpanded(session.id)}
+                  opening={openingId === session.id} drag={canSplit ? drag : undefined}
+                  onOpen={openSession} onMenu={showSessionMenu} onSave={saveSessionCustomization}>
+                  <SessionTagBadges ids={organization.graph.sessionTags[session.id]} limit={2} tags={organization.graph.tags} />
+                </SessionRow>
               );
             })}
             {!loading && visibleSessions.length === 0 ? <p className="empty">{search.trim() ? "No matching sessions." : "No saved sessions. Start a new one with +."}</p> : null}

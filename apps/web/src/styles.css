@@ -100,6 +100,7 @@ textarea {
 }
 
 .app-shell.native-shell {
+  --workspace-gutter: 12px;
   grid-template-columns: 300px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
@@ -109,7 +110,7 @@ textarea {
 .workspace-sidebar-toggle { grid-area: 1 / 1; }
 .native-sidebar[hidden] { display: none; }
 .app-shell.native-shell:has(> .native-sidebar[hidden]) {
-  grid-template-columns: 12px minmax(0, 1fr);
+  grid-template-columns: var(--workspace-gutter) minmax(0, 1fr);
 }
 .workspace-sidebar-toggle {
   place-self: center end;
@@ -125,11 +126,18 @@ textarea {
   background: #304333;
   color: var(--aw-accent);
 }
+/* Fit the open sidebar's handle entirely in the gap before the main content. */
+.workspace-sidebar-toggle[aria-expanded=true] {
+  transform: translateX(100%);
+  width: var(--workspace-gutter);
+  border: 0;
+  border-radius: 3px;
+}
 .workspace-sidebar-toggle:is(:hover, :focus-visible) {
   background: var(--aw-control-hover);
   border-color: var(--aw-border-hover);
 }
-.workspace-sidebar-toggle svg { width: 14px; height: 14px; }
+.workspace-sidebar-toggle svg { width: min(100%, 14px); height: 14px; }
 .workspace-sidebar-toggle[aria-expanded=false] svg { transform: rotate(-90deg); }
 
 .native-sidebar {
@@ -288,7 +296,7 @@ button.activity-trigger[aria-expanded=true] { border-color: var(--aw-accent); co
   position: relative;
 }
 
-button.native-session-row-open,
+.native-session-row-open,
 button.native-session-row-open:hover {
   background: transparent;
   border: 0;
@@ -327,6 +335,18 @@ button.native-session-row-open:hover {
   white-space: nowrap;
 }
 
+.session-row-title input {
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  font-size: 15px;
+  user-select: text;
+}
+.session-row-title input:focus {
+  border-color: var(--aw-accent);
+  outline-offset: -1px;
+}
+
 .session-row-meta {
   color: #9ba7a1;
   display: flex;
@@ -351,7 +371,7 @@ button.session-card-details-toggle {
 .session-board-card.is-collapsed .session-board-card-open > :not(.session-board-card-title),
 .session-board-card.is-collapsed > footer,
 .session-board-card.is-collapsed > .board-stack-link { display: none; }
-.native-session-row.is-collapsed button.native-session-row-open { min-height: 24px; }
+.native-session-row.is-collapsed .native-session-row-open { min-height: 24px; }
 .session-board-card.is-collapsed .session-board-card-open { padding-top: 12px; padding-bottom: 12px; }
 .session-board-card.is-collapsed .session-board-card-title strong { display: block; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -658,7 +678,7 @@ div.agent-selector-options.aw-option-list {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  padding: 12px;
+  padding: var(--workspace-gutter);
 }
 
 .native-main-panel > .settings-workspace {

@@ -57,9 +57,7 @@ export interface PullLink extends PullRef {
   backendId: string;
   sessionId: string;
 }
-export interface LinkedPull extends PullItem {
-  reviewed?: string;
-}
+export type LinkedPull = PullItem;
 export interface PullRepository {
   repo: string;
   labels: string[];

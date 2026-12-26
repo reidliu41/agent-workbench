@@ -39,7 +39,7 @@ function openDatabase(file: string) {
       viewed INTEGER, seen TEXT, PRIMARY KEY(repo,number));
     CREATE TABLE IF NOT EXISTS cache(path TEXT PRIMARY KEY, data TEXT, etag TEXT, checked INTEGER);
     CREATE TABLE IF NOT EXISTS links(repo TEXT, number INTEGER, backendId TEXT, sessionId TEXT,
-      reviewed TEXT, PRIMARY KEY(repo,number,backendId,sessionId));
+      PRIMARY KEY(repo,number,backendId,sessionId));
     CREATE INDEX IF NOT EXISTS session_links ON links(backendId,sessionId);
     CREATE INDEX IF NOT EXISTS recent ON pulls(repo,viewed DESC);
   `);
@@ -401,7 +401,7 @@ export function registerPullRequests(app: FastifyInstance, storePath: string) {
     if (!available()) return [];
     return db()
       .prepare(
-        `SELECT ${itemColumns},l.reviewed FROM links l JOIN pulls p USING(repo,number)
+        `SELECT ${itemColumns} FROM links l JOIN pulls p USING(repo,number)
       WHERE backendId=? AND sessionId=? ORDER BY l.rowid DESC`
       )
       .all(agent, id) as LinkedPull[];
@@ -411,7 +411,7 @@ export function registerPullRequests(app: FastifyInstance, storePath: string) {
     if (!available()) return [];
     if (q.backendId) return linksFor(...session(q));
     return db()
-      .prepare("SELECT * FROM links WHERE repo=? AND number=? ORDER BY rowid DESC")
+      .prepare("SELECT repo,number,backendId,sessionId FROM links WHERE repo=? AND number=? ORDER BY rowid DESC")
       .all(repository(q), numberOf(q.number));
   });
   app.post<{ Body: Query }>("/api/pr/link", async ({ body: q }) => {
@@ -422,17 +422,11 @@ export function registerPullRequests(app: FastifyInstance, storePath: string) {
       db().prepare("DELETE FROM links WHERE repo=? AND number=? AND backendId=? AND sessionId=?").run(repo, number, agent, id);
     } else {
       await lookup(repo, number);
-      const reviewed = q.reviewed && cached<PullOverview>(pathFor(repo, number))?.data.sha;
-      if (q.reviewed && reviewed !== q.reviewed) pullError("The PR changed. Refresh before marking it reviewed.", 409);
       db().transaction(() => {
         updateRepo(repo);
         if (typeof q.folder === "string" && q.folder.length <= 4096)
           db().prepare("UPDATE repos SET folder=? WHERE repo=?").run(q.folder, repo);
         db().prepare("INSERT OR IGNORE INTO links(repo,number,backendId,sessionId) VALUES(?,?,?,?)").run(repo, number, agent, id);
-        if (reviewed && q.reviewed === reviewed)
-          db()
-            .prepare("UPDATE links SET reviewed=? WHERE repo=? AND number=? AND backendId=? AND sessionId=?")
-            .run(reviewed, repo, number, agent, id);
       })();
     }
     return linksFor(agent, id);
