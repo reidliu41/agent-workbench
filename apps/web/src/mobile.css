@@ -138,9 +138,14 @@
 .aw-mobile .native-terminal-surface.terminal-mirror { overflow: auto; scrollbar-width: none; }
 .aw-mobile .native-terminal-surface.terminal-mirror::-webkit-scrollbar { display: none; }
 .aw-mobile .native-terminal-surface:not(.terminal-mirror) .xterm { touch-action: pinch-zoom; }
-.aw-mobile .terminal-mirror .xterm { width: max-content; height: max-content; }
+.aw-mobile .terminal-mirror .xterm { width: max-content; height: max-content; touch-action: pan-x pinch-zoom; }
 /* Mirrored grids bypass FitAddon. Leave room for xterm's 14px track and a gap. */
 .aw-mobile .terminal-mirror .xterm-screen { margin-right: 16px; }
+/* xterm's fixed row heights preserve the grid and the phone's pan range. */
+.aw-mobile .terminal-mirror .xterm-rows > .aw-offscreen { content-visibility: hidden; }
+.aw-mobile .xterm-screen.aw-touch-scrolling { overflow: clip; }
+.aw-mobile .aw-touch-edge { position: absolute; left: 0; right: 0; overflow: hidden; pointer-events: none; }
+.aw-mobile .xterm-rows > .aw-touch-fixed { position: relative; z-index: 1; background: #101415; }
 .aw-mobile .native-project-terminal { position: relative; }
 .aw-mobile .mobile-close-shell { position: absolute; top: 6px; right: 8px; font-size: 13px; }
 .aw-mobile .native-project-shell-heading { padding: 12px; gap: 10px; grid-template-columns: minmax(0, 1fr); }

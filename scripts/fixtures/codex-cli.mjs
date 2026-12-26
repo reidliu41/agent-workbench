@@ -115,18 +115,25 @@ if (args.includes("--version")) {
   let commandInput = "";
   let linkMouseTracking = false;
   let scrollBenchmark = false;
+  let holdRepaint = false;
   let scrollOffset = 6000;
   let scrollExpanded = false;
   let scrollDraft = "";
   let scrollReset = 0;
   function drawScrollBenchmark() {
     const rows = process.stdout.rows || 30;
-    const lines = [`SCROLL_OFFSET=${scrollOffset} RESET=${scrollReset}`, `${scrollExpanded ? "▾" : "▸"} Worked for sample task`];
-    for (let row = lines.length; row < rows - 2; row++) {
+    // Keep one history entry per row on phones, with a fixed prompt and heading.
+    const narrow = process.stdout.columns < 64;
+    const lines = narrow ? [holdRepaint ? "› Waiting for repaint" : "› Reading history"] :
+      [`SCROLL_OFFSET=${scrollOffset} RESET=${scrollReset}`, `${scrollExpanded ? "▾" : "▸"} Worked for sample task`];
+    for (let row = lines.length; row < rows - (narrow ? 4 : 2); row++) {
       const number = String(scrollOffset + row).padStart(5, "0");
-      lines.push(`\x1b[32mHistory ${number}\x1b[0m  \x1b[1;38;2;104;216;239mSample output\x1b[0m  ${scrollExpanded ? "Expanded sample details" : "Completed sample response"}`);
+      lines.push(narrow ? `History ${number}` :
+        `\x1b[32mHistory ${number}\x1b[0m  \x1b[1;38;2;104;216;239mSample output\x1b[0m  ${scrollExpanded ? "Expanded sample details" : "Completed sample response"}`);
     }
-    lines.push(`› ${scrollDraft}`, scrollOffset < 9000 ? "Find · ctrl+p older · ctrl+n newer · esc latest" : "Ask Codex to do anything");
+    if (narrow) lines.push("↓ Back to bottom · esc", "");
+    const footer = narrow ? "Find · esc latest" : "Find · ctrl+p older · ctrl+n newer · esc latest";
+    lines.push(`› ${scrollDraft}`, scrollOffset < 9000 ? footer : "Ask Codex to do anything");
     process.stdout.write(`\x1b[?25l\x1b[H\x1b[2J${lines.join("\r\n")}`);
   }
   process.stdout.on("resize", () => { if (scrollBenchmark) drawScrollBenchmark(); });
@@ -163,6 +170,16 @@ if (args.includes("--version")) {
       return;
     }
     if (scrollBenchmark) {
+      if (data === "AW_SCROLL_OUTPUT\r") {
+        scrollOffset += 2;
+        drawScrollBenchmark();
+        return;
+      }
+      if (data === "AW_SCROLL_HOLD\r" || data === "AW_SCROLL_RENDER\r") {
+        holdRepaint = data === "AW_SCROLL_HOLD\r";
+        drawScrollBenchmark();
+        return;
+      }
       if (data === "AW_SCROLL_OFF\r") {
         scrollBenchmark = false;
         process.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?1049l\x1b[?25h\r\nSCROLL_BENCH_ENDED\r\n");
@@ -171,6 +188,8 @@ if (args.includes("--version")) {
       for (const match of data.matchAll(/\x1b\[<(\d+);\d+;(\d+)([Mm])/g)) {
         const button = Number(match[1]);
         if (match[3] !== "M") continue;
+        // The real CLI ignores wheel events over the pinned header and composer.
+        if (process.stdout.columns < 64 && (Number(match[2]) <= 1 || Number(match[2]) > process.stdout.rows - 4)) continue;
         if ((button & 0x40) !== 0) scrollOffset = Math.max(0, Math.min(9000, scrollOffset + (button & 1 ? 1 : -1)));
         else if (button === 0 && Number(match[2]) === 2) scrollExpanded = !scrollExpanded;
       }
@@ -178,7 +197,7 @@ if (args.includes("--version")) {
       // in one read. Only an Escape after the wheel events returns to latest.
       if (data.endsWith("\x1b[1;5F") || data.endsWith("\x1b")) scrollOffset = 9000;
       scrollDraft += data.replace(/\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[[\d;]*[A-Za-z]|\x1bO[A-Z]|\x1b/g, "");
-      drawScrollBenchmark();
+      if (!holdRepaint) drawScrollBenchmark();
       return;
     }
     process.stdout.write(data.replaceAll("\r", "\r\n> ").replaceAll("\x1b[13;2u", "\r\n  "));

@@ -111,6 +111,96 @@ async function swipe(x, y, dx, dy) {
   for (let i = 1; i <= 8; i++) await touch.move(x + dx * i / 8, y + dy * i / 8);
   await touch.end();
 }
+async function checkFineDrag(fullscreen) {
+  // Track a visible line across DOM row reuse, including a direction change
+  // smaller than a cell. A whole-row jump must not count as smooth motion.
+  const positions = () => phone.$eval(".native-terminal-cli .xterm-rows", el => {
+    const rows = el.children;
+    const line = rows[Math.floor(rows.length / 2)];
+    const id = Number(line.textContent.match(/(?:History |LONG_HISTORY_)(\d+)/)?.[1]);
+    const { top, height } = line.getBoundingClientRect();
+    return [top - id * height, rows[0].getBoundingClientRect().top, rows[rows.length - 2].getBoundingClientRect().top];
+  });
+  const [start, header, prompt] = await positions();
+  const drag = await phone.touchscreen.touchStart(120, 340);
+  for (const dy of [6, 9, 12, 9, 6]) {
+    await drag.move(120, 340 + dy);
+    await phone.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const [current, first, composer] = await positions();
+    assert(Math.abs(current - start - dy) <= 1, `dragged ${dy}px, text moved ${current - start}px`);
+    if (fullscreen) assert.deepEqual([first, composer], [header, prompt]);
+  }
+  await drag.end();
+  await phone.waitForFunction(() => !document.querySelector(".aw-touch-scrolling, .aw-touch-fixed, .xterm-rows[style*='transform:']"));
+}
+async function checkDelayedScroll() {
+  const rowPosition = () => phone.$eval(".native-terminal-cli .xterm-rows", el => {
+    const rows = el.children;
+    const line = rows[5], rect = line.getBoundingClientRect();
+    const id = row => Number(row.textContent.match(/History (\d+)/)?.[1]);
+    const preview = Array.from(el.parentElement.querySelectorAll(".aw-touch-edge > div > div"));
+    return { y: rect.top, height: rect.height, first: id(line), top: id(rows[1]), bottom: id(rows[rows.length - 5]),
+      header: rows[0].getBoundingClientRect().bottom, end: rows[rows.length - 4].getBoundingClientRect().top,
+      edge: preview.map(line => [id(line), line.getBoundingClientRect().top]),
+      prompt: rows[rows.length - 2].getBoundingClientRect().top };
+  });
+  // No previously rendered rows exist in this direction. A fast pull
+  // must not open a multi-line hole before any reply has arrived.
+  await fixtureInput("AW_SCROLL_HOLD\r");
+  await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("Waiting for repaint"));
+  const cold = await rowPosition();
+  const pull = await phone.touchscreen.touchStart(120, 300);
+  await pull.move(120, 300 + 5 * cold.height);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const held = await rowPosition();
+  assert.equal(held.first, cold.first);
+  assert(held.y > cold.y && held.y - cold.y <= Math.ceil(cold.height / 2));
+  assert.equal(held.edge.length, 0);
+  await fixtureInput("AW_SCROLL_RENDER\r");
+  await phone.waitForFunction(first => Number(document.querySelector(".xterm-rows").children[5].textContent.match(/History (\d+)/)?.[1]) < first, {}, cold.first);
+  await pull.end();
+  await phone.waitForSelector(".aw-touch-scrolling", { hidden: true });
+  const initial = await rowPosition();
+  // Let live output push six rows above the heading before the first drag.
+  for (let i = 2; i <= 6; i += 2) {
+    await fixtureInput("AW_SCROLL_OUTPUT\r");
+    await phone.waitForFunction(first => document.querySelector(".xterm-rows").children[5].textContent.includes(String(first)), {}, initial.first + i);
+  }
+  // Freeze the PTY, then revisit four rows at each edge. Each half-row drag
+  // must reveal exactly the previous content and never an empty strip.
+  for (const direction of [-1, 1, -1]) {
+    await fixtureInput("AW_SCROLL_HOLD\r");
+    await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("Waiting for repaint"));
+    const before = await rowPosition();
+    const start = direction > 0 ? before.prompt : 300;
+    const drag = await phone.touchscreen.touchStart(120, start);
+    for (let i = 1; i <= 8; i++) {
+      const pixels = Math.round(i * before.height / 2);
+      await new Promise(resolve => setTimeout(resolve, 40));
+      await drag.move(120, start - direction * pixels);
+      await phone.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const current = await rowPosition();
+      assert.equal(current.first, before.first);
+      assert.equal(current.prompt, before.prompt);
+      assert(Math.abs(current.y - before.y + direction * pixels) <= 1, "drag must track the finger while the CLI is delayed");
+      const count = Math.ceil(pixels / before.height);
+      assert.equal(current.edge.length, count);
+      for (let n = 0; n < count; n++) {
+        const [id, top] = current.edge[n];
+        assert.equal(id, direction > 0 ? before.bottom + 1 + n : before.top - count + n);
+        const expected = direction > 0 ? before.end - pixels : before.header + pixels - count * before.height;
+        assert(Math.abs(top - expected - n * before.height) <= 1, "cached rows must meet the live transcript without gaps");
+      }
+    }
+    await fixtureInput("AW_SCROLL_RENDER\r");
+    await phone.waitForFunction(first => document.querySelector(".xterm-rows").children[5].textContent.includes(String(first)), {}, before.first + 4 * direction);
+    await phone.waitForFunction(() => document.querySelector(".xterm-rows").getBoundingClientRect().top ===
+      document.querySelector(".xterm-screen").getBoundingClientRect().top);
+    await drag.end();
+    await phone.waitForSelector(".aw-touch-scrolling", { hidden: true });
+    assert.equal(await phone.$(".aw-touch-edge"), null);
+  }
+}
 async function dragBoardCards() {
   const list = '[data-column="todo"] .session-board-card';
   const order = () => phone.$$eval(list, cards => cards.map(card => card.dataset.sessionId));
@@ -291,7 +381,9 @@ try {
   await phone.tap(launchToggle);
   await fits('.session-launch [aria-label="Codex model"]');
   await phone.tap(".session-network .network-buttons button:last-child");
-  await phone.type('[aria-label="Codex model"]', "example-mini");
+  // native-smoke may have already saved a model for new sessions.
+  await phone.$eval('[aria-label="Codex model"]', input => input.select());
+  await phone.keyboard.sendCharacter("example-mini");
   await phone.tap(launchToggle);
   assert.match(await phone.$eval(launchToggle, button => button.textContent), /direct · example-mini/i);
   await phone.tap(launchToggle);
@@ -403,8 +495,59 @@ try {
   await shot("keyboard-mirror");
   assert(await phone.$eval(".terminal-mirror", el => el.scrollTop > 0 && el.scrollLeft > 0));
   assert(desktopSizes.slice(checkpoint).every(size => size[1] === original[1] && size[2] === original[2]));
+  const mirror = ".native-terminal-cli .terminal-mirror";
+  step = "pan within the shared screen before scrolling history";
+  await phone.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  const [startY, beforePan] = await phone.$eval(mirror, el => [el.getBoundingClientRect().top + 16, el.scrollTop]);
+  keys.length = 0;
+  await swipe(120, startY, 0, 48);
+  await phone.waitForFunction((selector, top) => document.querySelector(selector).scrollTop < top, {}, mirror, beforePan);
+  assert(await phone.$eval(".xterm-rows", el => el.textContent.includes("HISTORY_299")));
+  assert.deepEqual(keys, []);
+  step = "keep every visible row while scrolling a tall shared terminal";
+  await phone.$eval(mirror, el => { el.scrollTop = 0; });
+  const historyDrag = await phone.touchscreen.touchStart(120, startY);
+  await historyDrag.move(120, startY + 60);
+  await phone.waitForFunction(() => document.querySelector(".terminal-mirror .aw-offscreen") !== null);
+  assert(await phone.$eval(mirror, el => {
+    const bounds = el.getBoundingClientRect();
+    return [...el.querySelectorAll(".aw-offscreen")].every(row => row.getBoundingClientRect().top >= bounds.bottom);
+  }), "visible terminal rows must never be deferred");
+  await historyDrag.move(120, startY + 16);
+  await phone.waitForFunction(selector => document.querySelector(selector).scrollTop > 0, {}, mirror);
+  assert.equal(await phone.$(".terminal-mirror .aw-offscreen"), null, "reversing the drag restores rows before panning");
+  await historyDrag.end();
+  await phone.tap('.native-session-output .mobile-terminal-keys [aria-label="Escape"]');
+  await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("HISTORY_299"));
+  assert.deepEqual(keys, []);
   await phone.evaluate(() => document.activeElement.blur());
   await keyboard(0);
+  step = "drag past the top of a shared terminal into local history";
+  await phone.$eval(mirror, el => { el.scrollLeft = 0; el.scrollTop = 40; });
+  keys.length = 0;
+  await swipe(120, 290, 0, 200);
+  await phone.waitForFunction(() => !document.querySelector(".xterm-rows").textContent.includes("HISTORY_299"), { timeout: 1500 });
+  assert.equal(await phone.$(".terminal-mirror .aw-offscreen"), null, "lifting with reduced motion restores all rows");
+  await phone.tap('.native-session-output .mobile-terminal-keys [aria-label="Escape"]');
+  await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("HISTORY_299"));
+  assert.deepEqual(keys, [], "local history must not generate CLI input");
+  assert(await desktop.$eval(".xterm-rows", el => el.textContent.includes("HISTORY_299")));
+  step = "scroll a shared fullscreen transcript by touch";
+  await fixtureInput("AW_SCROLL_BENCH\r");
+  await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("SCROLL_OFFSET=6000"));
+  await phone.$eval(mirror, el => { el.scrollTop = 0; });
+  keys.length = 0;
+  await swipe(120, 290, 0, 200);
+  await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("SCROLL_OFFSET=59"), { timeout: 1500 });
+  assert(keys.length && keys.every(([type, data]) => type === "terminal.input" && /^(?:\x1b\[<64;\d+;\d+M){1,24}$/.test(data)));
+  await phone.$eval(mirror, el => { el.scrollTop = el.scrollHeight; });
+  keys.length = 0;
+  await swipe(120, 490, 0, -200);
+  assert(keys.length && keys.every(([type, data]) => type === "terminal.input" && /^(?:\x1b\[<65;\d+;\d+M){1,24}$/.test(data)));
+  assert(desktopSizes.slice(checkpoint).every(size => size[1] === original[1] && size[2] === original[2]));
+  await phone.emulateMediaFeatures([]);
+  await fixtureInput("AW_SCROLL_OFF\r");
+  await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("SCROLL_BENCH_ENDED"));
   step = "shared shell";
   await desktop.bringToFront();
   await desktop.click(shellButton);
@@ -489,6 +632,10 @@ try {
   step = "scroll native transcript by touch";
   await fixtureInput("AW_SCROLL_BENCH\r");
   await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("History 060"));
+  step = "continue dragging from the composer during a delayed fullscreen repaint";
+  await checkDelayedScroll();
+  step = "scroll native transcript by touch";
+  await checkFineDrag(true);
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const offset = () => phone.$eval(".xterm-rows", rows => Number(rows.textContent.match(/History (\d+)/)?.[1]));
   const input = [];
@@ -537,6 +684,7 @@ try {
   await fixtureInput("AW_LONG_HISTORY\r");
   await phone.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("LONG_HISTORY_9999"));
   input.length = 0;
+  await checkFineDrag(false);
   await swipe(120, 290, 0, 200);
   await phone.waitForFunction(() => !document.querySelector(".xterm-rows").textContent.includes("LONG_HISTORY_9999"));
   await checkScrollbar(".native-terminal-cli .native-terminal-surface");

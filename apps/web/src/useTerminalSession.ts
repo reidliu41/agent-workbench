@@ -246,6 +246,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
         (!allowWorking && working({ backendId: task.backendId, id: task.agentSessionId ?? task.id, taskId: task.id })),
     }) : undefined;
     const parsed = terminal.onWriteParsed(() => {
+      wheel.parsed?.();
       if (!writes) menus?.parsed();
       if (scroll) scheduleScrollPosition();
       if (!latestQuestionLocated && questionRetries > 0 && questionTimer === undefined) {
@@ -291,7 +292,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       if (!fromWheel) lastInput = performance.now();
       cancelLinkRequest();
       wheel.flush();
-      if (mirror) followCursor();
+      if (mirror && !fromWheel) followCursor();
       const restoreComposer = navigation && navigationFind;
       cancelNavigation(Boolean(nativeClaude && navigation));
       // A user can type while an automatic Find is still queued. Ctrl+End
@@ -334,7 +335,8 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
     }
     const wheel = attachTerminalWheel(terminal, {
       enabled: channel === "terminal",
-      mirroring: mobile ? () => mirror : undefined,
+      codex: nativeCodex,
+      mirrorViewport: mobile ? () => (mirror ? container : undefined) : undefined,
       onInput: data => interactiveInput(data, true),
       onIntent: () => { scrollbar?.cancel(); if (navigation) cancelNavigation(nativeCodex); },
       onSteps: rows => scrollbar?.native?.moved(rows),
@@ -435,7 +437,10 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
             container!.classList.toggle("terminal-mirror", mirror);
           }
           if (mirror && cols && rows) {
-            if (terminal.cols !== cols || terminal.rows !== rows) cancelNavigation(true);
+            if (terminal.cols !== cols || terminal.rows !== rows) {
+              wheel.reset();
+              cancelNavigation(true);
+            }
             terminal.resize(cols, rows);
             followCursor();
           } else if (wasMirroring) {

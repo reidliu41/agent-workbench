@@ -208,7 +208,7 @@ Open an address reachable from your phone. A loopback link points to the device 
 - Tap a session to open Agent CLI. **Tools** opens prompts, skills, commands, zoom and the question index. Switch between **Shell** and **Agent CLI** without splitting the screen.
 - Use **← ↑ ↓ →** under Agent CLI or Shell to navigate a terminal menu without opening the phone keyboard. Check the highlighted option, then tap **Enter** to confirm or **Esc** to cancel. Workbench never selects a trust decision for you.
 - Use the bottom bar for Sessions, Board, Graph and Settings. Swipe to browse Board columns. To move a card, drag its six-dot grip or press and hold the card, then drag. Hold near either screen edge to scroll to another column. You can also change the status on an expanded card.
-- When a computer and phone share a terminal, the computer controls its dimensions. Pan the phone view to read the wider screen. Both devices send input to the same process.
+- Drag down inside the terminal to read older output. When a computer and phone share a terminal, the computer controls its dimensions. Swipe sideways to see wider lines. Dragging past the top or bottom of the shared screen scrolls through history. Local scrollback stays on the phone. In a fullscreen CLI such as Codex, scrolling can change the view on both devices.
 
 For PWA installation and offline connection notices, use a trusted HTTPS address. A plain HTTP LAN address still opens the mobile layout. The app needs a live connection to work with sessions. Its service worker is scoped to `/mobile/` and does not store terminal output or session data.
 
