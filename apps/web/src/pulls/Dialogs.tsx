@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   parsePull,
-  pinnedFirst,
   pullUrl,
   type NativeCliSession,
   type PullLink,
@@ -10,10 +9,10 @@ import {
   type PullRepository,
   type PullRef,
   type PullStart,
-  type SavedPrompt,
 } from "@agent-workbench/protocol";
 import { agents } from "../AgentSelector";
 import { ChoiceSelect } from "../ChoiceSelect";
+import { SessionPrompt } from "../SessionPrompt";
 import { type Api, linkPull, messageOf, query, refOf } from "./api";
 import "./pulls.css";
 
@@ -318,15 +317,7 @@ export function StartDialog({
   start: (draft: PullStart) => void;
 }) {
   const [agent, setAgent] = useState(choices.some((a) => a.id === initialAgent) ? initialAgent : "codex");
-  const [prompts, setPrompts] = useState<SavedPrompt[]>([]);
-  const [error, setError] = useState("");
-  const [selected, setSelected] = useState("");
-  const [content, setContent] = useState("");
-  useEffect(() => {
-    api<SavedPrompt[]>("/api/prompts")
-      .then((rows) => setPrompts(pinnedFirst(rows)))
-      .catch((e) => setError(messageOf(e)));
-  }, [api]);
+  const [content, setContent] = useState<string>();
   return (
     <Dialog title="New PR session" close={close}>
       <small>{pullUrl(pull)}</small>
@@ -334,36 +325,13 @@ export function StartDialog({
         Agent
         <ChoiceSelect label="Agent" value={agent} choices={choices} onChange={setAgent} />
       </label>
-      <label>
-        Prompt
-        <ChoiceSelect
-          label="Prompt"
-          value={selected}
-          choices={[
-            { id: "", name: "No prompt · Link only" },
-            { id: "custom", name: "Write a prompt…" },
-            ...prompts.map(p => ({ id: p.id, name: p.title })),
-          ]}
-          onChange={value => {
-            setSelected(value);
-            const prompt = prompts.find((p) => p.id === value);
-            setContent(value ? "PR: " + pullUrl(pull) + "\nHead: " + pull.sha + "\n\n" + (prompt?.content ?? "") : "");
-          }}
-        />
-      </label>
-      {selected && (
-        <>
-          <textarea aria-label="PR prompt" rows={6} value={content} onChange={(e) => setContent(e.target.value)} />
-          <small>Sent once to the new agent after you confirm creation. Your template stays unchanged.</small>
-        </>
-      )}
-      {error && <p role="alert">{error}</p>}
+      <SessionPrompt api={api} prefix={`PR: ${pullUrl(pull)}\nHead: ${pull.sha}\n\n`} onChange={setContent} />
       <footer>
         <button className="secondary" onClick={close}>
           Cancel
         </button>
         <button
-          disabled={!!selected && !content.trim()}
+          disabled={content !== undefined && !content.trim()}
           onClick={() => {
             close();
             start({ ...refOf(pull), agent, path, prompt: content || undefined });

@@ -428,6 +428,8 @@ To start in a new folder, type its path and click **Create session** or **Create
 
 You can edit **Session name** before creating a session, or use **Rename** afterward. On desktop, click a title in **Sessions** to open it or double-click to rename it in place. Press **Enter** or click away to save. **Esc** or an empty edit keeps the current name. To restore the original name, choose **Rename → Use original name** from the session menu. Custom names stay in Workbench's private local store. The CLI's original records keep their native names.
 
+In **New session**, leave **Prompt** at **No prompt**, choose a saved template, or select **Write a prompt…**. The cursor starts on a blank line at the end of a template. You can add context or edit the text without changing the saved copy. **Create and send** submits the draft once to the new session. If Workbench cannot confirm an empty CLI input, check the terminal and use **Insert draft**.
+
 By default, **Create session** opens the new session in the current pane. Choose **Open in new tab** to leave the current tab unchanged. With a session open on desktop, **Open to the right** adds a pane beside the existing ones. Check both to view the same new session in the right pane and a separate browser tab. Both options start unchecked. This browser remembers each checkbox across agents and reloads. Uncheck either option to turn it off. When splitting is unavailable, the saved split preference is preserved for later.
 
 </details>

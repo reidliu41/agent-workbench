@@ -334,7 +334,7 @@ function App(): React.JSX.Element {
     } else layout.select(session, false, task);
   }
 
-  async function createSession({ cwd, createCwd, name, settings, launch, column, openInNewTab, openToRight }: NewSessionOptions): Promise<void> {
+  async function createSession({ cwd, createCwd, name, settings, launch, column, prompt, openInNewTab, openToRight }: NewSessionOptions): Promise<void> {
     if (creatingRef.current) return;
     const backendId = creationBackend;
     const mix = backendId === "brainstorm-mix";
@@ -370,7 +370,6 @@ function App(): React.JSX.Element {
         }
       }
       const pull = folderDialog && folderDialog.pull;
-      let prompt: string | undefined;
       if (pull) {
         try {
           const pullLinks = await linkPull(api, { repo:pull.repo, number:pull.number, backendId, sessionId:id, folder:cwd });
@@ -406,7 +405,7 @@ function App(): React.JSX.Element {
       if (tab) {
         const opened = tab.open(session, prompt);
         tab = undefined;
-        if (!opened && prompt) setError("Session created. The new tab could not receive the PR prompt. Open the session and send it manually.");
+        if (!opened && prompt) setError("Session created. The new tab could not receive the prompt. Open the session and send it manually.");
         else if (!openToRight && !opened) setError("Session created. The new tab was closed or changed. Open the session from Sessions.");
         else if (!openToRight && warnings.length) setError(warnings.join(" "));
       }
@@ -625,7 +624,7 @@ function App(): React.JSX.Element {
         } : undefined} onEditTags={menuSession.backendId === backendId ? (session) => { setSessionMenu(undefined); organization.clearError(); setTagEditor({ session }); } : undefined} session={menuSession} /> : null}
       {tagEditor ? <TagEditor key={tagEditor.session?.id ?? "library"} onClose={() => { setTagEditor(undefined); organization.clearError(); }} organization={organization} session={tagEditor.session} /> : null}
       {linkSession && <React.Suspense fallback={null}><LinkDialog api={api} session={linkSession} close={()=>setLinkSession(undefined)}/></React.Suspense>}
-      {folderDialog ? <NewSessionDialog pull={folderDialog.pull} key={creationBackend} backendId={creationBackend} initialPath={folderDialog.path} loadLaunchOptions={loadLaunchOptions} loadMixOptions={creationBackend === "brainstorm-mix" ? () => api<MixMemberOptions>("/api/mix/member-options") : undefined} backendName={backends.find((backend) => backend.id === creationBackend)?.name ?? creationBackend} creating={creating}
+      {folderDialog ? <NewSessionDialog api={api} pull={folderDialog.pull} key={creationBackend} backendId={creationBackend} initialPath={folderDialog.path} loadLaunchOptions={loadLaunchOptions} loadMixOptions={creationBackend === "brainstorm-mix" ? () => api<MixMemberOptions>("/api/mix/member-options") : undefined} backendName={backends.find((backend) => backend.id === creationBackend)?.name ?? creationBackend} creating={creating}
         canSplit={canSplit || (!!folderDialog.pull && !mobile && !!sessionId && !!panes.length)} onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
       <HandoffCenter backendId={backendId} token={token} />
     </main>

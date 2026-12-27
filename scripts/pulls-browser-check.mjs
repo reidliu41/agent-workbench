@@ -434,7 +434,9 @@ try {
     await rows.nth(99).waitFor();
     await rows.first().getByText("Approved").waitFor();
     assert.equal(await rows.first().locator("time").innerText(), "merged yesterday");
+    const sorted = page.waitForResponse(r => r.url().includes("/api/pr/list?") && r.url().includes("sort=updated"));
     await select(order, "Updated");
+    await sorted;
     await rows.nth(99).waitFor();
   }
   const before = calls.length;
@@ -737,9 +739,11 @@ try {
     }
     await startDialog.getByRole("option", { name: "Review carefully", exact: true }).click();
     assert.equal(await promptPicker.getAttribute("value"), template.json().id);
-    assert.ok((await page.getByLabel("PR prompt", { exact: true }).inputValue()).includes(target));
+    const prDraft = await page.getByLabel("PR prompt", { exact: true }).inputValue();
+    assert.ok(prDraft.includes(target) && prDraft.endsWith("Explain the scheduling change.\n"));
     await click("Choose folder →");
     await page.locator(".new-session-name input").waitFor();
+    assert.equal(await page.locator(".new-session-prompt").count(), 0, "PR creation already chose a prompt");
     const connection = page.locator(".new-session-connection");
     await connection.click();
     await checkDefaultEffort();
@@ -782,12 +786,12 @@ try {
     assert.deepEqual(await savedLaunch(), expectedLaunch);
     const links = (await api("/api/pr/links?repo=" + repo + "&number=" + number)).json();
     assert.equal(links.length, 2);
-    const received = async () =>
+    const received = async (sessionId) =>
       (await readFile(state + ".log", "utf8"))
         .trim()
         .split("\n")
         .map((row) => JSON.parse(row))
-        .filter((r) => r.kind === "tty.input")
+        .filter((r) => r.kind === "tty.input" && (!sessionId || r.id === sessionId))
         .map((r) => r.data)
         .join("");
     for (let i = 0; i < 55 && !(await received()).includes("Explain the scheduling"); i++) await wait(200);
@@ -1146,6 +1150,48 @@ try {
     assert.equal(calls.length, beforeLimit + 5, "one recovery GET and one review batch after reset");
     assert.ok(calls.slice(beforeLimit).every(url => url.pathname === "/search/issues"), "no PR details during recovery");
     assert.equal(await page.locator(".pr-workspace .pr-detail").count(), 0);
+
+    // The sidebar shares the PR picker and first-message delivery, without PR context.
+    const longTemplate = Array.from({ length: 20 }, (_, i) => "Example " + (i + 1)).join("\n");
+    await api("/api/prompts", "POST", { title: "Study examples", content: longTemplate });
+    await page.goto(base + "/?token=" + token + "&backend=codex&session=" + id);
+    await page.locator(".session-pane .xterm").first().waitFor();
+    let libraryReads = 0;
+    page.on("request", r => { if (new URL(r.url()).pathname === "/api/prompts") libraryReads++; });
+    const newSession = page.locator('button[aria-label="New session"]').first();
+    const sessionPicker = page.locator(".new-session-prompt");
+    const draft = page.getByLabel("Session prompt", { exact: true });
+    const send = page.getByRole("button", { name: "Create and send", exact: true });
+    await newSession.click();
+    assert.equal(await sessionPicker.getAttribute("value"), "");
+    assert.equal(libraryReads, 0);
+    await select(sessionPicker, "Write a prompt…");
+    assert.ok(await send.isDisabled());
+    await select(sessionPicker, "Study examples");
+    assert.equal(await draft.inputValue(), longTemplate + "\n");
+    assert.ok(await draft.evaluate(el => document.activeElement === el && el.selectionStart === el.value.length
+      && el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 2));
+    assert.equal(libraryReads, 1);
+    const question = "Explain just the first example.";
+    await page.keyboard.insertText(question);
+    assert.equal(await draft.inputValue(), longTemplate + "\n" + question);
+    await page.getByLabel("Open to the right").check();
+    const opened = page.waitForResponse(r => new URL(r.url()).pathname === "/api/native-sessions/open"
+      && r.request().method() === "POST" && r.request().postDataJSON()?.cwd);
+    await send.click();
+    const task = await (await opened).json();
+    await page.locator(".session-pane").nth(1).waitFor();
+    for (let i = 0; i < 55 && !(await received()).includes(question + "\x1b[201~\r"); i++) await wait(200);
+    assert.equal((await received()).split(question).length, 2, "only one submission across all panes");
+    const sent = await received(task.agentSessionId ?? task.id);
+    assert.ok(sent.includes("\x1b[200~" + longTemplate.replaceAll("\n", "\r") + "\r" + question + "\x1b[201~\r"));
+    await newSession.click();
+    assert.equal(await sessionPicker.getAttribute("value"), "");
+    await select(sessionPicker, "Study examples");
+    assert.equal(await draft.inputValue(), longTemplate + "\n", "one-off edits never overwrite the template");
+    await select(sessionPicker, "No prompt");
+    assert.equal(await draft.count(), 0);
+    assert.ok(await page.getByRole("button", { name: "Create session", exact: true }).isEnabled());
     assert.deepEqual(errors, []);
   }
   console.log(

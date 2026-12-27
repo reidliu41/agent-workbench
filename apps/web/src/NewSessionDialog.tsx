@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { defaultMixSettings, SESSION_BOARD_COLUMNS, type SessionBoardColumn, type MixMemberOptions, type MixSettings, type DirectoryBrowserResponse } from "@agent-workbench/protocol";
+import { defaultMixSettings, PROMPT_CONTROL_PATTERN, SESSION_BOARD_COLUMNS, type SessionBoardColumn, type MixMemberOptions, type MixSettings, type DirectoryBrowserResponse } from "@agent-workbench/protocol";
+import { SessionPrompt } from "./SessionPrompt";
+import type { Api } from "./pulls/api";
 import { directorySearch, matchingDirectories, sameDirectoryPath } from "./directorySearch";
 import { useLaunchFields, type LaunchPatch, type LoadLaunchOptions } from "./SessionLaunchFields";
 import { FavoriteFolders } from "./FavoriteFolders";
@@ -34,6 +36,7 @@ export interface NewSessionOptions {
   cwd: string;
   createCwd?: boolean;
   name?: string;
+  prompt?: string;
   settings?: MixSettings;
   launch?: LaunchPatch;
   column: SessionBoardColumn;
@@ -41,7 +44,8 @@ export interface NewSessionOptions {
   openToRight: boolean;
 }
 
-export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptions, loadMixOptions, backendName, canSplit, creating, onBrowse, onCreate, onClose }: {
+export function NewSessionDialog({ api, initialPath, pull, backendId, loadLaunchOptions, loadMixOptions, backendName, canSplit, creating, onBrowse, onCreate, onClose }: {
+  api: Api;
   backendId: string;
   loadLaunchOptions: LoadLaunchOptions;
   loadMixOptions?: () => Promise<MixMemberOptions>;
@@ -60,6 +64,10 @@ export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptio
   const connection = launch.patch?.launch;
   const [showBoard, setShowBoard] = useState(false);
   const [column, setColumn] = useState<SessionBoardColumn>("todo");
+  // Keep typing local to the editor instead of rebuilding the folder list on every key.
+  const prompt = useRef<string | undefined>(undefined);
+  const [promptState, setPromptState] = useState<"none" | "empty" | "ready">("none");
+  const submitLabel = mix ? "Create Mix" : pull?.prompt || promptState !== "none" ? "Create and send" : "Create session";
   const [directory, setDirectory] = useState<DirectoryBrowserResponse>();
   const [options, setOptions] = useState<MixMemberOptions>();
   const [path, setPath] = useState("");
@@ -175,7 +183,11 @@ export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptio
   }
 
   async function create(): Promise<void> {
-    if (!cwd || loading || creating || composing.current || launch.blocked) return;
+    if (!cwd || loading || creating || composing.current || launch.blocked || promptState === "empty") return;
+    if (prompt.current && new RegExp(PROMPT_CONTROL_PATTERN).test(prompt.current)) {
+      setError("Prompts cannot contain terminal control characters.");
+      return;
+    }
     if (loadMixOptions && !choosingMembers) {
       if (!settings) {
         const request = cancelPending();
@@ -198,7 +210,7 @@ export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptio
     try {
       await onCreate({
         cwd, createCwd: pendingFolder ? true : undefined, name: customName && customName !== "New session" ? customName : undefined,
-        settings, launch: launch.patch, column, openInNewTab, openToRight: canSplit && openToRight,
+        settings, launch: launch.patch, column, prompt: prompt.current, openInNewTab, openToRight: canSplit && openToRight,
       });
     } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
   }
@@ -210,7 +222,7 @@ export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptio
           if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Escape" && !creating) { event.preventDefault(); onClose(); }
           if (event.key !== "Tab") return;
-          const controls = [...dialogRef.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)')];
+          const controls = [...dialogRef.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)')];
           const first = controls.find(control => !mobile || control.getClientRects().length), last = controls.at(-1);
           if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last?.focus(); }
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -227,6 +239,10 @@ export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptio
           </> : launch.fields}
           <OptionToggle name="board" label="Board" value={boardLabels[column]} expanded={showBoard}
             disabled={creating} toggle={() => setShowBoard(!showBoard)} />
+          {!mix && !pull && <SessionPrompt api={api} disabled={creating} onChange={content => {
+            prompt.current = content;
+            setPromptState(content === undefined ? "none" : content.trim() ? "ready" : "empty");
+          }} />}
           {showBoard && <div className="network-buttons" role="group" aria-label="Board column">
             {SESSION_BOARD_COLUMNS.map(id => <button key={id} className="secondary compact-button" type="button"
               disabled={creating} aria-pressed={column === id} onClick={() => setColumn(id)}>{boardLabels[id]}</button>)}
@@ -255,7 +271,7 @@ export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptio
               <strong>{query?.prefix ? <><mark>{entry.name.slice(0, query.prefix.length)}</mark>{entry.name.slice(query.prefix.length)}</> : entry.name}</strong>{entry.gitRepository ? <small>Git</small> : null}<span aria-hidden="true">›</span>
             </button>)}
           {!loading && directory && !matches.length ? <p className="empty" role="status">{pendingFolder
-            ? `Missing folders will be created when you click ${mix ? "Create Mix" : "Create session"}.`
+            ? `Missing folders will be created when you click ${submitLabel}.`
             : query?.prefix ? "No matching folders." : "No subfolders. You can use this folder."}</p> : null}
         </div>
         </>}
@@ -275,7 +291,7 @@ export function NewSessionDialog({ initialPath, pull, backendId, loadLaunchOptio
             </label>}
           </div>}
           <button className="secondary" disabled={creating} onClick={choosingMembers ? () => { setChoosingMembers(false); setError(undefined); } : onClose} type="button">{choosingMembers ? "Back" : "Cancel"}</button>
-          <button disabled={creating || loading || !cwd || launch.blocked} onClick={() => void create()} type="button">{creating ? "Starting…" : choosingMembers ? "Create Mix" : mix ? "Next" : pull?.prompt ? "Create and send" : "Create session"}</button></footer>
+          <button disabled={creating || loading || !cwd || launch.blocked || promptState === "empty"} onClick={() => void create()} type="button">{creating ? "Starting…" : mix && !choosingMembers ? "Next" : submitLabel}</button></footer>
       </div>
     </div>, document.body,
   );

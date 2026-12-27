@@ -361,7 +361,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
             <span aria-hidden="true">⑂</span> #{link.number} {link.state}</button>)}</div>}
         </header>
         {initial && <div className="pr-first-prompt" role="status">
-          {manual ? "PR prompt not sent. Check your CLI before inserting." : "Waiting for an empty CLI prompt…"}
+          {manual ? "Prompt not sent. Check your CLI before inserting." : "Waiting for an empty CLI prompt…"}
           {manual && <button type="button" className="secondary compact-button" onClick={()=>{
             try {
               if(!connectionRef.current) throw new Error("Reconnect the agent first.");

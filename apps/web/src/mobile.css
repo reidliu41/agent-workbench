@@ -210,7 +210,7 @@
 .aw-mobile .new-session-favorites-hint:not([role]) { display: none; }
 .aw-mobile .new-session-favorites-list { max-height: clamp(70px, var(--mobile-height, 100dvh) - 570px, 138px); }
 .aw-mobile .new-session-folder-list { flex: 1 0 134px; }
-.aw-mobile .new-session-options:has([aria-expanded=true]) ~ .new-session-folder-list { flex-basis: 90px; }
+.aw-mobile .new-session-options:has([aria-expanded=true], textarea) ~ .new-session-folder-list { flex-basis: 90px; }
 @media (max-height: 680px) {
   .aw-mobile .new-native-session-dialog:has(> .new-session-path) { padding-block: 8px; gap: 6px; }
   .aw-mobile .new-native-session-dialog:has(> .new-session-path) > footer { gap: 4px 8px; }

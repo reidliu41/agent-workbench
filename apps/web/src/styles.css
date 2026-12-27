@@ -512,6 +512,12 @@ button.session-actions-button > svg { height: 18px; width: 18px; }
 .new-native-session-dialog h2 { font-size: 22px; }
 .new-native-session-dialog header p { font-size: 13px; }
 .new-session-options { display: grid; flex: none; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.new-session-options:has(> .new-session-prompt) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.new-session-options > :not(.new-session-board, .new-session-prompt) { grid-column: 1 / -1; }
+.new-session-options > textarea { min-height: 74px; height: 88px; font-size: 14px; line-height: 1.4; }
+.new-session-options > small { color: var(--aw-muted); font-size: 12px; line-height: 1.4; }
+.new-session-options > [role=alert] { color: #ffb6a8; font-size: 12px; margin: 0; }
+.new-session-options > :is(textarea, small, [role=alert]) { order: 1; }
 .new-session-toggle {
   display: flex; align-items: center; gap: 8px; padding: 6px 10px;
   font-size: 13px; white-space: nowrap; min-width: 0;
@@ -519,7 +525,13 @@ button.session-actions-button > svg { height: 18px; width: 18px; }
 .new-session-toggle span {
   margin-left: auto; color: var(--aw-mint); font-weight: 500; overflow: hidden; text-overflow: ellipsis;
 }
-.new-session-toggle span::first-letter { text-transform: uppercase; }
+.new-session-connection span::first-letter { text-transform: uppercase; }
+.new-session-prompt[aria-expanded=true] { background: var(--aw-control-hover); border-color: var(--aw-border-hover); }
+@media (max-width: 520px) {
+  .new-session-options:has(> .new-session-prompt) :is(.new-session-board, .new-session-prompt) {
+    padding-inline: 6px; font-size: 12px; gap: 4px;
+  }
+}
 .new-session-toggle svg { flex: none; width: 16px; height: 16px; }
 .new-session-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 .new-session-options > .network-buttons button { flex: 1; min-height: 30px; }
