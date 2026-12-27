@@ -1,3 +1,4 @@
+import { apiFetch, openSocket } from "./gatewayAuth";
 import React, { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type IBufferCell, type IBufferLine } from "@xterm/xterm";
@@ -71,6 +72,7 @@ export function TerminalPanel({
   const autoAttachAttemptedRef = useRef(false);
   const replaySettleTimerRef = useRef<number | undefined>(undefined);
   const resizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
+  const connecting = useRef<AbortController | undefined>(undefined);
   const socketRef = useRef<WebSocket | undefined>(undefined);
   const pasteListenerCleanupRef = useRef<(() => void) | undefined>(undefined);
   const projectionUpdateTimerRef = useRef<number | undefined>(undefined);
@@ -145,6 +147,7 @@ export function TerminalPanel({
   }, [isProjected, onProjectionLinesChange]);
 
   function cleanupTerminal(): void {
+    connecting.current?.abort();
     const socket = socketRef.current;
     if (replaySettleTimerRef.current !== undefined) {
       window.clearTimeout(replaySettleTimerRef.current);
@@ -277,12 +280,12 @@ export function TerminalPanel({
     connectTerminalFor(task, selectedCommand, customCommand, kind);
   }
 
-  function connectTerminalFor(
+  async function connectTerminalFor(
     targetTask: Task,
     targetSelectedCommand: string,
     targetCustomCommand: string,
     kind: "terminal.open" | "terminal.restart",
-  ): void {
+  ): Promise<void> {
     const terminalParts = ensureTerminal();
     if (!terminalParts) {
       return;
@@ -319,17 +322,27 @@ export function TerminalPanel({
     }
 
     existing?.close();
-    const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-    const socket = new WebSocket(`${protocol}://${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+    socketRef.current = undefined;
+    connecting.current?.abort();
+    const attempt = connecting.current = new AbortController();
+    let socket: WebSocket;
+    try {
+      socket = await openSocket(token, "/ws", attempt.signal);
+    } catch {
+      if (!attempt.signal.aborted) { setAttached(false); setStatus("error"); }
+      return;
+    }
     socketRef.current = socket;
     setStatus("connecting");
     socket.addEventListener("open", () => {
+      if (socket !== socketRef.current) return;
       setAttached(true);
       socket.send(payload);
       armReplaySettleTimer();
       terminalParts.terminal.focus();
     });
     socket.addEventListener("message", (message) => {
+      if (socket !== socketRef.current) return;
       const parsed = JSON.parse(message.data as string) as ServerMessage | { type: string; error?: string };
       if ("taskId" in parsed && parsed.taskId && parsed.taskId !== targetTask.id) {
         return;
@@ -360,10 +373,12 @@ export function TerminalPanel({
       }
     });
     socket.addEventListener("close", () => {
+      if (socket !== socketRef.current) return;
       setAttached(false);
       setStatus((current) => (current === "exited" ? current : "detached"));
     });
     socket.addEventListener("error", () => {
+      if (socket !== socketRef.current) return;
       setAttached(false);
       setStatus("error");
     });
@@ -418,7 +433,7 @@ export function TerminalPanel({
     taskId: string,
     input: { contentBase64: string; fileName: string; mimeType: string },
   ): Promise<UploadSessionImageResponse> {
-    const response = await fetch(`/api/sessions/${encodeURIComponent(taskId)}/uploads/images?token=${encodeURIComponent(token)}`, {
+    const response = await apiFetch(token, `/api/sessions/${encodeURIComponent(taskId)}/uploads/images`, {
       method: "POST",
       headers: {
         "content-type": "application/json",

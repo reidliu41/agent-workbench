@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useEffect, useRef, useState } from "react";
 import { DEFAULT_HANDOFF_INSTRUCTIONS, HANDOFF_SECTIONS, formatHandoff, supportsSessionHandoffs, type HandoffFields, type HandoffSummary, type SessionHandoff } from "@agent-workbench/protocol";
 import { GraphDialog } from "./GraphDialog";
@@ -19,7 +20,7 @@ export function HandoffCenter({ backendId, token }: { backendId: string; token: 
   }
   function close(): void { setVisible(false); current.current = undefined; setActive(undefined); setConflict(false); setInstructionsEditing(false); setNotice(undefined); }
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await fetch(`${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`, init);
+    const response = await apiFetch(token, path, init);
     if (!response.ok) { const body = await response.json() as { message?: string }; throw Object.assign(new Error(body.message ?? "Could not update handoff."), { statusCode: response.status }); }
     return response.json() as Promise<T>;
   }

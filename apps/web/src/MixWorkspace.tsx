@@ -1,3 +1,4 @@
+import { LoginError, openSocket } from "./gatewayAuth";
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MixAction, MixJob, MixMember, MixMemberOptions, MixMessage, MixModelStatus, MixPage, MixSettings, MixState, MixUpdate } from "@agent-workbench/protocol";
 import { MixAvatar, MixMembers } from "./MixMembers";
@@ -141,9 +142,19 @@ export default function MixWorkspace({ id, visible, title, api, token, notes, on
   useEffect(() => {
     if (!visible) { setConnected(false); return; }
     let disposed = false, retry: number | undefined, attempts = 0, socket: WebSocket | undefined;
-    function connect() {
-      const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${scheme}//${location.host}/ws/mix/${encodeURIComponent(id)}?token=${encodeURIComponent(token)}`);
+    const controller = new AbortController();
+    function disconnected(unauthorized: boolean) {
+      setConnected(false);
+      if (unauthorized) { setError("Mix is unavailable. Refresh the session list or check your login."); return; }
+      retry = window.setTimeout(connect, Math.min(15000, 800 * 2 ** Math.min(5, attempts++)));
+    }
+    async function connect() {
+      let ws: WebSocket;
+      try { ws = await openSocket(token, "/ws/mix/" + encodeURIComponent(id), controller.signal); }
+      catch (error) {
+        if (!disposed) disconnected(error instanceof LoginError);
+        return;
+      }
       socket = ws;
       ws.onmessage = event => {
         if (disposed || ws !== socket) return;
@@ -163,13 +174,11 @@ export default function MixWorkspace({ id, visible, title, api, token, notes, on
       };
       ws.onclose = event => {
         if (disposed || ws !== socket) return;
-        setConnected(false);
-        if (event.code === 1008) { setError("Mix is unavailable. Refresh the session list or check your login."); return; }
-        retry = window.setTimeout(connect, Math.min(15000, 800 * 2 ** Math.min(5, attempts++)));
+        disconnected(event.code === 1008);
       };
     }
     connect();
-    return () => { disposed = true; window.clearTimeout(retry); socket?.close(); };
+    return () => { disposed = true; controller.abort(); window.clearTimeout(retry); socket?.close(); };
   }, [id, token, visible]);
 
   useLayoutEffect(() => {

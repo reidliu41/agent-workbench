@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { StudyNote } from "@agent-workbench/protocol";
 
@@ -18,7 +19,6 @@ function warnIfUnsaved(event: BeforeUnloadEvent) {
 
 function createNote(taskId: string, token: string) {
   const url = "/api/sessions/" + encodeURIComponent(taskId) + "/study-note";
-  const headers = { Authorization: "Bearer " + token };
   const oldKey = "agent-workbench.study.notes.v1." + taskId;
   const listeners = new Set<() => void>();
   let state: NoteState = { text: "", revision: null, path: "", phase: "loading" };
@@ -49,7 +49,7 @@ function createNote(taskId: string, token: string) {
     const before = state;
     reading = true;
     try {
-      const result = await fetch(url, { headers, cache: "no-store", signal: AbortSignal.timeout(15000) });
+      const result = await apiFetch(token, url, { signal: AbortSignal.timeout(15000) });
       if (!result.ok) throw new Error(result.status === 404 ? "Notes unavailable. Check the session or restart the updated Workbench." : "Could not read the note from disk.");
       const file: StudyNote = await result.json();
       if (state !== before) return; // The user started typing during refresh.
@@ -87,8 +87,8 @@ function createNote(taskId: string, token: string) {
       while (state.phase === "pending") {
         const { text, revision, legacy } = state;
         const body = JSON.stringify({ text, revision });
-        const result = await fetch(url, {
-          method: "PUT", headers: { ...headers, "Content-Type": "application/json" },
+        const result = await apiFetch(token, url, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
           body, keepalive: body.length < 20000, signal: AbortSignal.timeout(15000),
         });
         if (result.status === 409) {

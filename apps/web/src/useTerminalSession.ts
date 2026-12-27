@@ -1,3 +1,4 @@
+import { apiFetch, LoginError, openSocket } from "./gatewayAuth";
 import { useEffect, useRef, useState } from "react";
 import { Terminal, type ILinkHandler, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -82,6 +83,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
     if (!container) return;
     let disposed = false;
     let socket: WebSocket | undefined;
+    let connecting: AbortController | undefined;
     let reconnectTimer: number | undefined;
     let fontFrame: number | undefined;
     let scrollFrame: number | undefined;
@@ -391,8 +393,17 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
     const observer = new ResizeObserver(resize);
     observer.observe(container);
 
-    function connect(): void {
+    function retryConnection() {
+      menus?.reset();
+      setStatus("reconnecting");
+      reconnectTimer = window.setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 5000);
+    }
+
+    async function connect() {
       if (disposed) return;
+      connecting?.abort();
+      const attempt = connecting = new AbortController();
       wheel.reset();
       scrollbar?.cancel();
       cancelNavigation(true);
@@ -402,8 +413,19 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       if (hasConnected) terminal.reset();
       questionRetries = 4;
       latestQuestionLocated = !questions.length;
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const current = new WebSocket(`${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}${mobile ? "&mobile=1" : ""}${channel === "shell" ? "&shellOnly=1" : ""}`);
+      const flags = new URLSearchParams();
+      if (mobile) flags.set("mobile", "1");
+      if (channel === "shell") flags.set("shellOnly", "1");
+      let current: WebSocket;
+      try {
+        current = await openSocket(token, flags.toString() ? "/ws?" + flags : "/ws", attempt.signal);
+      } catch (error) {
+        if (attempt.signal.aborted) return;
+        setError(error instanceof Error ? error.message : "Could not connect to Workbench.");
+        if (error instanceof LoginError) setStatus("error");
+        else retryConnection();
+        return;
+      }
       socket = current;
       current.addEventListener("open", () => {
         if (disposed || socket !== current) return;
@@ -475,10 +497,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       });
       current.addEventListener("close", () => {
         if (disposed || socket !== current) return;
-        menus?.reset();
-        setStatus("reconnecting");
-        reconnectTimer = window.setTimeout(connect, reconnectDelay);
-        reconnectDelay = Math.min(reconnectDelay * 2, 5000);
+        retryConnection();
       });
     }
 
@@ -495,7 +514,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
           reader.onerror = reject;
           reader.readAsDataURL(image);
         });
-        const response = await fetch(`/api/sessions/${task.id}/uploads/images?token=${encodeURIComponent(token)}`, {
+        const response = await apiFetch(token, `/api/sessions/${task.id}/uploads/images`, {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ contentBase64, fileName: image.name, mimeType: image.type }),
         });
@@ -693,6 +712,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       cancelNavigation(true);
       menus?.reset();
       disposed = true;
+      connecting?.abort();
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       if (fontFrame !== undefined) window.cancelAnimationFrame(fontFrame);
       if (scrollFrame !== undefined) window.cancelAnimationFrame(scrollFrame);

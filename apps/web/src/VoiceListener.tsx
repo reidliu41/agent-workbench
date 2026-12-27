@@ -1,3 +1,4 @@
+import { LoginError, openSocket } from "./gatewayAuth";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import {
   approvalMode, voiceWindowMs, type ApprovalChoice, type AutoYes, type NativeCliSession, type VoiceAction,
@@ -165,12 +166,24 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
         else finish(prompt.id);
       }
     }
-    function connect() {
-      if (disposed || document.hidden || socket) return;
-      const url = new URL("/ws/voice", location.href);
-      url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-      url.searchParams.set("token", token);
-      const ws = socket = new WebSocket(url);
+    let connecting: AbortController | undefined;
+    function disconnected(unauthorized: boolean) {
+      reset();
+      for (const id of latest.current.automatic.keys()) setAutomatic(id);
+      if (!document.hidden && !attempt) warn("Approval alerts disconnected. Review requests in Codex until the gateway reconnects.");
+      if (!unauthorized && !document.hidden) retry = window.setTimeout(connect, Math.min(30000, 1500 * 2 ** Math.min(5, attempt++)));
+    }
+    async function connect() {
+      if (disposed || document.hidden || socket || connecting) return;
+      clearTimeout(retry);
+      const request = connecting = new AbortController();
+      let ws: WebSocket;
+      try { ws = await openSocket(token, "/ws/voice", request.signal); }
+      catch (error) {
+        if (!request.signal.aborted) disconnected(error instanceof LoginError);
+        return;
+      } finally { if (connecting === request) connecting = undefined; }
+      socket = ws;
       ws.onopen = () => { if (socket === ws) sync(); };
       ws.onmessage = event => {
         if (socket !== ws) return;
@@ -186,14 +199,13 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
       ws.onclose = event => {
         if (socket !== ws) return;
         socket = undefined;
-        reset();
-        for (const id of latest.current.automatic.keys()) setAutomatic(id);
-        if (!document.hidden && !attempt) warn("Approval alerts disconnected. Review requests in Codex until the gateway reconnects.");
-        if (event.code !== 1008 && !document.hidden) retry = window.setTimeout(connect, Math.min(30000, 1500 * 2 ** Math.min(5, attempt++)));
+        disconnected(event.code === 1008);
       };
     }
     function closeSocket() {
       clearTimeout(retry);
+      connecting?.abort();
+      connecting = undefined;
       socket?.close();
       socket = undefined;
     }

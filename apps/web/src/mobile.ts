@@ -12,7 +12,6 @@ export function prepareMobile(): void {
   const url = new URL(location.href);
   const fromDesktopEntry = url.pathname !== "/mobile/";
   url.pathname = "/mobile/";
-  url.searchParams.delete("token");
   history.replaceState(history.state, "", url);
   document.documentElement.classList.add("aw-mobile");
   if (fromDesktopEntry) {

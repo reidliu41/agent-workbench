@@ -1,3 +1,4 @@
+import { apiFetch } from "../gatewayAuth";
 import React, { useEffect, useState } from "react";
 import { parseLesson, type Request, type Lesson } from "./lesson";
 
@@ -24,8 +25,8 @@ export default function LessonWait({ request, token, taskId, enabled, finish }: 
       }
       if (!document.hidden) {
         try {
-          const response = await fetch(`/api/sessions/${encodeURIComponent(taskId)}/learn/${request.id}?version=${encodeURIComponent(version)}`, {
-            headers: { Authorization: "Bearer " + token }, signal: controller.signal, cache: "no-store"
+          const response = await apiFetch(token, `/api/sessions/${encodeURIComponent(taskId)}/learn/${request.id}?version=${encodeURIComponent(version)}`, {
+            signal: controller.signal
           });
           if (!response.ok) throw new Error();
           const reply = await response.json();

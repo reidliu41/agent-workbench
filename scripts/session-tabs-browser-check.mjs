@@ -26,6 +26,23 @@ const startsBefore = (await events()).filter((entry) => entry.kind === "tty.star
 const browser = await puppeteer.launch({ executablePath: process.env.AGENT_WORKBENCH_CHROME_PATH, headless: true, defaultViewport: { width: 1680, height: 1050 }, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const page = await browser.newPage(); page.setDefaultTimeout(12000);
 const errors = [], parentOpens = [];
+const ticketTargets = new Set();
+let authenticated = 0;
+page.on("request", request => {
+  const url = new URL(request.url());
+  if (url.origin !== base) return;
+  if (request.headers().referer?.includes(token)) errors.push("Token in referrer");
+  if (!url.pathname.startsWith("/api/") || url.pathname === "/api/health") return;
+  if (url.searchParams.has("token")) errors.push("Token in API URL");
+  if (request.headers().authorization !== "Bearer " + token) errors.push("Missing API bearer");
+  else authenticated++;
+  if (url.pathname === "/api/ws-ticket") ticketTargets.add(JSON.parse(request.postData()).target);
+});
+const network = await page.createCDPSession();
+await network.send("Network.enable");
+network.on("Network.webSocketCreated", ({ url }) => {
+  if (url.includes(token) || new URL(url).searchParams.has("ticket")) errors.push("Credential in socket URL");
+});
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/api/native-sessions/open")) parentOpens.push(request.postData()); });
 let phase = "open source session";
@@ -43,7 +60,7 @@ async function openTab(selector, n, context = false, keyboard = false, reload = 
   const link = await page.$eval('.session-actions-menu a[role="menuitem"]', (el) => ({ href: el.href, target: el.target, rel: el.rel, text: el.textContent }));
   const url = new URL(link.href);
   assert.equal(url.origin, base); assert.equal(url.searchParams.get("backend"), "codex"); assert.equal(url.searchParams.get("session"), id(n));
-  assert.equal(url.searchParams.get("token"), token); assert.equal(url.searchParams.has("view"), false);
+  assert.equal(url.searchParams.has("token"), false); assert.equal(url.searchParams.has("view"), false);
   for (const key of ["stack", "tags", "returnView"]) assert.equal(url.searchParams.has(key), false);
   assert.equal(link.target, "_blank"); assert.ok(link.rel.split(" ").includes("noopener")); assert.equal(link.text, "Open in new tab");
   const created = browser.waitForTarget((target) => target.type() === "page" && target.url() === link.href, { timeout: 12000 });
@@ -69,6 +86,8 @@ async function openTab(selector, n, context = false, keyboard = false, reload = 
 }
 try {
   await page.goto(`${base}/?token=${token}&backend=codex&session=${id(2)}&stack=${stack}&tags=${tag}`, { waitUntil: "networkidle0" });
+  assert.equal(new URL(page.url()).searchParams.has("token"), false);
+  assert.ok(authenticated > 0 && ticketTargets.has("/ws") && ticketTargets.has("/ws?activity=1"));
   await waitSession(page, 2); await page.type('[aria-label="Search sessions"]', "Saved Codex");
   await selectWorkspaceView(page, "Board"); await page.waitForSelector(".session-board-card");
   phase = "sidebar three dots, same session and reload";

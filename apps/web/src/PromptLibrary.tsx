@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PROMPT_CONTENT_LIMIT, PROMPT_TITLE_LIMIT, pinnedFirst } from "@agent-workbench/protocol";
@@ -69,7 +70,7 @@ export function PromptLibrary({ token, canInsert, onInsert }: {
     const controller = new AbortController();
     setLoading(true);
     setError(undefined);
-    void fetch(`/api/prompts?token=${encodeURIComponent(token)}`, { signal: controller.signal })
+    void apiFetch(token, "/api/prompts", { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load prompts. Close and reopen to retry.");
         const result = await response.json() as SavedPrompt[];
@@ -185,7 +186,7 @@ export function PromptLibrary({ token, canInsert, onInsert }: {
     setBusy(true);
     setError(undefined);
     try {
-      const response = await fetch(`/api/prompts${draft.id ? `/${encodeURIComponent(draft.id)}` : ""}?token=${encodeURIComponent(token)}`, {
+      const response = await apiFetch(token, `/api/prompts${draft.id ? `/${encodeURIComponent(draft.id)}` : ""}`, {
         method: draft.id ? "PUT" : "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ title: draft.title.trim(), content: draft.content }),
@@ -206,7 +207,7 @@ export function PromptLibrary({ token, canInsert, onInsert }: {
   async function togglePin(prompt: SavedPrompt): Promise<void> {
     if (busyRef.current) return; busyRef.current = true; keepPreview(); setPreview(undefined); setBusy(true); setError(undefined);
     try {
-      const response = await fetch(`/api/prompts/${encodeURIComponent(prompt.id)}/pin?token=${encodeURIComponent(token)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ pinned: !prompt.pinned }) });
+      const response = await apiFetch(token, `/api/prompts/${encodeURIComponent(prompt.id)}/pin`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ pinned: !prompt.pinned }) });
       const saved = await response.json() as SavedPrompt & { message?: string };
       if (!response.ok) throw new Error(saved.message || "Could not pin this prompt. Please try again.");
       setPrompts((items) => items.map((item) => item.id === saved.id ? saved : item));
@@ -218,7 +219,7 @@ export function PromptLibrary({ token, canInsert, onInsert }: {
     if (!deleting || busyRef.current) return;
     busyRef.current = true; setBusy(true); setError(undefined);
     try {
-      const response = await fetch(`/api/prompts/${encodeURIComponent(deleting.id)}?token=${encodeURIComponent(token)}`, { method: "DELETE" });
+      const response = await apiFetch(token, `/api/prompts/${encodeURIComponent(deleting.id)}`, { method: "DELETE" });
       if (!response.ok && response.status !== 404) throw new Error("Could not delete the prompt. Please try again.");
       setPrompts((current) => current.filter((prompt) => prompt.id !== deleting.id));
       setTemporaryContent((current) => { const next = { ...current }; delete next[deleting.id]; return next; });

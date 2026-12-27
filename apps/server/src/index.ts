@@ -12,6 +12,7 @@ import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { codexResumeArgs } from "./codexTerminal.js";
 import { CodexHistoryBridge } from "./codexHistoryBridge.js";
+import { socketTickets } from "./socketTickets.js";
 import { VoiceApprovals } from "./voiceApprovals.js";
 import { connectSideChat } from "./sideChat.js";
 import { trackMouseEncoding } from "./terminalMouseEncoding.js";
@@ -181,7 +182,23 @@ export async function prepareGateway(
 ) {
   const { host, port, token } = options;
   const { worktreeRoot, eventBus, store, orchestrator, skills, center, terminals, handoffs, backups } = sessions;
-  const app = Fastify({ logger: options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1" });
+  const logRequests = options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1";
+  const app = Fastify({ logger: logRequests ? {
+    serializers: {
+      req: (req: FastifyRequest) => ({ method: req.method, url: req.url.split("?", 1)[0], remoteAddress: req.ip }),
+    },
+  } : false });
+  const tickets = socketTickets();
+  function socketAuthorized(request: FastifyRequest): boolean {
+    const origin = request.headers.origin;
+    if (origin && !isAllowedOrigin(origin, request.headers.host)) return false;
+    const protocols = request.headers["sec-websocket-protocol"];
+    if (protocols !== undefined) return tickets.consume(request.url, protocols);
+    // Existing tabs and non-browser clients can reconnect during an upgrade.
+    return extractToken({
+      authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token,
+    }) === token;
+  }
   // A retired router must never close established terminal and approval sockets.
   await app.register(websocket, managed ? { options: { clientTracking: false } } : {});
 
@@ -191,7 +208,7 @@ export async function prepareGateway(
   });
 
   app.addHook("preHandler", async (request, reply) => {
-    if (request.url.startsWith("/api/health")) {
+    if (request.routeOptions.url === "/api/health") {
       return;
     }
     if (request.url.startsWith("/ws")) {
@@ -206,6 +223,16 @@ export async function prepareGateway(
 
   // Authenticate before accepting the larger browser library body.
   const isBackupDownload = registerBackups(app, store.path, backups, (request, reply) => requireToken(request, reply, token));
+
+  app.post("/api/ws-ticket", { bodyLimit: 2048 }, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    // The shared preHandler validates the bearer and Origin. This endpoint
+    // never accepts the legacy query parameter as its credential.
+    if (!request.headers.authorization) return reply.code(401).send({ error: "Unauthorized." });
+    const ticket = tickets.issue((request.body as { target?: unknown } | undefined)?.target);
+    if (!ticket) return reply.code(400).send({ error: "Invalid WebSocket destination." });
+    return { ticket };
+  });
 
   app.get("/api/health", async () => ({
     ok: true,
@@ -338,6 +365,7 @@ export async function prepareGateway(
 
   // Only the mobile entry point is inside the installed app's service-worker scope.
   app.get("/mobile/", async (_request, reply) => {
+    reply.header("Referrer-Policy", "strict-origin");
     const index = await findWebAsset("mobile/index.html");
     if (!index) return reply.code(404).send({ error: "Web build not found." });
     return reply.type("text/html").header("Cache-Control", "no-store").send(createReadStream(index));
@@ -351,6 +379,7 @@ export async function prepareGateway(
   }
 
   app.get("/", async (request, reply) => {
+    reply.header("Referrer-Policy", "strict-origin").header("Cache-Control", "no-store");
     const indexPath = await findWebAsset("index.html");
     if (indexPath) {
       return reply.type("text/html").send(await readFile(indexPath, "utf8"));
@@ -358,7 +387,7 @@ export async function prepareGateway(
 
     const webHost = process.env.AGENT_WORKBENCH_WEB_PUBLIC_HOST ?? request.hostname.split(":")[0] ?? "127.0.0.1";
     const webPort = numberFromEnv("AGENT_WORKBENCH_WEB_PORT", 5173);
-    const devUi = `http://${webHost}:${webPort}/?token=${encodeURIComponent(token)}`;
+    const devUi = `http://${webHost}:${webPort}/`;
     return reply.type("text/html").send(`<!doctype html>
 <html lang="en">
   <head>
@@ -372,7 +401,7 @@ export async function prepareGateway(
   </head>
   <body>
     <h1>Agent Workbench API is running</h1>
-    <p>In development, open the Web UI at <a href="${devUi}">${devUi}</a>.</p>
+    <p>In development, open the Web UI at <a href="${devUi}">${devUi}</a> with your private sign-in link.</p>
     <p>Health endpoint: <code>/api/health</code></p>
   </body>
 </html>`);
@@ -879,8 +908,7 @@ export async function prepareGateway(
 
   // High-frequency output stays on the selected room's authenticated connection.
   app.get("/ws/mix/:id", { websocket: true }, (socket, request) => {
-    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
-    if (provided !== token) return socket.close(1008, "Unauthorized");
+    if (!socketAuthorized(request)) return socket.close(1008, "Unauthorized");
     const { id } = request.params as { id: string };
     void orchestrator.mix.open(id).then(() => {
       if (socket.readyState !== socket.OPEN) return;
@@ -1261,25 +1289,18 @@ export async function prepareGateway(
   });
 
   app.get("/ws/side-chat/:id", { websocket: true }, (socket, request) => {
-    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
-    if (provided !== token) return socket.close(1008, "Unauthorized");
+    if (!socketAuthorized(request)) return socket.close(1008, "Unauthorized");
     terminals.sideChat((request.params as { id: string }).id, socket);
   });
 
   app.get("/ws/voice", { websocket: true }, (socket, request) => {
-    const provided = extractToken({ authorization: request.headers.authorization, queryToken: (request.query as { token?: string }).token });
-    if (provided !== token) return socket.close(1008, "Unauthorized");
+    if (!socketAuthorized(request)) return socket.close(1008, "Unauthorized");
     terminals.voice.connect(socket);
   });
 
   app.get("/ws", { websocket: true }, (connection, request) => {
-    const query = request.query as { token?: string; activity?: string; mobile?: string; shellOnly?: string };
-    const provided = extractToken({
-      authorization: request.headers.authorization,
-      queryToken: query.token,
-    });
-
-    if (provided !== token) {
+    const query = request.query as { activity?: string; mobile?: string; shellOnly?: string };
+    if (!socketAuthorized(request)) {
       connection.close(1008, "Unauthorized");
       return;
     }

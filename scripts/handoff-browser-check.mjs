@@ -12,7 +12,10 @@ const queue = async () => (await readFile(statePath + ".log", "utf8")).trim().sp
 const click = async (selector, text) => { assert.ok(await page.$$eval(selector, (buttons, text) => { const button = buttons.find((item) => (item.querySelector('strong')?.textContent ?? item.textContent) === text); if (!button || button.disabled) return false; button.click(); return true; }, text), `Missing or disabled button: ${text}`); };
 const setText = (label, value) => page.$eval(`textarea[aria-label="${label}"]`, (el, value) => { assertEditable(el); function assertEditable(el) { if (el.readOnly || el.disabled) throw new Error('Textarea must be editable'); } const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set; setter.call(el, value); el.dispatchEvent(new Event("input", { bubbles: true })); }, value);
 const savedMode = (mode) => page.waitForResponse((response) => { const request = response.request(); if (request.method() !== 'PATCH' || !request.url().includes('/api/session-graph')) return false; const body = JSON.parse(request.postData()); return body.operation?.type === 'handoff.mode' && body.operation.mode === mode && response.status() === 200; });
-const autoResult = () => page.waitForResponse((response) => { const request = response.request(); return request.method() === 'POST' && request.url().includes('/api/handoffs?') && JSON.parse(request.postData()).mode === 'auto'; });
+const autoResult = () => page.waitForResponse((response) => {
+  const request = response.request();
+  return request.method() === 'POST' && new URL(request.url()).pathname === '/api/handoffs' && JSON.parse(request.postData()).mode === 'auto';
+});
 const setQueueFailure = async (id, value) => { const state = JSON.parse(await readFile(statePath, 'utf8')); state.threads.find((item) => item.id === id).failQueue = value; if (backendId === 'claude') state.failList = value; await writeFile(statePath, JSON.stringify(state)); };
 const api = async (method, path, body) => { const response = await fetch(base + path + (path.includes("?") ? "&" : "?") + `token=${token}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
 const edge = `.graph-edge[data-source="${ids[0]}"][data-target="${ids[1]}"]`;

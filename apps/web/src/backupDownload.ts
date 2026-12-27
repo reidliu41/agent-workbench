@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import type { BackupProgress } from "@agent-workbench/protocol";
 import { collectBrowserData } from "./browserBackup";
 
@@ -71,8 +72,8 @@ export async function downloadBackup(token: string, agent: string, stamp: string
     signal.throwIfAborted();
     report({ label: "Creating backup" });
     const query = new URLSearchParams({ offset: String(new Date().getTimezoneOffset()), stamp });
-    const response = await fetch("/api/backups/" + encodeURIComponent(agent) + "?" + query, {
-      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    const response = await apiFetch(token, "/api/backups/" + encodeURIComponent(agent) + "?" + query, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
       body, cache: "no-store", signal,
     });
     const item = await readDownload(response, report);

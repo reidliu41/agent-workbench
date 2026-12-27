@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type ShellPane } from "@agent-workbench/protocol";
@@ -28,12 +29,12 @@ export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialCo
   const [target, setTarget] = useState<ShellSelectionTarget>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true), [running, setRunning] = useState(false);
-  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection?token=${encodeURIComponent(token)}&choose=1${pane ? "&paneId=" + encodeURIComponent(pane) : ""}`;
+  const endpoint = `/api/sessions/${encodeURIComponent(sessionId)}/shell/selection?choose=1${pane ? "&paneId=" + encodeURIComponent(pane) : ""}`;
 
   async function destination(signal?: AbortSignal): Promise<void> {
     setLoading(true);
     try {
-      const response = await fetch(endpoint, { signal, cache: "no-store" });
+      const response = await apiFetch(token, endpoint, { signal, cache: "no-store" });
       if (response.status === 404) throw new Error("Run in Shell requires the updated gateway. Restart Workbench when active CLI and Shell tasks can be interrupted.");
       const body = await response.json();
       if (!response.ok) throw new Error(body.message ?? "Could not check Shell.");
@@ -55,7 +56,7 @@ export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialCo
     const controller = new AbortController();
     void destination(controller.signal);
     return () => { mounted.current = false; controller.abort(); };
-  }, [endpoint]);
+  }, [endpoint, token]);
   useLayoutEffect(() => { editor.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
@@ -75,7 +76,7 @@ export function ShellSelectionDialog({ sessionId, sessionTitle, token, initialCo
       const signature = JSON.stringify([content, target]);
       if (attempt.current?.signature !== signature) attempt.current = { signature, requestId: globalThis.crypto?.randomUUID?.() ?? `selection-${Date.now()}-${Math.random().toString(36).slice(2)}` };
       const { requestId } = attempt.current;
-      const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId, content, target }) });
+      const response = await apiFetch(token, endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestId, content, target }) });
       const body = await response.json();
       if (!response.ok) {
         // A changed destination requires another explicit review/click. Never

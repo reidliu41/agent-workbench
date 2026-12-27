@@ -57,7 +57,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1500, height: 850 } });
   page.setDefaultTimeout(7000);
   let alert;
-  await page.routeWebSocket(/\/ws\/voice\?/, socket => { alert = socket; });
+  await page.routeWebSocket(/\/ws\/voice$/, socket => { alert = socket; });
   const errors = [], catalogs = [], opens = [], stops = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => {
@@ -117,7 +117,7 @@ try {
   await row("claude").locator(".session-actions-button").click();
   await page.getByRole("menuitem", { name: "Move on Board" }).click();
   const doing = page.getByRole("menuitemradio", { name: "Doing" });
-  await page.route("**/api/session-board?token=*", route =>
+  await page.route("**/api/session-board", route =>
     route.fulfill({ status: 503, json: { message: "Board unavailable" } }), { times: 1 });
   await doing.click();
   await page.getByRole("menu").getByRole("alert").waitFor();

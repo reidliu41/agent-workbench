@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useEffect, useRef, useState } from "react";
 import { captureKinds, captureOptions, type Capture, type CaptureCleanup, type CaptureKind, type CapturePage,
   type CaptureSettings, type CaptureSkill, type Task } from "@agent-workbench/protocol";
@@ -12,9 +13,9 @@ const bytes = (size: number) => size >= 1024 ** 3 ? (size / 1024 ** 3).toFixed(2
 const when = (item: Capture) => new Date(item.created).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 async function request(path: string, token: string, method = "GET", body?: unknown, signal?: AbortSignal) {
-  const response = await fetch("/api/captures" + path, {
+  const response = await apiFetch(token, "/api/captures" + path, {
     method, signal, cache: "no-store",
-    headers: { authorization: "Bearer " + token, ...(body ? { "content-type": "application/json" } : {}) },
+    headers: body ? { "content-type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) {

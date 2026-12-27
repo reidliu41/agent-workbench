@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import type { Terminal } from "@xterm/xterm";
 import { INLINE_ANSWER_LINES } from "@agent-workbench/protocol";
 import { answerSamples, cachedAnswer, indexAnswer, matchAnswerRows, questionLookup, visibleAnswers } from "./answerLines";
@@ -63,10 +64,9 @@ export function attachLineNumbers(terminal: DisplayTerminal, taskId: string, tok
       const current = request = new AbortController();
       try {
         const url = new URL("/api/sessions/" + encodeURIComponent(taskId) + "/answer-lines", location.href);
-        url.searchParams.set("token", token);
         if (ids.length) url.searchParams.set("ids", ids.join(","));
         if (samples) url.searchParams.set("match", samples);
-        const response = await fetch(url, { signal: current.signal, cache: "no-store" });
+        const response = await apiFetch(token, url, { signal: current.signal, cache: "no-store" });
         if (!response.ok) throw new Error();
         const body = await response.json();
         if (current.signal.aborted) return;
