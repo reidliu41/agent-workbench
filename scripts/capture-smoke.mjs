@@ -1,3 +1,4 @@
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
@@ -154,7 +155,7 @@ try {
   const input = (await events()).filter(e => e.kind === "tty.input" && e.data.includes("aw-capture"));
   assert.match(input.at(-1).data, /\$aw-capture/);
   assert.doesNotMatch(input.at(-1).data, /[\r\n]/);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await selectWorkspaceView(page, "Settings");
   await page.locator(".capture-panel").getByText("Manage files").click();
   await page.getByLabel("PNG resolution").selectOption("1");
   await page.waitForFunction(() => document.querySelector(".capture-options label:nth-child(3) select")?.value === "1");

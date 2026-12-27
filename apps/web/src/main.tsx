@@ -41,7 +41,8 @@ import { VoiceProvider, VoiceSettings } from "./VoiceApproval";
 import "./styles.css";
 import "./theme.css";
 import { mobile, mobileTokenKey, prepareMobile } from "./mobile";
-import { MobileLogin, MobileNavigation } from "./MobileControls";
+import { desktopViews, MobileLogin, MobileNavigation } from "./MobileControls";
+import { ViewMenu } from "./ViewMenu";
 import "./mobile.css";
 import "./sessionPanes.css";
 const NativeTerminalWorkspace = React.lazy(() => import("./NativeTerminalWorkspace"));
@@ -493,27 +494,22 @@ function App(): React.JSX.Element {
         <div className="brand">
           <span className="brand-mark">AW</span>
           {(!mobile || !sessionId || view !== "session") && activity}
-          <div className="brand-copy">
-            <h1>Agent <span>Workbench</span></h1>
-            {!mobile && <nav aria-label="Workspace views" className="brand-actions">
-              <button aria-pressed={view === "settings"} className="secondary compact-button" onClick={() => setView(view === "settings" ? "session" : "settings")} type="button">Settings</button>
-              <button aria-label="Graph" aria-pressed={view === "graph"} className="secondary compact-button" onClick={() => {
-                if (view === "graph") setView(viewBeforeGraph.current);
-                else { viewBeforeGraph.current = view; setView("graph"); }
-              }} type="button">Graph</button>
-              <button aria-label="Board" aria-pressed={view === "board"} className="secondary compact-button" onClick={() => {
-                if (view === "board") setView(viewBeforeBoard.current);
-                else { viewBeforeBoard.current = view; setView("board"); }
-              }} type="button">Board</button>
-              <button title="Pull requests" aria-pressed={view === "prs"} className="secondary compact-button" onClick={() => setView(view === "prs" ? "session" : "prs")} type="button">PR</button>
-            </nav>}
-          </div>
+          <h1>Agent <span>Workbench</span></h1>
         </div>
         <section className="native-session-browser">
-          <h2 className="session-browser-tabs">
-            <button type="button" aria-pressed={!projects} onClick={() => { setSessionMenu(undefined); setProjects(false); }}>Sessions</button>
-            <button type="button" aria-pressed={projects} onClick={() => { setSessionMenu(undefined); setProjects(true); }}>Projects</button>
-          </h2>
+          <div className="session-browser-header">
+            <h2 className="session-browser-tabs">
+              <button type="button" aria-pressed={!projects} onClick={() => { setSessionMenu(undefined); setProjects(false); }}>Sessions</button>
+              <button type="button" aria-pressed={projects} onClick={() => { setSessionMenu(undefined); setProjects(true); }}>Projects</button>
+            </h2>
+            {!mobile && <ViewMenu label="Views" groupLabel="Workspace views" views={desktopViews}
+              active={view === "session" ? undefined : view} select={next => {
+                if (next !== view) setView(next);
+                else if (next === "graph") setView(viewBeforeGraph.current);
+                else if (next === "board") setView(viewBeforeBoard.current);
+                else setView("session");
+              }} />}
+          </div>
           {projects ? <React.Suspense fallback={<p className="empty">Loading projects…</p>}>
             <ProjectBrowser api={api} backends={backends} catalogs={catalogs} active={activeKey} canSplit={canSplit} drag={drag}
               refresh={refresh} onMenu={showSessionMenu} onOpen={openSession} onNew={(agent, path) => setFolderDialog({ agent, path })} />

@@ -1,4 +1,5 @@
 // Run with AGENT_WORKBENCH_BROWSER_CHECK via native-smoke.mjs (isolated sessions).
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
@@ -36,7 +37,7 @@ async function waitSession(target, n) {
 async function openTab(selector, n, context = false, keyboard = false, reload = false) {
   await page.bringToFront();
   const sourceUrl = page.url(), sourceOpens = parentOpens.length;
-  const sourceView = await page.$eval('.brand-actions [aria-pressed="true"]', (el) => el.textContent);
+  const sourceView = await page.$eval('.session-browser-header .view-trigger[data-active]', (el) => el.dataset.active);
   await page.click(context ? selector : `${selector} .session-actions-button`, context ? { button: "right" } : {});
   await page.waitForSelector('.session-actions-menu a[role="menuitem"]');
   const link = await page.$eval('.session-actions-menu a[role="menuitem"]', (el) => ({ href: el.href, target: el.target, rel: el.rel, text: el.textContent }));
@@ -60,7 +61,7 @@ async function openTab(selector, n, context = false, keyboard = false, reload = 
   assert.equal(new URL(child.url()).searchParams.has("tags"), false);
   if (reload) { await child.reload({ waitUntil: "networkidle0" }); await waitSession(child, n); }
   assert.equal(page.url(), sourceUrl); assert.equal(parentOpens.length, sourceOpens);
-  assert.equal(await page.$eval('.brand-actions [aria-pressed="true"]', (el) => el.textContent), sourceView);
+  assert.equal(await page.$eval('.session-browser-header .view-trigger[data-active]', (el) => el.dataset.active), sourceView);
   assert.equal(await page.$eval(".native-session-heading code", (el) => el.textContent), id(2));
   assert.equal(await page.$eval(".native-session-row.selected", (el) => el.dataset.sessionId), id(2));
   assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), "Saved Codex");
@@ -69,7 +70,7 @@ async function openTab(selector, n, context = false, keyboard = false, reload = 
 try {
   await page.goto(`${base}/?token=${token}&backend=codex&session=${id(2)}&stack=${stack}&tags=${tag}`, { waitUntil: "networkidle0" });
   await waitSession(page, 2); await page.type('[aria-label="Search sessions"]', "Saved Codex");
-  await page.click('[aria-label="Board"]'); await page.waitForSelector(".session-board-card");
+  await selectWorkspaceView(page, "Board"); await page.waitForSelector(".session-board-card");
   phase = "sidebar three dots, same session and reload";
   await openTab(`.native-session-row[data-session-id="${id(2)}"]`, 2, false, false, true);
   assert.equal((await events()).filter((entry) => entry.kind === "tty.start").length, startsBefore, "opening an already attached session must reuse its CLI");
@@ -79,7 +80,7 @@ try {
   await openTab(`.session-board-card[data-session-id="${id(4)}"]`, 4);
   phase = "Board right click";
   await openTab(`.session-board-card[data-session-id="${id(5)}"]`, 5, true);
-  await page.bringToFront(); await page.click('[aria-label="Graph"]'); await page.waitForSelector(".graph-stack-summary");
+  await page.bringToFront(); await selectWorkspaceView(page, "Graph"); await page.waitForSelector(".graph-stack-summary");
   phase = "Graph three dots";
   await openTab(`.graph-node[data-graph-node="${id(2)}"]`, 2);
   phase = "Graph right click";

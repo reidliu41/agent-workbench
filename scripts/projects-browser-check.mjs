@@ -1,4 +1,5 @@
 // Run after building the web app. No installed agents or real user profiles are needed.
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -80,6 +81,31 @@ try {
   };
   await page.goto(base + "/?token=" + token + "&backend=codex");
   await page.locator(".native-session-row").waitFor();
+  const views = page.getByRole("button", { name: "Views", exact: true });
+  const menu = page.getByRole("group", { name: "Workspace views" });
+  const start = page.url();
+  for (const width of [820, 1100, 1500]) {
+    await page.setViewportSize({ width, height: 850 });
+    const [sessions, projects, trigger] = await Promise.all([tab("Sessions"), tab("Projects"), views].map(b => b.boundingBox()));
+    const sidebar = await page.locator(".native-sidebar").boundingBox();
+    assert.ok(sessions.x + sessions.width < projects.x && projects.x + projects.width < trigger.x);
+    assert.ok(trigger.x + trigger.width < sidebar.x + sidebar.width && Math.abs(trigger.y - projects.y) < 4);
+  }
+  await views.hover();
+  await menu.waitFor();
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["Settings", "Graph", "Board", "PR"]);
+  await menu.getByRole("button", { name: "Board" }).hover();
+  await delay(220);
+  assert.ok(await menu.isVisible());
+  await page.mouse.move(400, 300);
+  await menu.waitFor({ state: "hidden" });
+  await views.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Graph");
+  await page.keyboard.press("Escape");
+  assert.ok(await views.evaluate(el => document.activeElement === el));
+  assert.equal(page.url(), start);
+  assert.deepEqual(opens, []);
   assert.deepEqual(catalogs, ["codex"]);
   await tab("Projects").click();
   await waiting();
@@ -179,10 +205,14 @@ try {
   await row("codex").locator(".session-actions-button").click();
   await page.getByRole("menuitem", { name: "Open to the right" }).click();
   await ready("codex");
-  await page.locator(".brand-actions [aria-label=Board]").click();
+  await selectWorkspaceView(page, "Board");
   await page.locator(".session-board-card").filter({ hasText: "Cache layout" }).waitFor();
   assert.equal(await page.locator(".session-board-card").count(), 1);
-  await page.locator(".brand-actions [aria-label=Board]").click();
+  await views.hover();
+  await menu.locator('[aria-pressed="true"][aria-label=Board]').waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await tab("Projects").getAttribute("aria-pressed"), "true");
+  await selectWorkspaceView(page, "Board");
   await pane("codex").locator(".pane-close").click();
   await ready("claude");
   await group(project).locator(".project-new").click();
@@ -220,6 +250,8 @@ try {
   phone.setDefaultTimeout(7000);
   await phone.goto(base + "/mobile/?token=" + token);
   await phone.locator(".session-browser-tabs button").last().tap();
+  assert.equal(await phone.getByRole("button", { name: "Views", exact: true }).count(), 0);
+  assert.deepEqual(await phone.locator(".mobile-nav button").allTextContents(), ["Sessions", "Board", "Graph", "PR", "Settings"]);
   await phone.locator('.project-list[aria-busy="false"]').waitFor();
   await phone.getByRole("button", { name: "Expand all projects" }).tap();
   for (const width of [320, 375, 430]) {

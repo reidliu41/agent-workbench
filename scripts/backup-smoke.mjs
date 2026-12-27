@@ -1,4 +1,5 @@
 // npm run build:package && npm run smoke:backup
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -318,10 +319,9 @@ try {
       await open.click();
       await panel.getByRole("progressbar").waitFor();
       await waitForScratch(1);
-      const settings = page.getByRole("button",{name:"Settings",exact:true});
-      await settings.click();
+      await selectWorkspaceView(page, "Settings");
       await panel.waitFor({state:"hidden"});
-      await settings.click();
+      await selectWorkspaceView(page, "Settings");
       await panel.getByRole("button",{name:"Cancel backup"}).click();
       await panel.getByText("Backup cancelled.").waitFor();
       await waitForScratch(0);

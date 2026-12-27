@@ -1,6 +1,7 @@
 // Run after the web build with node --import tsx scripts/voice-approval-smoke.mjs
 // Real isolated gateway, Unix RPC bridge and Chromium. Both speech and the
 // Codex peer are fixtures. Never authorize a host command in this test.
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -326,8 +327,8 @@ try {
     await row(id).locator(".native-session-row-open").click();
     await page.locator('.native-session-row.selected[data-session-id="' + id + '"]').waitFor();
   }
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await selectWorkspaceView(page, "Board");
+  await selectWorkspaceView(page, "Board");
   assert.deepEqual(await page.evaluate(() => [window.readers.length, window.announcements.length]), before);
   await say("reading the command");
   const unrelated = await endAttempt(null);
@@ -371,11 +372,11 @@ try {
   };
   await row(b).locator(".native-session-row-open").dragTo(page.locator(".native-session-view"));
   await checkMenu(page.locator('.session-pane[data-session-id="' + a + '"] .session-pane-heading'));
-  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await selectWorkspaceView(page, "Board");
   await checkMenu(page.locator('.session-board-card[data-session-id="' + a + '"]'));
-  await page.getByRole("button", { name: "Graph", exact: true }).click();
+  await selectWorkspaceView(page, "Graph");
   await checkMenu(page.locator('.graph-node[data-graph-node="' + a + '"]'));
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await selectWorkspaceView(page, "Settings");
   const all = page.getByRole("switch", { name: /Voice Approval/ });
   await page.locator(".voice-settings").getByText(/up to 3 minutes/).waitFor();
   const silent = page.getByRole("switch", { name: /Popup only/ });
@@ -466,7 +467,7 @@ try {
   await toggle(a);
   await card.waitFor({ state: "hidden" });
   await say("Yes");
-  if (!await all.isVisible()) await page.getByRole("button", { name: "Settings", exact: true }).click();
+  if (!await all.isVisible()) await selectWorkspaceView(page, "Settings");
   await toggle(a);
   await indicator(a).waitFor();
   await delay(100);

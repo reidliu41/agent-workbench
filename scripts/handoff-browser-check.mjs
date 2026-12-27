@@ -1,3 +1,4 @@
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import { selectAgent } from "./browser-agent.mjs";
 import assert from "node:assert/strict";
 import { readFile, appendFile, writeFile } from "node:fs/promises";
@@ -33,16 +34,16 @@ try {
   assert.equal(await page.$('.handoff-dialog'), null, 'focusing the page must not reopen historical reviews');
   phase = "only connection-level Handoff entries remain";
   const historyBefore = await api('GET', `/api/handoffs?backendId=${backendId}`);
-  await click('.brand-actions button', 'Graph');
+  await selectWorkspaceView(page, "Graph");
   await page.waitForFunction(() => document.querySelector('.native-session-view')?.hidden === false);
   assert.equal(await page.$('.handoff-inbox'), null, 'session view must have no handoff overlay');
-  await click('.brand-actions button', 'Board'); await page.waitForSelector('.session-board');
+  await selectWorkspaceView(page, "Board"); await page.waitForSelector('.session-board');
   assert.equal(await page.$('.handoff-inbox'), null, 'Board must have no handoff overlay');
   await page.reload({ waitUntil: 'networkidle0' }); await page.waitForSelector('.session-board');
   assert.equal(await page.$('.handoff-inbox'), null, 'refreshing outside Graph must not restore a floating launcher');
-  await click('.brand-actions button', 'Settings'); await page.waitForSelector('.settings-workspace');
+  await selectWorkspaceView(page, "Settings"); await page.waitForSelector('.settings-workspace');
   assert.equal(await page.$('.handoff-inbox'), null, 'Settings must have no handoff overlay');
-  await click('.brand-actions button', 'Graph'); await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`);
+  await selectWorkspaceView(page, "Graph"); await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`);
   assert.equal(await page.$('.handoff-inbox, [aria-label="Open handoff history"]'), null, 'returning to Graph must not restore the duplicate toolbar entry');
   assert.deepEqual(await api('GET', `/api/handoffs?backendId=${backendId}`), historyBefore, 'view switches must preserve handoff records without sending');
   assert.equal(await page.$('.handoff-dialog'), null);

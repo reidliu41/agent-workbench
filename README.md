@@ -12,6 +12,8 @@ Coding agents often run directly on a development machine or a test server, wher
 
 Desktop tools can also tie a workflow to a particular operating system or local setup. A browser-based interface lets you access the workspace across operating systems and devices, without depending on a specific desktop app or terminal. The coding agents and test tools still run in the environment where they are installed.
 
+On desktop, hover over or click **Views** beside **Projects** to open **Settings**, **Graph**, **Board** or **PR**. On mobile, use the bottom bar.
+
 Use **Projects** to find conversations across agents, **Activity** to see who needs input, **Board** to track progress and **Graph** to connect related tasks. Open a Shell to test in the same environment. Sessions in one checkout share file changes. Choose separate working directories or Git worktrees when you need independent edits.
 
 ## Interface previews

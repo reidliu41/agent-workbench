@@ -1,4 +1,5 @@
 // Real gateway + fake native CLI processes in the existing isolated harnesses.
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -144,7 +145,7 @@ try {
 
   phase = 'Graph shares live state and leaving a view removes its indicators';
   const startsBeforeNavigation = await starts();
-  await page.click('[aria-label="Graph"]'); await page.waitForSelector(icon(ids[0], 'graph')); await active(ids); await oneConnection();
+  await selectWorkspaceView(page, "Graph"); await page.waitForSelector(icon(ids[0], 'graph')); await active(ids); await oneConnection();
   assert.equal(await page.$('.session-board'), null, 'Board is unmounted while Graph is open');
   assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => el.dataset.icon), 'red');
   assert.equal(await page.$eval(icon(ids[0], 'graph'), (el) => getComputedStyle(el).animationName), 'session-working-pulse');
@@ -158,15 +159,15 @@ try {
   await steady(controls, monitor);
   await page.screenshot({ path: `/tmp/aw-session-activity-graph-${backend}.png` });
   controls[0].input('approval'); await active([ids[1]]);
-  await page.$$eval('.brand-actions button', (buttons) => buttons.find((button) => button.textContent === 'Settings').click());
+  await selectWorkspaceView(page, "Settings");
   await page.waitForSelector('.settings-workspace');
   assert.equal(await page.$('.graph-canvas'), null); assert.equal(await page.$('.session-board'), null);
   controls[1].input('idle'); await active([]);
-  await page.click('[aria-label="Graph"]'); await page.waitForSelector(icon(ids[0], 'graph')); await active([]); await oneConnection();
+  await selectWorkspaceView(page, "Graph"); await page.waitForSelector(icon(ids[0], 'graph')); await active([]); await oneConnection();
   for (const id of ids) assert.equal(await page.$eval(icon(id, 'graph'), (el) => getComputedStyle(el).animationName), 'none', 'returning to Graph reflects work completed while away');
   controls[0].input('working'); await active([ids[0]]);
   controls[1].input('working'); await active(ids);
-  await page.click('[aria-label="Board"]'); await page.waitForSelector(icon(ids[0], 'board')); await active(ids); await oneConnection();
+  await selectWorkspaceView(page, "Board"); await page.waitForSelector(icon(ids[0], 'board')); await active(ids); await oneConnection();
   assert.equal(await page.$('.graph-canvas'), null, 'Graph is unmounted while Board is open');
   await page.click('[aria-label="Expand all Board cards"]'); await active(ids);
   await page.click('[aria-label="Collapse all Board cards"]'); await active(ids);
@@ -267,7 +268,7 @@ try {
     await page.waitForSelector(`.session-pane[data-session-id="${ids[0]}"] .xterm`);
     await page.waitForSelector('.activity-trigger b', { hidden: true });
     assert.equal(await starts(), beforeReload, 'jumping to a running session reuses its PTY');
-    await page.click('[aria-label="Board"]'); await page.waitForSelector(icon(ids[0], 'board'));
+    await selectWorkspaceView(page, "Board"); await page.waitForSelector(icon(ids[0], 'board'));
     controls[0].input('status'); await active(ids);
   }
   controls[0].ws.close(); await delay(400); await active(ids);

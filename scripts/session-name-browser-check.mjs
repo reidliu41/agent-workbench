@@ -1,4 +1,5 @@
 // Run through native-smoke.mjs or claude-smoke.mjs; all sessions use temporary mock CLIs.
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -161,7 +162,7 @@ try {
   let saved = (await catalog()).sessions.find((session) => session.id === namedId);
   assert.equal(saved.customization.name, "Sample task"); assert.notEqual(saved.originalDisplayName, "Sample task");
   await page.reload({ waitUntil: "networkidle0" }); await title(namedId, "Sample task");
-  await page.click('[aria-label="Board"]');
+  await selectWorkspaceView(page, "Board");
   await page.waitForFunction((id) => document.querySelector(`.session-board-card[data-session-id="${id}"] strong`)?.textContent === "Sample task", {}, namedId);
   await page.waitForSelector(`[data-column="doing"] .session-board-card[data-session-id="${namedId}"]`);
   await page.click(`.session-board-card[data-session-id="${namedId}"] .session-board-card-open`); await title(namedId, "Sample task");
@@ -276,13 +277,13 @@ try {
   await page.waitForSelector('.session-pane[data-active="true"]');
   await open({ tab: true, right: true });
   await page.click(`${dialog} [aria-label="Close"]`);
-  await page.click('[aria-label="Board"]');
+  await selectWorkspaceView(page, "Board");
   await page.waitForSelector('.session-board-card');
   await open({ tab: true });
   assert.equal(await page.$(splitOption), null);
   await page.click(tabOption);
   await page.click(`${dialog} [aria-label="Close"]`);
-  await page.click('[aria-label="Board"]');
+  await selectWorkspaceView(page, "Board");
   await page.waitForSelector('.session-pane[data-active="true"]', { visible: true });
   await open({ right: true });
   await page.click(splitOption);

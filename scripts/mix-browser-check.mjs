@@ -1,3 +1,4 @@
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -108,12 +109,12 @@ export async function checkMix({ base, token, project, calls }) {
     assert.equal(await page.$eval(input, el => el.value), "@Codex ");
     await page.click('[aria-label="Cancel reply"]');
     await fill(input, "");
-    await button(".brand-actions", "Board");
+    await selectWorkspaceView(page, "Board");
     await page.waitForSelector(".session-board-card");
     await page.waitForFunction(() => document.querySelectorAll(".session-board-card").length === 2);
     await page.waitForFunction(() => [...document.querySelectorAll('[data-column="doing"] .session-board-card strong')]
       .some(el => el.textContent === "Input validation review"));
-    await button(".brand-actions", "Board");
+    await selectWorkspaceView(page, "Board");
     await page.waitForFunction(() => document.querySelector(".mix-bar span")?.textContent === "Discussion only");
     assert.equal((await calls()).length, initial + 2);
     await button(".mix-composer", "@ Mention");

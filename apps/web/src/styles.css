@@ -196,34 +196,6 @@ button.activity-trigger[aria-expanded=true] { border-color: var(--aw-accent); co
   box-shadow: 0 0 0 2px var(--aw-sidebar);
 }
 
-.native-sidebar .brand-copy {
-  display: contents;
-  flex: 1;
-  min-width: 0;
-}
-
-.native-sidebar .brand-actions {
-  display: grid;
-  gap: 4px;
-  grid-column: 1 / -1;
-  grid-template-columns: 1.18fr 1fr 1fr .65fr;
-  margin: 0;
-  width: 100%;
-}
-
-.native-sidebar .brand-actions .compact-button {
-  height: 32px;
-  min-height: 32px;
-  min-width: 0;
-  padding: 0 6px;
-}
-
-.native-sidebar .brand-actions button[aria-pressed="true"] {
-  background: #2b3625;
-  border-color: #d7ff7a;
-  color: #d7ff7a;
-}
-
 .native-sidebar .brand-mark {
   flex-shrink: 0;
 }
@@ -2110,19 +2082,7 @@ button.model-option:is(:hover,:focus-visible) { background: #40564a; border-colo
   margin-bottom: 14px;
 }
 
-.brand > div:first-of-type {
-  min-width: 0;
-}
-
-.brand-actions {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-
-.brand-actions .compact-button {
-  padding: 0 8px;
-}
+.brand h1 { min-width: 0; }
 
 .brand h1,
 .panel h2,
@@ -7210,13 +7170,13 @@ small {
 
 .capture-badge { background: var(--aw-accent); border-radius: 99px; padding: 2px 5px; font-size: 11px; color: var(--aw-accent-ink); }
 
-.native-session-controls .study-trigger:is([aria-expanded=true],[data-active=true]) {
+:is(.session-browser-header, .native-session-controls) .view-trigger:is([aria-expanded=true],[data-active]) {
   background: var(--aw-hover);
   border-color: var(--aw-border-hover);
   color: var(--aw-accent);
 }
-.study-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
-.study-menu {
+.view-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
+.view-menu {
   position: fixed;
   z-index: 100;
   width: 152px;
@@ -7228,7 +7188,7 @@ small {
   border-radius: 10px;
   box-shadow: 0 12px 36px #0008;
 }
-.study-menu button {
+.view-menu button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -7239,9 +7199,9 @@ small {
   border-color: transparent;
   color: var(--aw-text);
 }
-.study-menu svg { color: var(--aw-mint); }
-.study-menu button:is(:hover,:focus-visible,[aria-pressed=true]) { background: var(--aw-control-hover); }
-.study-menu button[aria-pressed=true]::after { content: "✓"; margin-left: auto; color: var(--aw-accent); }
+.view-menu svg { color: var(--aw-mint); }
+.view-menu button:is(:hover,:focus-visible,[aria-pressed=true]) { background: var(--aw-control-hover); }
+.view-menu button[aria-pressed=true]::after { content: "✓"; margin-left: auto; color: var(--aw-accent); }
 
 .native-session-heading > .pr-session-links {
   display: flex;

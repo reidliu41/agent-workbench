@@ -1,3 +1,4 @@
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import { selectAgent } from "./browser-agent.mjs";
 // Isolated fictional catalogs and browser preferences; never use a real agent.
 import assert from "node:assert/strict";
@@ -220,7 +221,7 @@ try {
   await page.click('[aria-label="Collapse all sidebar cards"]'); await allCollapsed('.native-session-row', true);
   assert.equal(await terminal.evaluate((element) => element === document.querySelector('.native-terminal-surface .xterm-helper-textarea')), true, 'density controls preserve the current terminal DOM and input');
   assert.equal(await starts(), startsWhileOpen, 'density controls do not restart the active CLI');
-  await page.click('[aria-label="Board"]'); await page.waitForSelector(card(first.id));
+  await selectWorkspaceView(page, "Board"); await page.waitForSelector(card(first.id));
   assert.equal(await page.$eval(card(first.id), (element) => element.classList.contains('is-collapsed')), true);
   assert.equal(opens.length, 1, 'only the explicit title click opens the native session');
   assert.deepEqual(await api(`/api/session-graph?backendId=${backend}`), graph);

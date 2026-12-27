@@ -1,3 +1,4 @@
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import { selectAgent } from "./browser-agent.mjs";
 // Run through native-smoke.mjs with temporary native sessions and store data.
 import assert from "node:assert/strict";
@@ -75,7 +76,7 @@ try {
 
   phase = "Board button also retains the last scroll position";
   await page.click(`.session-board-card[data-session-id="${id(2)}"] .session-board-card-open`); await waitSession(2);
-  await page.click('[aria-label="Board"]'); await waitBoard(); await expectScroll(positions);
+  await selectWorkspaceView(page, "Board"); await waitBoard(); await expectScroll(positions);
   phase = "reload Board preserves view, search, filters and column positions without hidden CLI startup";
   const countBeforeReload = opens.length;
   await page.reload({ waitUntil: 'networkidle0' }); await waitBoard(); await expectScroll(positions);
@@ -84,7 +85,7 @@ try {
   await back(); await waitSession(2); await forward(); await waitBoard(); await expectScroll(positions);
 
   phase = "Graph group and node navigation";
-  await page.setViewport({ width: 1680, height: 1050 }); await page.click('[aria-label="Graph"]'); await page.waitForSelector('.graph-stack-summary');
+  await page.setViewport({ width: 1680, height: 1050 }); await selectWorkspaceView(page, "Graph"); await page.waitForSelector('.graph-stack-summary');
   await page.waitForFunction((value) => document.querySelector('[aria-label="Stack"]')?.value === value, {}, stackA);
   await page.select('[aria-label="Stack"]', stackB); await back();
   await page.waitForFunction((value) => document.querySelector('[aria-label="Stack"]')?.value === value, {}, stackA);
@@ -93,7 +94,7 @@ try {
   assert.equal(view(), 'graph'); assert.equal(new URL(page.url()).searchParams.get('stack'), stackA); assert.equal(opens.length, graphOpenCount);
 
   phase = "settings and backend traversal preserve the Graph selection";
-  await page.evaluate(() => [...document.querySelectorAll('.brand-actions button')].find((el) => el.textContent === 'Settings').click());
+  await selectWorkspaceView(page, "Settings");
   await page.waitForFunction(() => new URL(location.href).searchParams.get('view') === 'settings'); await back(); await page.waitForSelector('.graph-stack-summary');
   await selectAgent(page, 'claude'); await page.waitForFunction(() => new URL(location.href).searchParams.get('backend') === 'claude');
   await back(); await page.waitForSelector('.graph-stack-summary');

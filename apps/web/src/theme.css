@@ -102,8 +102,6 @@ small, .empty { color: var(--aw-secondary); }
 .native-sidebar .brand h1 { color: var(--aw-text); }
 .native-session-browser h2 { color: var(--aw-session-title); font-weight: 600; }
 .native-sidebar .brand-mark { background: linear-gradient(180deg, #e0ff9a, #caff6e); color: #142008; box-shadow: inset 0 1px 0 #f7ffd966; }
-.native-sidebar .brand-actions button[aria-pressed="true"] { background: linear-gradient(180deg, #e0ff9c, #c9ee83); border-color: #d7ff7a; box-shadow: inset 0 1px 0 #f7ffd966; color: var(--aw-accent-ink); }
-.native-sidebar .brand-actions button[aria-pressed="true"]:hover { background: #edffc4; }
 .native-session-list-tools small { color: var(--aw-secondary); }
 .native-session-list .native-session-row { background: var(--aw-card-fill); border-color: var(--aw-border); box-shadow: inset 0 1px 0 #ffffff06; color: var(--aw-text); }
 .native-session-list .native-session-row:hover { background: var(--aw-hover); border-color: var(--aw-border-hover); color: var(--aw-text); }
@@ -329,9 +327,17 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
   .handoff-route { flex-wrap: wrap; }
 }
 
-.session-browser-tabs { display: flex; gap: 18px; align-items: center; }
+.session-browser-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex: none; }
+.session-browser-header .view-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 9px;
+  white-space: nowrap;
+}
+.session-browser-tabs { display: flex; gap: 14px; align-items: center; }
 .session-browser-tabs button {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -.03em;
   background: none;
@@ -344,3 +350,16 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
 }
 .session-browser-tabs button:hover { color: var(--aw-text); background: none; }
 .session-browser-tabs button[aria-pressed=true] { color: var(--aw-session-title); border-color: var(--aw-accent); }
+@media (max-width: 1150px) {
+  .native-sidebar .brand { column-gap: 8px; }
+  .native-sidebar .brand h1 { font-size: 19px; }
+  .session-browser-tabs { gap: 8px; }
+  .session-browser-tabs button { font-size: 15px; }
+  .session-browser-header .view-trigger { padding-inline: 6px; gap: 4px; }
+}
+@media (max-width: 850px) {
+  .native-shell:not([data-mobile-view]) .native-sidebar { padding-inline: 8px; }
+  .native-sidebar .brand h1 { font-size: 17px; }
+  .session-browser-tabs button { font-size: 14px; }
+  .session-browser-header .view-trigger { padding-inline: 4px; gap: 3px; }
+}
