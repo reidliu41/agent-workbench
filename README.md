@@ -574,6 +574,10 @@ In both Agent CLI and Shell, HTTP(S) addresses and native hyperlinks open a smal
 
 Agent CLI and Shell each have their own **− / percentage / +** font controls, from 80% to 200%. Each pane's zoom is saved separately in this browser and restored after a reload or reopening Shell. Adjusting the font resizes that terminal without restarting its process.
 
+In desktop Codex sessions, click **#** beside zoom to show line numbers for completed answers. The setting starts off and follows you across panes and tabs in the same browser. Numbering restarts at 1 for each reply and covers its first 30,000 source lines. You can still read and copy the rest of the reply. A wrapped line keeps one number.
+
+The right-aligned column fits five digits and stays out of copied text. Turning it on uses spare space around the terminal and preserves the row count, column count and scroll position. Workbench loads long answers in sections using numeric fingerprints of visible lines. It skips ambiguous matches and some rendered Markdown.
+
 </details>
 
 <details>
