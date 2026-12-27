@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import type { IBuffer } from "@xterm/xterm";
 import type { SessionQuestion, SessionQuestionListResponse } from "@agent-workbench/protocol";
 import { cleanQuestionText } from "@agent-workbench/protocol";
@@ -7,7 +8,7 @@ interface PromptBlock { line: number; text: string; shaded: boolean; }
 export interface TerminalQuestionEntry extends SessionQuestion { available: boolean; }
 
 export async function readSessionQuestions(taskId: string, token: string, signal: AbortSignal) {
-  const response = await fetch(`/api/sessions/${taskId}/questions?token=${encodeURIComponent(token)}`, { signal });
+  const response = await apiFetch(token, `/api/sessions/${taskId}/questions`, { signal });
   if (!response.ok) throw new Error("Could not load questions. Please try again.");
   return (await response.json() as SessionQuestionListResponse).questions;
 }

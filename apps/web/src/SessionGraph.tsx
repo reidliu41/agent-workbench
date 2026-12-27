@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useEffect, useRef, useState } from "react";
 import { watchBoardMoves } from "./boardMoves";
 import { matchesSessionTags, supportsSessionHandoffs } from "@agent-workbench/protocol";
@@ -40,8 +41,8 @@ export default function SessionGraph({ backendId, backendName, token, sessions, 
 
   async function reload(signal?: AbortSignal): Promise<void> {
     const revision = boardRevision.current;
-    const query = `backendId=${encodeURIComponent(backendId)}&token=${encodeURIComponent(token)}`;
-    const response = await fetch(`/api/session-board?${query}`, { signal });
+    const query = `backendId=${encodeURIComponent(backendId)}`;
+    const response = await apiFetch(token, `/api/session-board?${query}`, { signal });
     if (!response.ok) throw new Error("Could not load Board status. Use Refresh to try again.");
     const nextBoard = await response.json() as SessionBoardState;
     if (!signal?.aborted && revision === boardRevision.current) setBoard(nextBoard);
@@ -91,13 +92,13 @@ export default function SessionGraph({ backendId, backendName, token, sessions, 
             if (mode === "auto") setHandoffNotice("Preparing and sending the handoff…");
             let draft: HandoffSummary | undefined;
             if (mode === "review") {
-              const history = await fetch(`/api/handoffs?backendId=${encodeURIComponent(backendId)}&summary=true&token=${encodeURIComponent(token)}`);
+              const history = await apiFetch(token, `/api/handoffs?backendId=${encodeURIComponent(backendId)}&summary=true`);
               if (!history.ok) throw new Error("Could not load saved handoffs. Try again before creating a new draft.");
               draft = (await history.json() as HandoffSummary[]).find((item) => item.source === edge.source && item.target === edge.target && item.status === "draft" && item.mode === "review");
             }
             const response = draft
-              ? await fetch(`/api/handoffs/${encodeURIComponent(draft.id)}?token=${encodeURIComponent(token)}`)
-              : await fetch(`/api/handoffs?token=${encodeURIComponent(token)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ backendId, source: edge.source, target: edge.target, mode }) });
+              ? await apiFetch(token, `/api/handoffs/${encodeURIComponent(draft.id)}`)
+              : await apiFetch(token, "/api/handoffs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ backendId, source: edge.source, target: edge.target, mode }) });
             if (!response.ok) { const body = await response.json() as { message?: string }; throw new Error(body.message ?? "Could not prepare handoff."); }
             const record = await response.json() as { sourceName: string; targetName: string; status: string; warning?: string };
             if (mode === "auto") {

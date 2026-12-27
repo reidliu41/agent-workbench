@@ -26,8 +26,9 @@ Keep the tunnel open and use the private loopback URL printed on the host. Check
 ## Credentials and requests
 
 - `aw url` and `aw https url` print private links containing the token. Keep them out of screenshots, logs, issues and chat. `aw status` omits the token. The managed service saves its environment in `~/.agent-workbench/gateway-service.env`.
-- The browser stores access tokens locally. Use a trusted browser profile. An installed phone app may use different storage from the browser.
-- Protected HTTP routes check the token and validate the Origin header when supplied. WebSocket handlers check a token at connection time. Static pages and `/api/health` are available before login. The health response includes feature flags and the storage path.
+- The initial sign-in request still includes the token. Avoid logging query strings on reverse proxies and use HTTPS for remote access. Workbench removes the token from the current address bar and history entry as the page starts. A successful authenticated request saves the login in local storage for this origin. Use a trusted browser profile. An installed phone app may use separate storage.
+- The web client sends `Authorization: Bearer` on protected same-origin HTTP requests. Each WebSocket gets a single-use ticket via `POST /api/ws-ticket`. Tickets expire after 15 seconds and match only the requested socket path and query. Proxies must forward the Authorization, Origin, Host and Sec-WebSocket-Protocol headers. Keep credentials and handshake headers out of proxy logs.
+- Existing clients can continue using query tokens for legacy API and WebSocket routes. An explicit Authorization header takes precedence. HTTP and WebSocket handlers check the Origin header when supplied. Static pages and `/api/health` are available before login. The health response includes feature flags and the storage path.
 - A backup request authenticates before accepting the browser library. The resulting single-use download requires both its temporary URL and the matching cookie.
 - The Vite development setup uses a predictable fallback token. Keep development listeners on loopback. Use the packaged application for regular access.
 

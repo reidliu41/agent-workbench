@@ -1,14 +1,11 @@
+import { openSocket } from "./gatewayAuth";
 import type { SideReply, SideRequest } from "@agent-workbench/protocol";
 
 // One isolated question on the running thread. No PTY fallback on failure.
-export function sampleSession(taskId: string, token: string, request: SideRequest, signal: AbortSignal,
+export async function sampleSession(taskId: string, token: string, request: SideRequest, signal: AbortSignal,
   delta?: (text: string) => void): Promise<string> {
+  const ws = await openSocket(token, "/ws/side-chat/" + encodeURIComponent(taskId), signal);
   return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const url = new URL("/ws/side-chat/" + encodeURIComponent(taskId), location.href);
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    url.searchParams.set("token", token);
-    const ws = new WebSocket(url);
     function finish(error?: string, text?: string) {
       signal.removeEventListener("abort", cancel);
       ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;

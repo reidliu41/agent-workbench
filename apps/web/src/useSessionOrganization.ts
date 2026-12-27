@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { emptySessionGraph } from "@agent-workbench/protocol";
 import type { SessionGraphOperation, SessionGraphState } from "@agent-workbench/protocol";
@@ -25,7 +26,7 @@ export function useSessionOrganization(backendId: string, token: string): Sessio
   const holdRefresh = useCallback(() => { locks.current++; return () => { locks.current--; }; }, []);
   const load = useCallback(async (signal?: AbortSignal): Promise<void> => {
     const version = ++reads.current, generation = epoch.current;
-    const response = await fetch(`/api/session-graph?backendId=${encodeURIComponent(backendId)}&token=${encodeURIComponent(token)}`, { signal });
+    const response = await apiFetch(token, `/api/session-graph?backendId=${encodeURIComponent(backendId)}`, { signal });
     if (!response.ok) throw new Error("Could not load Stacks and tags. Use Refresh to try again.");
     const next = await response.json() as SessionGraphState;
     if (!signal?.aborted && version === reads.current && generation === epoch.current) {
@@ -49,7 +50,7 @@ export function useSessionOrganization(backendId: string, token: string): Sessio
     const generation = epoch.current;
     busyRef.current = true; setBusy(true); setError(undefined); reads.current++;
     try {
-      const response = await fetch(`/api/session-graph?token=${encodeURIComponent(token)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ backendId, revision: graphRef.current.revision, operation }) });
+      const response = await apiFetch(token, "/api/session-graph", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ backendId, revision: graphRef.current.revision, operation }) });
       if (!response.ok) {
         const failure = await response.json() as { message?: string };
         if (response.status === 409) { await load(); throw new Error("Stacks or tags changed in another window. The latest version is loaded; review your edits and save again."); }

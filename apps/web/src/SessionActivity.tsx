@@ -1,3 +1,4 @@
+import { LoginError, openSocket } from "./gatewayAuth";
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ActivityAction, ActivityEntry, ActivityUpdate, NativeCliSession, ServerMessage, SessionActivity } from "@agent-workbench/protocol";
 import { VoiceIndicator } from "./VoiceApproval";
@@ -92,10 +93,18 @@ export function SessionActivityProvider({ backendId, token, children }: { backen
   useEffect(() => store.center.scope(backendId), [backendId, store]);
   useEffect(() => {
     let disposed = false, socket: WebSocket | undefined, retry: number | undefined, failures = 0;
-    const connect = () => {
+    const controller = new AbortController();
+    const reconnect = () => {
+      retry = window.setTimeout(connect, Math.min(15_000, 1000 * 2 ** Math.min(failures++, 4)));
+    };
+    async function connect() {
       if (disposed) return;
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const current = new WebSocket(`${protocol}//${window.location.host}/ws?activity=1&token=${encodeURIComponent(token)}`);
+      let current: WebSocket;
+      try { current = await openSocket(token, "/ws?activity=1", controller.signal); }
+      catch (error) {
+        if (!disposed && !(error instanceof LoginError)) reconnect();
+        return;
+      }
       socket = current;
       current.addEventListener("open", () => {
         if (!disposed && socket === current) store.center.connect(current);
@@ -118,11 +127,11 @@ export function SessionActivityProvider({ backendId, token, children }: { backen
         if (disposed || socket !== current) return;
         store.center.connect();
         store.replace([]);
-        if (event.code !== 1008) retry = window.setTimeout(connect, Math.min(15_000, 1000 * 2 ** Math.min(failures++, 4)));
+        if (event.code !== 1008) reconnect();
       });
-    };
+    }
     connect();
-    return () => { disposed = true; if (retry !== undefined) window.clearTimeout(retry); socket?.close(); store.center.connect(); store.replace([]); };
+    return () => { disposed = true; controller.abort(); window.clearTimeout(retry); socket?.close(); store.center.connect(); store.replace([]); };
   }, [token, store]);
   return <ActivityContext.Provider value={store}>{children}</ActivityContext.Provider>;
 }

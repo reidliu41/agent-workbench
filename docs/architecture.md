@@ -64,6 +64,8 @@ The table lists representative routes implemented in `apps/server/src`. The shar
 
 ## Restart boundaries
 
+The browser exchanges its saved credential for a short-lived ticket when connecting or reconnecting a WebSocket. Each gateway keeps up to 256 unused tickets in memory and consumes each ticket once. This adds one HTTP round trip at connection time. Terminal input, output and scrolling use the existing connection. When upgrading from an earlier build, reload the managed gateway with `aw restart` before refreshing the browser so the new ticket endpoint is available.
+
 `apps/cli/src/managedGateway.ts` creates the session host once. A managed restart prepares a candidate router against that host, checks it with an authenticated configuration request and switches new traffic only after the check succeeds. Existing WebSockets keep their handlers. Retired routers finish outstanding HTTP responses.
 
 | Operation | What changes | What survives |

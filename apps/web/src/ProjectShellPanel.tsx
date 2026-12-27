@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { shellLeaves, type ShellChange, type ShellLayout, type ShellPane, type ShellResult, type Task } from "@agent-workbench/protocol";
@@ -32,7 +33,7 @@ export default function ProjectShellPanel({ task, token, enabled, reveal, maxWid
   const [closing, setClosing] = useState<{ pane: ShellPane; confirm: ShellResult["confirm"] }>();
   const lastReveal = useRef(reveal);
   const alive = useRef(true);
-  const endpoint = `/api/sessions/${encodeURIComponent(task.id)}/shell/layout?token=${encodeURIComponent(token)}`;
+  const endpoint = `/api/sessions/${encodeURIComponent(task.id)}/shell/layout`;
   const current = enabled ? layout : single;
 
   useLayoutEffect(() => {
@@ -58,14 +59,14 @@ export default function ProjectShellPanel({ task, token, enabled, reveal, maxWid
     alive.current = true;
     const controller = new AbortController();
     if (enabled) {
-      void fetch(endpoint, { signal: controller.signal, cache: "no-store" }).then(async response => {
+      void apiFetch(token, endpoint, { signal: controller.signal, cache: "no-store" }).then(async response => {
         if (!response.ok) throw new Error("Could not open the Shell layout. Reopen Shell to retry.");
         const next: ShellLayout = await response.json();
         if (!controller.signal.aborted) apply(next);
       }).catch(e => { if (!controller.signal.aborted) setError(String(e.message)); });
     }
     return () => { alive.current = false; controller.abort(); };
-  }, [enabled, endpoint]);
+  }, [enabled, endpoint, token]);
 
   function activate(id: string) {
     setActive(id);
@@ -104,7 +105,7 @@ export default function ProjectShellPanel({ task, token, enabled, reveal, maxWid
     if (busy) return;
     setBusy(true); setError(undefined);
     try {
-      const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(operation) });
+      const response = await apiFetch(token, endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(operation) });
       const result: ShellResult & { message?: string } = await response.json();
       if (!alive.current) return;
       if (!response.ok) throw new Error(result.message || "Could not update Shell.");

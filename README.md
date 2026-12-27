@@ -152,7 +152,9 @@ aw --version
 
 **Full shutdown.** `aw stop`, `aw restart --cold`, restarting the systemd unit directly and rebooting the computer end running terminals. Use a cold restart to replace the session host itself, including its in-memory terminal and agent implementations, or to change Node versions. Foreground `aw serve` is independent of these managed-service commands.
 
-`status` hides the token; `url` deliberately prints private, tokenized access links. Service credentials remain in `~/.agent-workbench/gateway-service.env` with owner-only permissions. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
+`aw status` hides the token. `aw url` prints private sign-in links. Workbench clears the token from the address bar on startup and remembers the login in that browser after a successful request. Reloading or opening a session in a new tab on the same origin reuses that login. A copied session address alone cannot sign another browser in. Use the private link on a new device.
+
+Service credentials remain in `~/.agent-workbench/gateway-service.env` with owner-only permissions. Service management refuses to overwrite unrelated units or follow configuration-file symlinks.
 
 For a foreground server on a different local port, run the following command.
 
@@ -594,7 +596,7 @@ Terminal input includes compatibility handling for dictation and IME commits, in
 
 Printable keyboard input reaches the browser before it is sent to the CLI, so an input method can start composing after the first keydown. Accessibility dictation payloads containing a full word or sentence follow the same text path. Returning from a native window or clicking an already focused terminal refreshes the browser's native input context when no edit is pending; active preedit is preserved. A composition interrupted by a native focus change is released when a later non-IME key confirms it has ended. This keeps the running CLI and its draft intact without reloading the page.
 
-For intermittent input issues, append `&inputDebug=1` to an existing tokenized session URL. This enables an **Input trace** button for a bounded, in-memory report of event types, text lengths and focus state. Reports exclude input text, audio, printable key characters, URLs, tokens and session IDs; they are not saved to browser storage or sent to the server. Reproduce the issue, then open **Input trace** and use **Copy trace** to share the report manually. Remove the parameter to disable tracing.
+For intermittent input issues, append `&inputDebug=1` to an open session URL. This enables an **Input trace** button for a bounded, in-memory report of event types, text lengths and focus state. Reports exclude input text, audio, printable key characters, URLs, tokens and session IDs. They stay in memory. Reproduce the issue, then open **Input trace** and use **Copy trace** to share the report manually. Remove the parameter to disable tracing.
 
 </details>
 

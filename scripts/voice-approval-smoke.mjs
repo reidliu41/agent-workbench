@@ -49,7 +49,7 @@ try {
   page.setDefaultTimeout(7000);
   const messages = [];
   page.on("websocket", ws => {
-    if (ws.url().includes("/ws/voice?")) ws.on("framereceived", e => messages.push(JSON.parse(e.payload)));
+    if (new URL(ws.url()).pathname === "/ws/voice") ws.on("framereceived", e => messages.push(JSON.parse(e.payload)));
   });
   await page.addInitScript(() => {
     window.readers = [];

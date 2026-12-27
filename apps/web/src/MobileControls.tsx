@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useState } from "react";
 import { mobileTokenKey } from "./mobile";
 import type { WorkspaceView } from "./useWorkspaceNavigation";
@@ -44,7 +45,7 @@ export function MobileLogin() {
     try {
       const credential = /^https?:/i.test(value) ? new URL(value).searchParams.get("token") : value;
       if (!credential) { setError("Paste the private link printed by aw url."); return; }
-      const result = await fetch("/api/backends", { headers: { Authorization: "Bearer " + credential }, cache: "no-store" });
+      const result = await apiFetch(credential, "/api/backends");
       if (!result.ok) { setError("Check the token for this Workbench server."); return; }
       localStorage.setItem(mobileTokenKey, credential);
       location.reload();

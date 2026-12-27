@@ -292,6 +292,7 @@ recordings/
 storage-state*.json
 storageState*.json
 auth-state*.json
+aw-auth-check.*/
 cookies*.json
 codex-clipboard-*
 /agent-workbench.png

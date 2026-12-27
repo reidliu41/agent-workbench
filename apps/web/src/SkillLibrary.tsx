@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, skillDocument, skillTemplate, skillTitle, withSkillTitle, isFullSkillDocument } from "@agent-workbench/protocol";
@@ -23,7 +24,7 @@ export function SkillLibrary({ task, token, features }: { task: Task; token: str
   const [position, setPosition] = useState({ left: 12, top: 12, maxHeight: 500 });
   const url = `/api/sessions/${encodeURIComponent(task.id)}/skills`;
   const request = useCallback(async <T,>(suffix = "", method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> => {
-    const response = await fetch(`${url}${suffix}?token=${encodeURIComponent(token)}`, { method, signal, cache: "no-store",
+    const response = await apiFetch(token, `${url}${suffix}`, { method, signal, cache: "no-store",
       ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
     if (!response.ok) {
       if (response.status === 404 && !suffix) throw new Error("Native Skills need the updated Workbench gateway. Restart Workbench when running CLI and Shell work can be interrupted.");

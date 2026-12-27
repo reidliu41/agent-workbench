@@ -8,13 +8,11 @@ export function extractToken(input: {
   authorization?: string;
   queryToken?: string;
 }): string | undefined {
-  if (input.queryToken) {
-    return input.queryToken;
-  }
-
   const authorization = input.authorization;
-  if (!authorization) {
-    return undefined;
+  // Legacy clients still send a query parameter. Never let it override
+  // explicit credentials or rescue an invalid Authorization header.
+  if (authorization === undefined) {
+    return typeof input.queryToken === "string" ? input.queryToken : undefined;
   }
 
   const match = authorization.match(/^Bearer\s+(.+)$/i);

@@ -1,3 +1,4 @@
+import { apiFetch } from "./gatewayAuth";
 import React, { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { matchesSearch, pinnedFirst, PROMPT_TITLE_LIMIT, SEARCH_QUERY_LIMIT, SHELL_SELECTION_LIMIT, searchTerms, type SavedShellCommand, type SaveShellCommandRequest, type Task } from "@agent-workbench/protocol";
@@ -21,7 +22,7 @@ export function ShellCommandLibrary({ task, token, selecting, onSelect, onOpenSh
   const [position, setPosition] = useState({ left: 12, top: 12, maxHeight: 500 });
 
   async function request<T>(path = "", method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
-    const response = await fetch(`/api/shell-commands${path}?token=${encodeURIComponent(token)}`, { method, signal, cache: "no-store",
+    const response = await apiFetch(token, `/api/shell-commands${path}`, { method, signal, cache: "no-store",
       ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
     const result = await response.json().catch(() => ({})) as T & { message?: string };
     if (!response.ok) throw new Error(response.status === 404 && !path

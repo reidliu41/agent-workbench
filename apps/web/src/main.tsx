@@ -41,6 +41,7 @@ import { VoiceProvider, VoiceSettings } from "./VoiceApproval";
 import "./styles.css";
 import "./theme.css";
 import { mobile, mobileTokenKey, prepareMobile } from "./mobile";
+import { apiFetch, readAccessToken } from "./gatewayAuth";
 import { desktopViews, MobileLogin, MobileNavigation } from "./MobileControls";
 import { ViewMenu } from "./ViewMenu";
 import "./mobile.css";
@@ -55,27 +56,12 @@ const SessionGraph = React.lazy(() => import("./SessionGraph"));
 const CapturePanel = React.lazy(() => import("./CapturePanel"));
 const BackupSettings = React.lazy(() => import("./BackupSettings"));
 
-const token = getToken();
+const token = readAccessToken(mobile ? mobileTokenKey : undefined);
 if (mobile) prepareMobile();
 const MixWorkspace = React.lazy(() => import("./MixWorkspace"));
 
-function getToken(): string {
-  const url = new URL(window.location.href);
-  const fromUrl = url.searchParams.get("token");
-  if (mobile) {
-    if (fromUrl) window.localStorage.setItem(mobileTokenKey, fromUrl);
-    return fromUrl || window.localStorage.getItem(mobileTokenKey) || window.localStorage.getItem("agent-workbench-token") || "";
-  }
-  if (fromUrl) {
-    window.localStorage.setItem("agent-workbench-token", fromUrl);
-    return fromUrl;
-  }
-  return window.localStorage.getItem("agent-workbench-token") ?? "dev-token";
-}
-
 function sessionPageUrl(session: NativeCliSession): string {
   const url = new URL(window.location.pathname, window.location.origin);
-  if (!mobile) url.searchParams.set("token", token);
   url.searchParams.set("backend", session.backendId);
   url.searchParams.set("session", session.id);
   return url.href;
@@ -117,7 +103,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
   let response: Response;
   try {
-    response = await fetch(`${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`, {
+    response = await apiFetch(token, path, {
       ...init,
       headers,
     });
