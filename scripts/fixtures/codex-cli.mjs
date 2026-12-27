@@ -136,7 +136,8 @@ if (args.includes("--version")) {
     lines.push(`› ${scrollDraft}`, scrollOffset < 9000 ? footer : "Ask Codex to do anything");
     process.stdout.write(`\x1b[?25l\x1b[H\x1b[2J${lines.join("\r\n")}`);
   }
-  process.stdout.on("resize", () => { if (scrollBenchmark) drawScrollBenchmark(); });
+  let drawAnswer;
+  process.stdout.on("resize", () => { if (scrollBenchmark) drawScrollBenchmark(); else drawAnswer?.(); });
   function writeQuestion(text, index) {
     appendFileSync(thread.path, `${JSON.stringify({ type: "event_msg", timestamp: new Date().toISOString(), payload: { type: "user_message", message: text } })}\n`);
     const displayed = text.replace(/^<image[^>]*>\s*\[Image #1\]\s*/u, "");
@@ -149,6 +150,68 @@ if (args.includes("--version")) {
     if (/\x1b\[\d+;\d+R|\x1b\[\??\d+;\d+\$y|\x1b\](?:10|11);rgb:/.test(data)) return;
     if (linkMouseTracking) { data = data.replace(/\x1b\[<\d+;\d+;\d+[Mm]/g, ""); if (!data) return; }
     if (data.includes("\x03")) process.exit(0);
+    if (/^AW_LINES_(START|MIDDLE|DIALOG|NEXT|DEEP|STRIP|DIGITS|WIDE|LIMIT|OVER|BACK)\r$/.test(data)) {
+      const shade = text => "\x1b[48;2;43;47;48m› " + text + "\x1b[K\x1b[0m";
+      const questions = ["How do I read a long answer?", "如何理解缓存？"];
+      const answers = [["Open the list.", "Choose a question.", "", "Read the reply."],
+        ["缓存可以减少重复计算。", "保留已经算出的结果。", "", "重复请求时，复用结果。",
+          ...Array.from({ length: 120 }, (_, i) => "Example line " + (i + 5))]];
+      const start = data === "AW_LINES_START\r";
+      const next = data === "AW_LINES_NEXT\r";
+      const deep = data === "AW_LINES_DEEP\r";
+      const digits = data === "AW_LINES_DIGITS\r";
+      const large = { AW_LINES_WIDE: 9998, AW_LINES_LIMIT: 29997, AW_LINES_OVER: 30001, AW_LINES_BACK: 8191 }[data.trim()];
+      const landmarks = [9, 10, 99, 100, 999, 1000, 3808];
+      const strip = data === "AW_LINES_STRIP\r";
+      const topic = "Explain the example. 请逐步说明每个环节。";
+      const excerpt = ["从这里开始看一个例子。", "", "例如：", "", "```js", "const value = 42;", "```", "", "继续看下面的步骤。"];
+      if (next || deep) {
+        const first = ["A fresh response.", "Still the same terminal."];
+        if (next) {
+          const item = { type: "UserMessage", content: [{ type: "text", text: topic }] };
+          const message = text => ({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+          const answer = [...first, ...Array(2534).fill("例如："), ...excerpt, ...Array(2608).fill("const value = 42;")];
+          for (const i of landmarks) answer[i - 1] = "Sample line " + i;
+          for (const record of [message(topic), { type: "event_msg", payload: { type: "item_completed", item } },
+            message("<subagent_notification>done</subagent_notification>"),
+            { type: "event_msg", payload: { type: "task_complete", last_agent_message: answer.join("\n") } }])
+            appendFileSync(thread.path, JSON.stringify(record) + "\n");
+        }
+        questions.splice(0, 2, deep ? "Explain the example. 请…" : topic);
+        answers.splice(0, 2, deep ? excerpt.filter(s => !s.startsWith("```")) : first);
+      }
+      if (start) {
+        for (const [i, message] of questions.entries()) {
+          for (const payload of [{ type: "user_message", message }, { type: "task_complete", last_agent_message: answers[i].join("\n") }])
+            appendFileSync(thread.path, JSON.stringify({ type: "event_msg", payload }) + "\n");
+        }
+      }
+      const lines = start || next || deep ? questions.flatMap((q, i) => [shade(q), "", ...answers[i].slice(0, deep ? 7 : 4).map(s => "  " + s), ""])
+        : [shade(questions[1]), ...answers[1].slice(90, 108).map(s => "  " + s)];
+      if (strip) lines[0] = "\x1b[48;5;238m             \x1b[0m";
+      if (digits) lines.splice(0, lines.length, shade(topic), "", "  A fresh response.", ...landmarks.map(i => "  Sample line " + i));
+      if (large) {
+        const message = "Explain a very long list.";
+        const entry = i => "Long response item " + i;
+        if (data === "AW_LINES_WIDE\r") {
+          const answer = Array.from({ length: 30006 }, (_, i) => entry(i + 1));
+          for (const payload of [{ type: "user_message", message }, { type: "task_complete", last_agent_message: answer.join("\n") }])
+            appendFileSync(thread.path, JSON.stringify({ type: "event_msg", payload }) + "\n");
+        }
+        lines.splice(0, lines.length, shade(message), "", ...Array.from({ length: 6 }, (_, i) => "  " + entry(large + i)));
+      }
+      function draw() {
+        const footer = "\x1b[" + (process.stdout.rows - 4) + ";1H↓ Back to bottom · esc\r\n\r\n" + shade("Ask Codex to do anything") + "\r\n\r\nesc latest";
+        process.stdout.write("\x1b[2J\x1b[H" +
+          (data === "AW_LINES_DIALOG\r" ? "Select Model and Effort\r\n  Open the list." : lines.join("\r\n") + footer) +
+          (digits || large ? " " + process.stdout.columns + "x" + process.stdout.rows : ""));
+      }
+      if (start) process.stdout.write("\x1b[?1049h");
+      draw();
+      if (next || digits || large) drawAnswer = draw;
+      if (next || data === "AW_LINES_WIDE\r") process.stdout.write("\x1b]7501;state=done:app=codex\x07");
+      return;
+    }
     const activityCommands = data.split("\r").filter(Boolean).map((line) => /^AW_ACTIVITY (working|idle|approval|noise|status|done|question|failure)$/.exec(line)?.[1]);
     if (activityCommands.length && data.endsWith("\r") && activityCommands.every(Boolean)) {
       for (const activity of activityCommands) {

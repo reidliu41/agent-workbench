@@ -303,6 +303,14 @@ aw-sidebar-board-*.png
 aw-card-details-*.png
 aw-new-session-name-*.png
 aw-session-name-failure-*.png
+# Answer-line checks can contain terminal replays, test profiles and screenshots.
+aw-answer-check.*/
+aw-answer-check-*/
+aw-lines-upgrade-*/
+aw-native-smoke-*/
+/*.ansi
+aw-answer-lines*.png
+*.png-*.png
 # Keep raw mobile captures and local exports separate from docs/assets/mobile-*.webp.
 mobile-screenshots/
 aw-phone-*.png

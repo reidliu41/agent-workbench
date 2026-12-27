@@ -15,6 +15,7 @@ import { TerminalInputTrace } from "./TerminalInputTrace";
 import { useTerminalSession } from "./useTerminalSession";
 import { useTerminalLinkPreview } from "./TerminalLinkPopover";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
+import { AnswerLineToggle } from "./AnswerLineToggle";
 import { SideChatButton } from "./SideChatButton";
 import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalCommandSelector } from "./TerminalCommandSelector";
@@ -261,7 +262,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
-  const { containerRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
   const [initial, setInitial] = useState<string>();
   const [manual, setManual] = useState(false);
   const [pullError, setPullError] = useState("");
@@ -432,6 +433,8 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
                 unavailable={features.sideChat !== 1 ? "Restart the Workbench gateway when it is safe to interrupt running tasks."
                   : network && network !== "auto" ? "Side Chat requires a Codex session with Connection set to Auto."
                   : status !== "running" ? "Reconnect Codex to ask a side question." : undefined} />}
+              {!mobile && task.backendId === "codex" && <AnswerLineToggle task={task} terminal={terminalRef} token={token}
+                visible={visible && !selectingCommands && !agentMenu} />}
               <TerminalZoomControls zoom={zoom} setZoom={setZoom} />
             </>} />
           </div>

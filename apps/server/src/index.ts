@@ -36,7 +36,7 @@ import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol"
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { CodexTurnActivity, EventBus, GitClient, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, openCodeSessionWorking } from "@agent-workbench/core";
+import { codexAnswerLines, CodexTurnActivity, EventBus, GitClient, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, openCodeSessionWorking, readSessionQuestions } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, QwenTerminalBackend, OpenCodeTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
@@ -582,7 +582,24 @@ export async function prepareGateway(
 
   app.get("/api/sessions/:id/questions", async (request) => {
     const { id } = request.params as { id: string };
-    return orchestrator.listSessionQuestions(id);
+    // The retained session host may predate this gateway. Both routes must
+    // resolve question IDs with the same version of the transcript index.
+    return readSessionQuestions(await store.getTask(id));
+  });
+
+  app.get("/api/sessions/:id/answer-lines", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id } = request.params as { id: string };
+    const { ids, match } = request.query as { ids?: string; match?: string };
+    const samples = typeof match === "string" && /^\d{1,16}(,\d{1,16}){0,11}$/.test(match) ? match.split(",").map(Number) : undefined;
+    if (match !== undefined && (!samples || (!ids && samples.length < 2) || samples.some(n => !Number.isSafeInteger(n) || n <= 0)))
+      return reply.code(400).send({ message: "Invalid answer line samples." });
+    if ((!samples || ids !== undefined) && (typeof ids !== "string" || !ids || ids.length > 512 || ids.split(",").length > (samples ? 1 : 6)))
+      return reply.code(400).send({ message: "Choose up to six questions." });
+    const task = await store.getTask(id);
+    if (!task) return reply.code(404).send({ message: "Session not found." });
+    if (task.backendId !== "codex" || !task.agentSessionId) return {};
+    return codexAnswerLines(task.agentSessionId, ids?.split(",") ?? [], samples);
   });
 
   // A hot gateway upgrade can still be using the previous single-Shell host.

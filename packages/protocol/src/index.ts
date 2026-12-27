@@ -18,7 +18,7 @@ export { PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, pinne
 export type { SavedPrompt, SavePromptRequest } from "./prompts.js";
 export { SKILL_CONTENT_LIMIT, SKILL_NAME_PATTERN, skillTemplate, skillDocument, skillTitle, withSkillTitle, isFullSkillDocument } from "./skills.js";
 export type { SkillBackendId, SkillScope, SkillLocation, NativeSkill, SkillLibraryResponse, SaveSkillRequest, SkillDeletionPreview, DeleteSkillRequest } from "./skills.js";
-export { cleanQuestionText } from "./questions.js";
+export { cleanQuestionText, answerLineText, answerLineKey, answerSourceKey, answerMatchScore, INLINE_ANSWER_LINES, type AnswerLineWindow } from "./questions.js";
 export { SEARCH_QUERY_LIMIT, searchTerms, matchesSearch } from "./search.js";
 export { SESSION_BOARD_COLUMNS, populateSessionBoard, moveSessionOnBoard } from "./sessionBoard.js";
 export type { BoardSession, SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";

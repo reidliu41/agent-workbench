@@ -78,6 +78,11 @@ export function useActivityLookup() {
   return useContext(ActivityContext).working;
 }
 
+export function useSessionWorking(session: { backendId: string; id: string; taskId?: string }) {
+  const store = useContext(ActivityContext);
+  return useSyncExternalStore(store.subscribe, () => store.working(session));
+}
+
 /** A single metadata-only subscription. Only icons whose boolean changes render;
  * no terminal streams, catalog refreshes or animation timers reach React. */
 export function SessionActivityProvider({ backendId, token, children }: { backendId: string; token: string; children: React.ReactNode }): React.JSX.Element {
@@ -128,8 +133,7 @@ export function useWorkingCount(sessions: NativeCliSession[]) {
 }
 
 export function SessionActivityIcon({ session }: { session: NativeCliSession }): React.JSX.Element {
-  const store = useContext(ActivityContext);
-  const working = useSyncExternalStore(store.subscribe, () => store.working(session));
+  const working = useSessionWorking(session);
   return <><SessionIcon icon={session.customization?.icon} working={working} /><VoiceIndicator session={session} /></>;
 }
 

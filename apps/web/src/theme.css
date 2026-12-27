@@ -363,3 +363,49 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
   .session-browser-tabs button { font-size: 14px; }
   .session-browser-header .view-trigger { padding-inline: 4px; gap: 3px; }
 }
+
+.terminal-question-actions .answer-line-toggle { display: grid; place-items: center; }
+.answer-line-toggle svg { height: 16px; width: 16px; }
+.answer-line-toggle[aria-pressed="true"] { background: #304333; border-color: var(--aw-mint); color: var(--aw-accent); }
+/* Reuse the right padding and the space left after fitting whole columns.
+   The grid keeps its size. Leave a 6px scroll thumb with 2px on each side. */
+.native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) > .native-terminal-surface {
+  position: relative;
+  left: 8px;
+  --answer-scroll-space: 10px;
+}
+.native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .xterm-screen { margin-inline: auto var(--answer-scroll-space); }
+.native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .terminal-history-track { width: var(--answer-scroll-space); }
+.native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .terminal-history-track::before,
+.native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .terminal-history-track > div { inset-inline: 2px; }
+.terminal-answer-lines {
+  position: absolute;
+  z-index: 2; /* Above xterm's selection, below its IME and AW controls. */
+  top: 0;
+  left: -15px;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+  color: #b5cbbb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.terminal-answer-lines > span {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  width: var(--line-width);
+  height: var(--line-height);
+  line-height: var(--line-height);
+}
+.terminal-answer-lines.wide > span { width: var(--wide-line-width); }
+.terminal-answer-lines > span[data-line]:not([data-line=""]) { background: #101415; }
+.terminal-answer-lines > span::before {
+  content: attr(data-line);
+  position: absolute;
+  right: 0;
+  transform-origin: right;
+  transform: scaleX(var(--digit-aspect));
+}

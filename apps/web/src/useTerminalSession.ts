@@ -55,6 +55,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
   selectionActions?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const terminalRef = useRef<Terminal | undefined>(undefined);
   const working = useActivityLookup();
   const connectionRef = useRef<TerminalConnection | undefined>(undefined);
   const updateRef = useRef(onTaskUpdated);
@@ -151,6 +152,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(container);
+    terminalRef.current = terminal;
     fit.fit();
     const clipboard = attachTerminalClipboard(terminal, setClipboardState, text => selectionReader?.nativeCopy(text));
     const selectionReader = selectionActions ? attachTerminalSelection(terminal, setSelection, setSelectionBox, setSelectionError,
@@ -719,6 +721,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       terminal.element?.removeEventListener("mousedown", refreshLinkHit, true);
       scrollbar?.dispose();
       wheel.dispose();
+      terminalRef.current = undefined;
       terminal.dispose();
       connectionRef.current = undefined;
     };
@@ -726,7 +729,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
 
   useEffect(() => { connectionRef.current?.setFontSize(fontSize); }, [fontSize]);
 
-  return { containerRef, connectionRef, status, agentMenu, captureVersion, cwd, error, isAtBottom, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError };
+  return { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, cwd, error, isAtBottom, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError };
 }
 
 function isTerminalReply(data: string): boolean {

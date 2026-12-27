@@ -252,8 +252,22 @@ try {
   assert.equal(indexed.questions[0].replySize, undefined);
   assert.deepEqual(indexed.questions[1].replySize, { lines: 2, cells: 22 });
   assert.ok(!JSON.stringify(indexed).includes("Private test reply"), "scroll estimates must never return reply text");
+  const readLines = id => request(`/api/sessions/${task.id}/answer-lines?ids=${encodeURIComponent(id)}`);
+  const answered = indexed.questions[1].id;
+  const keys = await readLines(answered);
+  assert.equal(keys[answered].length, 2);
+  assert.ok(keys[answered].every(Number.isSafeInteger), "answer lines contain only numeric comparison keys");
+  assert.deepEqual(await readLines(questionId), {}, "no answer for pending turns");
+  assert.deepEqual(await readLines("unrelated:0"), {}, "an unknown question never selects a file offset");
+  const modern = { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text: "Another question" }] } };
+  for (const payload of [modern, { type: "user_message", message: "Another question" }, { type: "task_complete", last_agent_message: "Another answer" }])
+    await appendFile(threads[0].path, JSON.stringify({ type: "event_msg", payload }) + "\n");
+  const mixed = (await request(`/api/sessions/${task.id}/questions`)).questions;
+  assert.equal(mixed.length, 3, "classic and current events for one prompt must not create two questions");
+  assert.equal(mixed[2].replySize.lines, 1);
   await writeFile(threads[0].path, `${JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "重写" } })}\n`);
   assert.equal((await request(`/api/sessions/${task.id}/questions`)).questions[0].text, "重写", "truncated session history must reset the index");
+  assert.deepEqual(await readLines(answered), {}, "truncation also invalidates old answer locations");
   a.socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data: "AW_HISTORY\r" }));
   await waitFor(() => a.output.includes("HISTORY_299"), "long colored native history");
   const restoredHistory = await attach(task, "terminal", 100, 30, "HISTORY_299");
