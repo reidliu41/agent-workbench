@@ -65,7 +65,7 @@ function ModelPicker({ backend, menu, disabled, run, close }: {
         <div>
           <strong>{title}</strong>
           {models && (backend === "codex" || menu.inlineEffort) && <small>Step 1 of 2{(menu.above || menu.below) && " · Scroll for more models"}</small>}
-          {menu.kind === "effort" && <small>Step 2 of 2 · {menu.sessionOnly ? "This session only" : "Use CLI settings"}</small>}
+          {menu.kind === "effort" && <small>Step 2 of 2 · {backend === "codex" || menu.sessionKey ? "This session only" : "Use CLI settings"}</small>}
           {menu.kind === "advanced" && <small>These levels consume usage limits faster.</small>}
         </div>
         <button className="secondary compact-button" type="button" disabled={disabled} onClick={close}
@@ -105,7 +105,7 @@ function ModelPicker({ backend, menu, disabled, run, close }: {
         {models && backend === "opencode" ?
           <label><input type="checkbox" checked={chooseVariant} disabled={disabled}
             onChange={event => setChooseVariant(event.target.checked)} /> Choose variant</label> :
-          <span>{menu.sessionOnly ? "This session only" : "Use CLI settings"}</span>}
+          <span>{menu.sessionKey ? "This session only" : "Use CLI settings"}</span>}
         {(menu.above || menu.below) && <div>
           <button type="button" className="secondary compact-button" aria-label="Previous models" title="Previous models"
             onClick={() => run({ menu, page: -1 })} disabled={disabled || !menu.above}>↑</button>
@@ -156,7 +156,14 @@ function AgentShortcuts({ backend, disabled, run, menu, container }: {
     };
   }, [hovering]);
   useEffect(() => {
-    if (!preview || pending || disabled) return;
+    if (!preview) return;
+    // Selecting a model (including with Enter) commits to the second step.
+    // Moving off the shorter effort list must no longer send Escape.
+    if (backend === "codex" && (menu?.kind === "effort" || menu?.kind === "advanced")) {
+      setPreview(undefined);
+      return;
+    }
+    if (pending || disabled) return;
     if (!menu || menu.kind === "status") { setPreview(undefined); return; }
     if (preview === "inside") return;
     const timer = window.setTimeout(() => {
@@ -164,7 +171,11 @@ function AgentShortcuts({ backend, disabled, run, menu, container }: {
       void act("dismiss-models");
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [preview, pending, disabled, menu]);
+  }, [preview, pending, disabled, menu, backend]);
+  useEffect(() => {
+    // A delayed picker can arrive after the command timeout.
+    if (backend === "codex" && menu && menu.kind !== "status") setNotice(undefined);
+  }, [backend, menu]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(undefined), 3200);

@@ -568,7 +568,7 @@ Click **Model** to see the choices in the current CLI. **Current** marks the act
 
 For **Codex** and **Claude Code**, hover over **Model** on desktop to preview the list. Move away to dismiss the preview or click **Model** to keep it open. On a phone, tap **Model**. Scroll or swipe to browse more models. Choose a model with a click, a tap, or ↑ and ↓ followed by **Enter**. **Esc** goes back one step.
 
-- **Codex** shows the reasoning levels for the selected model. Choose one to apply it to this session.
+- **Codex** lets you open **Model** while reading earlier messages once the turn finishes. If the prompt is obscured, click **Model** to return to the live prompt. After you choose a model, the picker stays open even if you move the pointer away. Pick a level or open **More reasoning…** when available. Your choice applies only to this session.
 - **Claude Code** shows the current effort when the CLI offers adjustment. Use **−** and **+** or the arrow keys, then **Apply** or **Enter**. Models without an effort control apply directly. Workbench uses the session-only option when offered.
 - **OpenCode** uses its preselected variant by default. Check **Choose variant** to pick one when prompted. OpenCode can reuse an existing variant without prompting.
 

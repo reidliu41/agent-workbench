@@ -14,7 +14,7 @@ const dialogWarning = /esc(?:ape)? (?:to )?cancel|Would you like to run|Do you w
 const rule = /^─{3,}\s*$/;
 
 // A native history view can hide the cursor or overlay its follow hint on
-// transcript text. Only leave that view on an explicit Status or Learn click.
+// transcript text. Only leave that view on an explicit shortcut or Learn click.
 export function codexHistoryVisible(terminal: Terminal): boolean {
   const b = terminal.buffer.active;
   if (!terminal.modes.bracketedPasteMode || b.viewportY !== b.baseY) return false;
@@ -41,15 +41,16 @@ export function codexHistoryVisible(terminal: Terminal): boolean {
 export function matchesComposer(terminal: Terminal, backend: string, command = "", requested = command): boolean {
   const buffer = terminal.buffer.active;
   if (!terminal.modes.bracketedPasteMode || buffer.viewportY !== buffer.baseY) return false;
-  const liveStatus = backend === "codex" && requested === "/status";
+  const codexShortcut = backend === "codex" && (requested === "/status" || requested === "/model");
+  const liveStatus = codexShortcut && requested === "/status";
   const line = (row: number) => buffer.getLine(buffer.baseY + row);
   const text = (row: number) => line(row)?.translateToString(true) ?? "";
   const nativeHistory = backend === "codex" && (buffer.type === "alternate" ||
-    (liveStatus && historyFooter.test(text(terminal.rows - 1))));
+    (codexShortcut && historyFooter.test(text(terminal.rows - 1))));
   let y = buffer.cursorY, start = buffer.cursorX - command.length;
   // A hidden cursor may still point into the transcript after a scroll.
   // Only recover a styled, empty composer directly under the follow banner.
-  if (liveStatus && !command && nativeHistory && (start !== 2 || !text(y).startsWith("›") || y < terminal.rows - 8)) {
+  if (codexShortcut && !command && nativeHistory && (start !== 2 || !text(y).startsWith("›") || y < terminal.rows - 8)) {
     if (/^\s*Find:/.test(text(y))) return false;
     for (let row = terminal.rows - 2; row >= Math.max(2, terminal.rows - 8); row--) {
       if (!text(row).startsWith("›")) continue;
@@ -119,7 +120,7 @@ export function matchesComposer(terminal: Terminal, backend: string, command = "
     if (/esc(?:ape)? (?:to )?latest|Back to (?:bottom|latest)/i.test(value)) {
       // A transcript can itself discuss "Back to bottom". Only the native
       // banner and footer around the verified prompt describe its state.
-      const historyHint = (liveStatus && row < y - 2) || nativeHistory &&
+      const historyHint = (codexShortcut && row < y - 2) || nativeHistory &&
         (row === y - 2 && historyBanner.test(value) ||
           row > y && historyFooter.test(value));
       if (!historyHint) return false;
@@ -128,9 +129,9 @@ export function matchesComposer(terminal: Terminal, backend: string, command = "
       // Claude puts suggestions above the editor in fullscreen and just
       // below its bottom rule in the scrolling renderer. Ignore past prompts.
       if ((row < y || row === y + 2) && /^  ❯\s+(\S+)\s{2,}\S/.exec(value)?.[1] === command) suggested = true;
-    } else if (liveStatus && command && row < y) {
-      // A previous user turn can also contain just "› /status".
-      if (/^› +\/status {2,}\S/.test(value)) suggested = true;
+    } else if (codexShortcut && command && row < y) {
+      // A previous user turn can also contain just the slash command.
+      if (/^› +(\/\S+) {2,}\S/.exec(value)?.[1] === command) suggested = true;
     } else if (command && row < y) {
       const item = value.trimStart();
       // Plain output mentioning the same command isn't a menu match.

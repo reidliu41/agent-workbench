@@ -125,6 +125,46 @@ try {
   const progress = at(6) + "• Working (1s • esc to interrupt)";
   const styled = at(10) + "\x1b[48;5;236m› " + dim;
   const rules = at(9) + "─".repeat(80) + at(11) + "─".repeat(80);
+  // With history visible the cursor may point at the transcript, while
+  // the live empty prompt and completion list still work in place.
+  const modelEcho = at(16) + "  esc latest" + at(10) + "› /model";
+  const modelSuggestion = at(7) + "› /model  Choose model and reasoning effort";
+  const sessionLevels = levels.replace("enter default · s session", "enter session");
+  for (const action of ["/model", "preview-models"]) {
+    await frame(at(3) + "Back to bottom in earlier output" + updated + styled + at(1, 4));
+    const fromHistory = controller.run(action);
+    assert.deepEqual(sent, ["/model"], "keep the reading position on a verified empty prompt");
+    await frame(at(4) + "› /model" + modelEcho);
+    assert.deepEqual(sent, ["/model"], "a previous question is not a live suggestion");
+    await frame(modelSuggestion + modelEcho);
+    await frame(choices(1));
+    assert.equal(await fromHistory, undefined);
+    assert.deepEqual(sent.splice(0), ["/model", "\r"]);
+    const chooseModel = controller.run({ menu, index: 1 });
+    await frame(sessionLevels);
+    assert.equal(await chooseModel, undefined);
+    assert.equal(menu.kind, "effort");
+    assert.equal(menu.sessionKey, "\r");
+    assert.equal(controller.enterKey(), "\r");
+    assert.deepEqual(sent.splice(0), ["\r"], "still wait for an explicit level");
+    const apply = controller.run({ menu, index: 0 });
+    await frame(prompt);
+    assert.equal(await apply, undefined);
+    assert.deepEqual(sent.splice(0), ["\r"], "use Enter only when Codex binds it to this session");
+  }
+  await frame(levels.replace(" · s session", ""));
+  assert.equal(readAgentMenu(terminal, "codex"), undefined, "never apply a default-only binding");
+  await frame(at(8) + "overlay    ↓ Back to bottom · esc" + styled + at(1, 4));
+  await controller.run("preview-models");
+  assert.deepEqual(sent, [], "hover cannot move an obscured history view");
+  const revealModel = controller.run("/model");
+  assert.deepEqual(sent, ["\x1b[1;5F"]);
+  await frame(prompt);
+  await frame(modelSuggestion + at(10) + "› /model");
+  await frame(choices(1));
+  assert.equal(await revealModel, undefined);
+  assert.deepEqual(sent.splice(0), ["\x1b[1;5F", "/model", "\r"]);
+  await frame(prompt);
   await frame(history + styled + at(1, 4));
   let ready = false;
   const lesson = controller.prepareLesson().then(() => { ready = true; });
@@ -200,13 +240,20 @@ try {
     assert.equal(await dismiss, undefined);
     assert.deepEqual(sent.splice(0), ["/status", "\r", "\x1b"], "close only a confirmed dialog, even while working");
   }
-  for (const screen of [at(10) + "› draft", at(6) + "Esc to cancel" + prompt,
-    at(6) + "Do you want to proceed?" + prompt, at(10) + "Find: history"]) {
+  const unsafeScreens = [at(10) + "› draft", at(6) + "Esc to cancel" + prompt,
+    at(6) + "Do you want to proceed?" + prompt, at(10) + "Find: history"];
+  for (const screen of unsafeScreens) {
     await frame(history + screen);
     assert.match(await controller.run("/status"), /empty Codex prompt/);
     assert.deepEqual(sent, [], "reading history never bypasses the composer guards");
   }
   working = false;
+  for (const screen of unsafeScreens) {
+    await frame(history + screen);
+    await controller.run("preview-models");
+    assert.match(await controller.run("/model"), /idle CLI/);
+    assert.deepEqual(sent, [], "Model must not touch drafts, dialogs or live Find in history");
+  }
 
   await frame("\x1b[?1049l" + at(16) + "\r\n".repeat(20) + prompt);
   terminal.scrollToTop();
@@ -254,6 +301,54 @@ try {
   assert.equal(await apply, undefined);
   assert.deepEqual(sent.splice(0), ["\x1b[B", "s"], "apply the clicked level to this session only");
   assert.equal(menu, undefined);
+
+  // Replay a Codex redraw split across transport messages. Even a full
+  // set of rows isn't actionable until the synchronized frame is complete.
+  await frame(choices(1));
+  await controller.run("/model");
+  const transition = controller.run({ menu, index: 1 });
+  await frame("\x1b[?2026h" + levels);
+  assert.equal(menu.kind, "model");
+  assert.equal(readAgentMenu(terminal, "codex"), undefined);
+  await write("\x1b[?2026l");
+  controller.parsed();
+  assert.equal(await transition, undefined);
+  assert.equal(menu.kind, "effort");
+  assert.deepEqual(sent.splice(0), ["\r"]);
+
+  // A keyboard transition can also span two complete terminal frames.
+  // Hide stale choices, then restore the live dialog on the next write.
+  await frame(choices(1));
+  assert.equal(controller.enterKey(), "\r");
+  await frame(levels.replace("enter default · s session", "enter select"));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(menu, undefined);
+  await frame(levels);
+  assert.equal(menu.kind, "effort");
+  assert.equal(controller.enterKey(), "s");
+  assert.deepEqual(sent, [], "recovering a delayed menu must not select anything");
+  await frame(prompt);
+  await frame(levels);
+  assert.equal(menu, undefined, "an unrelated native picker remains under CLI control");
+
+  await frame(choices(1));
+  await controller.run("/model");
+  const delayed = controller.run({ menu, index: 1 });
+  await frame("\x1b[?2026h" + at(6) + "  Select Reasoning Level for");
+  assert.match(await delayed, /No confirmation/);
+  await frame(levels + "\x1b[?2026l");
+  assert.equal(menu.kind, "effort");
+  assert.deepEqual(sent.splice(0), ["\r"], "a late reply never replays the model click");
+  const more = levels.replace("› 1.", "  1.").replace("  2. Medium", "› 2. More reasoning…")
+    .replace("enter default · s session", "enter select");
+  await frame(more);
+  const advanced = controller.run({ menu, index: 1 });
+  await frame(levels.replace("Select Reasoning Level for Second model", "Advanced Reasoning").replace("Low", "Max"));
+  assert.equal(await advanced, undefined);
+  assert.equal(menu.kind, "advanced");
+  assert.equal(controller.enterKey(), "s");
+  assert.deepEqual(sent.splice(0), ["\r"], "More reasoning only opens the next menu");
+  await frame(prompt);
 
   await frame(choices(1));
   await controller.run("/model");
@@ -303,7 +398,7 @@ try {
   await frame(at(5) + "▔▔▔▔▔" + at(6) + "  Select model" + at(8) + "  ❯ 1. Example ✔  Description" +
     at(9) + "    2. Local     Other" + at(14) + "  s to use this session only · Enter to save · Esc to cancel");
   const claude = readAgentMenu(terminal, "claude");
-  assert.equal(claude.sessionOnly, true);
+  assert.equal(claude.sessionKey, "s");
   assert.deepEqual(claude.options.map(item => item.name), ["Example", "Local"]);
 
   const claudeMenus = createMenuController(terminal, "claude", {
@@ -326,7 +421,7 @@ try {
   await claudeFrame(scrollingList + at(16));
   assert.equal(readAgentMenu(terminal, "claude"), undefined, "do not adopt an old scrolling menu");
   await claudeFrame(scrollingList.replace(at(14) + "  s to use this session only · ", at(12)) + at(6, 3));
-  assert.equal(readAgentMenu(terminal, "claude").sessionOnly, false, "read the actual bindings above trailing blank lines");
+  assert.equal(readAgentMenu(terminal, "claude").sessionKey, undefined, "read the actual bindings above trailing blank lines");
   await claudeFrame(scrollingList + at(16) + "\r\n".repeat(3) + at(3, 3));
   assert.equal(readAgentMenu(terminal, "claude").options[0].shortcut, "1", "recover a clipped Claude title");
   await claudeFrame(at(1) + "─────" + at(2) + "  Settings  Status   Config   Usage" +

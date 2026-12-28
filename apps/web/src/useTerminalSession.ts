@@ -538,9 +538,9 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
     connectionRef.current = {
       async runCommand(command) {
         // Let xterm finish the current output batch before reading the live prompt.
-        if (nativeCodex && command === "/status" && writes > 0) {
+        if (nativeCodex && (command === "/status" || command === "/model") && writes > 0) {
           await drainOutput();
-          if (writes > 0) return "Codex is still redrawing the terminal. Try Status again.";
+          if (writes > 0) return "Codex is still redrawing the terminal. Try again.";
         }
         if (!menus || (command !== "dismiss-models" && performance.now() - lastInput < 180)) return "Wait for the CLI to finish processing your input.";
         if (command === "preview-models" || command === "dismiss-models") {

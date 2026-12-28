@@ -14,7 +14,7 @@ export interface ModelMenu {
   title: string;
   options: ModelOption[];
   selected: number;
-  sessionOnly: boolean;
+  sessionKey?: "s" | "\r";
   above: boolean;
   below: boolean;
   inlineEffort?: string;
@@ -35,6 +35,9 @@ const status = { kind: "status" } as const;
 export function readAgentMenu(terminal: Terminal, backend: string): AgentMenu | undefined {
   const b = terminal.buffer.active;
   if (b.viewportY !== b.baseY || !terminal.modes.bracketedPasteMode) return;
+  // Codex brackets a redraw with CSI ?2026 h/l. Its heading, highlight and
+  // key bindings can arrive in separate PTY writes within the same frame.
+  if (backend === "codex" && terminal.modes.synchronizedOutputMode) return;
   const line = (row: number) => b.getLine(b.baseY + row);
   const text = (row: number) => line(row)?.translateToString(true).trimEnd() ?? "";
   const rows = Array.from({ length: terminal.rows }, (_, i) => text(i));
@@ -72,7 +75,7 @@ export function readAgentMenu(terminal: Terminal, backend: string): AgentMenu | 
       }
       // Keep provider setup and empty results native, with a working Esc toggle.
       if (selected < 0 && name !== "Free models") return;
-      return { kind: variant ? "variant" : "model", title: name, selected, options, sessionOnly: false,
+      return { kind: variant ? "variant" : "model", title: name, selected, options,
         above: !variant, below: !variant };
     }
     return;
@@ -105,7 +108,7 @@ export function readAgentMenu(terminal: Terminal, backend: string): AgentMenu | 
       cursor += extra;
     }
   }
-  if (codex && !/enter (?:select|default).*esc back/i.test(footer)) return;
+  if (codex && !/enter (?:select|default|session)\b.*esc back/i.test(footer)) return;
   const heading = codex ? /^  (Select Model and Effort|Select Reasoning Level for.*|Advanced Reasoning)$/ : /^  Select model$/;
   let top = rows.length - 1;
   while (top >= 0 && !heading.test(rows[top]!)) top--;
@@ -142,18 +145,22 @@ export function readAgentMenu(terminal: Terminal, backend: string): AgentMenu | 
   if (selected < 0) return;
   // Codex can repaint the heading and options before replacing the old
   // footer. Never use a model menu's Enter binding on a reasoning level.
-  const sessionOnly = /\bs (?:session\b|to use this session only)/i.test(footer) ||
-    (!codex && !/Enter to save.*Esc to cancel/i.test(footer));
+  // In an existing conversation Codex can offer "enter session" instead
+  // of "enter default · s session". Follow the live binding in both cases.
+  let sessionKey: ModelMenu["sessionKey"];
+  if (/\bs (?:session\b|to use this session only)/i.test(footer) ||
+    (!codex && !/Enter to save.*Esc to cancel/i.test(footer))) sessionKey = "s";
+  else if (codex && /\benter session\b/i.test(footer)) sessionKey = "\r";
   if (codex) {
     const opensSubmenu = kind === "model" || options[selected]!.name.startsWith("More reasoning");
-    if (opensSubmenu ? !/enter select/i.test(footer) : !sessionOnly) return;
+    if (opensSubmenu ? !/enter select/i.test(footer) : !sessionKey) return;
   }
   // Claude exposes only the highlighted model's current effort. A narrow
   // terminal can wrap the adjustment hint or clip the dialog footer.
   const inlineEffort = codex ? undefined : /\b(\w+) effort(?: \(default\))? ←\/→/.exec(body.join(" ").replace(/\s+/g, " "))?.[1];
   return { kind, title: title.endsWith(" for") ? title + " " + rows[top + 1]?.trim() : title,
     inlineEffort,
-    options, selected, sessionOnly,
+    options, selected, sessionKey,
     above: body.some(row => /^\s*↑(?: \d+ more)?$/.test(row)),
     below: body.some(row => /^\s*↓(?: \d+ more)?$/.test(row)) };
 }
@@ -187,18 +194,36 @@ export function createMenuController(terminal: Terminal, backend: string, option
     ? "Status needs an empty Codex prompt. Finish editing or close the current dialog first."
     : "Wait for an idle CLI with an empty prompt, then try again.";
   let redraw: ReturnType<typeof setTimeout> | undefined;
+  let recoverUntil = 0;
+  function expectCodexPicker() { recoverUntil = performance.now() + 10_000; }
   let pending: { check: (menu: AgentMenu | undefined) => void; cancel: () => void } | undefined;
   function show(menu?: AgentMenu) {
     if (redraw !== undefined) {
       clearTimeout(redraw);
       redraw = undefined;
     }
+    if (menu) recoverUntil = 0;
     if (JSON.stringify(menu) === JSON.stringify(shown)) return;
+    // A late frame can outlive both the redraw grace period and the input
+    // timeout. Allow passive reattachment only for a picker AW was driving.
+    if (!menu && backend === "codex" && shown && shown.kind !== "status" && !matchesComposer(terminal, backend)) {
+      expectCodexPicker();
+    }
     shown = menu;
     options.onChange(menu);
   }
   function parsed() {
-    if (!pending && !shown) return;
+    if (!pending && !shown && !recoverUntil) return;
+    if (backend === "codex" && terminal.modes.synchronizedOutputMode) return;
+    if (!pending && !shown) {
+      if (performance.now() >= recoverUntil || matchesComposer(terminal, backend)) {
+        recoverUntil = 0;
+        return;
+      }
+      const next = read();
+      if (next && next.kind !== "status") show(next);
+      return;
+    }
     const menu = read();
     // A keyboard transition can repaint the title before the footer. Keep
     // listening through that partial frame, but yield to an unknown dialog.
@@ -210,7 +235,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
     pending?.check(menu);
   }
   function cancel() { pending?.cancel(); }
-  function reset() { cancel(); show(); }
+  function reset() { cancel(); show(); recoverUntil = 0; }
 
   // Wait for actual native state transitions, not a sleep followed by Enter.
   function step(data: string, confirmed: (menu?: AgentMenu) => boolean) {
@@ -255,6 +280,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
     if (!matchesComposer(terminal, backend, "", command)) return unavailable();
     await step(command, () => matchesComposer(terminal, backend, command));
     if (blocked() || !matchesComposer(terminal, backend, command)) return "Check the CLI input.";
+    if (backend === "codex" && !status) expectCodexPicker();
     await step("\r", m => status ? m?.kind === "status" : m?.kind === "model");
   }
 
@@ -305,7 +331,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
       show(effort(selected));
       return;
     }
-    const next = await step(selected.sessionOnly ? "s" : "\r", m => m ? m.kind !== selected.kind : matchesComposer(terminal, backend));
+    const next = await step(selected.sessionKey ?? "\r", m => m ? m.kind !== selected.kind : matchesComposer(terminal, backend));
     // Codex always waits for an explicit effort choice. Only OpenCode can
     // apply its preselected variant after the model click.
     if (backend !== "opencode" || action.chooseVariant || selected.kind !== "model" || next?.kind !== "variant") return;
@@ -347,7 +373,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
         show(effort(shown));
         return;
       }
-      return shown.sessionOnly ? "s" : "\r";
+      return shown.sessionKey ?? "\r";
     },
     navigationKey(data: string) {
       if (shown?.kind !== "effort" || !shown.inlineEffort) return data;
@@ -374,7 +400,7 @@ export function createMenuController(terminal: Terminal, backend: string, option
           const findResult = () => /^\s*Find · .*esc latest\b/i.test(buffer.getLine(terminal.rows - 1)?.translateToString(true) ?? "");
           if (backend === "codex" && buffer.type === "alternate" && terminal.modes.bracketedPasteMode && findResult()) {
             await step("\x1b[1;5F", () => !findResult());
-          } else if (liveStatus() && !matchesComposer(terminal, backend, "", action) && codexHistoryVisible(terminal)) {
+          } else if (backend === "codex" && !matchesComposer(terminal, backend, "", action) && codexHistoryVisible(terminal)) {
             // Ctrl+End restores the real prompt without sending an interrupt.
             // toggle() must still verify an empty composer and the live echo.
             await step("\x1b[1;5F", () => !codexHistoryVisible(terminal));
