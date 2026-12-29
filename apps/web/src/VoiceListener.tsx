@@ -30,7 +30,7 @@ function prefixLabel(prefix: string[]) {
 function ApprovalButtons({ options, choose }: { options: NonNullable<VoicePrompt["options"]>; choose: (choice: ApprovalChoice) => void }) {
   const { remember, no } = options;
   return <div className="approval-buttons">
-    <button type="button" title="Approve once" onClick={event => { if (event.detail <= 1) choose("once"); }}>
+    <button type="button" title="Approve once (Enter)" aria-keyshortcuts="Enter" onClick={event => { if (event.detail <= 1) choose("once"); }}>
       Yes
     </button>
     {remember && <button type="button" className="secondary"
@@ -53,6 +53,7 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
   automatic: ReadonlyMap<string, AutoYes>; setAutomatic: (id: string, mode?: AutoYes) => void;
 }) {
   const [current, show] = useState<{ prompt: VoicePrompt; name: string; until?: number; silent?: boolean }>();
+  const cardRef = useRef<HTMLElement>(null);
   const controls = useRef<{ sync: () => void; syncAuto: () => void; choose: (id: string, choice?: ApprovalChoice) => void;
     toggle: (prompt: VoicePrompt, mode: AutoYes) => void } | undefined>(undefined);
   const latest = useRef({ prefs, sessions, automatic });
@@ -241,11 +242,48 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
     return () => onThread(undefined);
   }, [current?.prompt.thread, onThread]);
 
+  const ticket = current?.prompt;
+  useLayoutEffect(() => {
+    if (!ticket?.options) return;
+    const { id, thread } = ticket;
+    const paneSelector = '.session-pane[data-active="true"][data-agent="codex"]';
+    // Leave focus in the terminal. After native navigation or typing, Enter
+    // must follow Codex's own selection, which may have moved away from Yes.
+    let nativeInput = false;
+    function keyDown(event: KeyboardEvent) {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || event.defaultPrevented || !event.isTrusted || document.hidden) return;
+      const inPopup = cardRef.current?.contains(target);
+      const plainEnter = event.key === "Enter" && !event.isComposing && event.keyCode !== 229 &&
+        !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+      // Focused buttons keep their standard activation (including Skip and
+      // No). Hover alone never selects a persistent approval.
+      if (inPopup) {
+        if (target.closest("button, input, label")) {
+          if (event.key === "Enter" && (!plainEnter || event.repeat)) event.preventDefault();
+          return;
+        }
+      } else {
+        const terminal = target.matches(".native-terminal-cli .xterm-helper-textarea");
+        if (!terminal && (target !== document.body || !plainEnter)) return;
+        const pane = terminal ? target.closest<HTMLElement>(paneSelector) : document.querySelector<HTMLElement>(paneSelector);
+        if (!pane || pane.dataset.sessionId !== thread || pane.closest("[hidden]") || nativeInput) return;
+        if (!plainEnter && !["Shift", "Control", "Alt", "Meta"].includes(event.key)) nativeInput = true;
+      }
+      if (!plainEnter || document.querySelector('dialog[open], [aria-modal="true"], .model-picker')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) controls.current?.choose(id, "once");
+    }
+    window.addEventListener("keydown", keyDown, true);
+    return () => window.removeEventListener("keydown", keyDown, true);
+  }, [ticket]);
+
   if (!current) return null;
   const { prompt, name, until, silent } = current;
   const title = silent ? "Codex approval" : "Voice Approval";
   const choose = (choice?: ApprovalChoice) => controls.current?.choose(prompt.id, choice);
-  return <aside key={prompt.id} className="voice-popup" aria-label={title}>
+  return <aside key={prompt.id} ref={cardRef} tabIndex={-1} className="voice-popup" aria-label={title}>
     <header>
       <strong>{title}</strong>
       <span className="voice-state">

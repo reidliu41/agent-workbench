@@ -175,6 +175,60 @@ try {
     assert.equal(await card.getByText("Listening").count(), 0);
     await checkHeader();
   };
+  const cli = page.locator('.session-pane[data-session-id="' + a + '"] .native-terminal-cli .xterm-helper-textarea');
+  await cli.focus();
+  one.request(90, "keyboard once", offered);
+  one.request(91, "next request");
+  await popup("keyboard once", "Yes, remember");
+  await buttons.nth(1).hover();
+  await page.keyboard.down("Enter");
+  await result(a, 90, "accept");
+  await popup("next request");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await delay(70);
+  assert.equal(replies.length, 0, "a held Enter must not approve the next ticket");
+  assert.ok(await cli.evaluate(el => el === document.activeElement), "approval keeps focus in the terminal");
+  assert.ok(!(await readFile(state + ".log", "utf8")).trim().split("\n").map(JSON.parse)
+    .some(e => e.kind === "tty.input" && e.data.includes("\r")), "never send the approval keystroke to the PTY as well");
+
+  const search = page.getByRole("searchbox", { name: "Search sessions" });
+  await search.press("Enter");
+  await after.press("Enter");
+  await card.locator("pre").click();
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("Control+Enter");
+  await buttons.last().press("Enter");
+  await result(a, 91, "cancel");
+  await card.waitFor({ state: "hidden" });
+
+  await cli.focus();
+  two.request(92, "another session");
+  await popup("another session");
+  await page.keyboard.press("Enter");
+  await delay(70);
+  assert.equal(replies.length, 0, "an unrelated terminal owns its own Enter");
+  await card.locator("pre").click();
+  await page.keyboard.press("Enter");
+  await result(b, 92, "accept");
+  await card.waitFor({ state: "hidden" });
+
+  await cli.focus();
+  one.request(93, "native navigation", offered);
+  await popup("native navigation", "Yes, remember");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await skip.press("Enter");
+  await card.waitFor({ state: "hidden" });
+  assert.equal(replies.length, 0, "after native navigation Enter must not override the CLI choice");
+
+  one.request(94, "page focus");
+  await popup("page focus");
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("Enter");
+  await result(a, 94, "accept");
+  await card.waitFor({ state: "hidden" });
+
   const sample = prefix.join(" ") + " --output /dev/null";
   one.request(100, sample, { ...offered, reason: "Read the response status for this sample." });
   two.request(100, "second", { availableDecisions: ["accept", "cancel"] });
@@ -285,6 +339,15 @@ try {
   await indicator(a).waitFor();
   await wait(() => messages.some(m => m.type === "ready"));
   assert.equal(await indicator(b).count(), 0);
+  await cli.focus();
+  one.request(95, "keyboard during voice");
+  await listen("keyboard during voice");
+  await page.keyboard.press("Enter");
+  await result(a, 95, "accept");
+  await card.waitFor({ state: "hidden" });
+  await say("Yes");
+  assert.equal(await page.evaluate(() => window.devices), 0);
+  assert.equal(replies.length, 0, "a late speech result cannot double-submit a keyboard approval");
   await page.setViewportSize({ width: 320, height: 568 });
   one.request(106, "skip while listening");
   await listen("skip while listening");
