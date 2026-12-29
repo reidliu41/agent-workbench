@@ -27,23 +27,22 @@ export function useTerminalZoom(storageKey: string, defaultZoom = 120) {
   return [zoom, setZoom] as const;
 }
 
+// `target` labels the zoom surface (Terminal, Shell or PR) so each one keeps
+// its own persistent preference.
 export function TerminalZoomControls({
   zoom,
   setZoom,
-  shell = false,
+  target = "Terminal",
 }: {
   zoom: number;
   setZoom: React.Dispatch<React.SetStateAction<number>>;
-  shell?: boolean;
+  target?: "Terminal" | "Shell" | "PR";
 }): React.JSX.Element {
+  const label = target === "Terminal" ? "Zoom" : `${target} zoom`;
   return (
-    <div
-      aria-label={shell ? "Shell zoom" : "Terminal zoom"}
-      className="terminal-zoom-controls"
-      role="toolbar"
-    >
+    <div aria-label={`${target} zoom`} className="terminal-zoom-controls" role="toolbar">
       <IconButton
-        aria-label={shell ? "Shell zoom out" : "Zoom out"}
+        aria-label={`${label} out`}
         className="size-[26px] min-h-[26px] rounded-none border-0 bg-transparent text-[color:var(--aw-text)] hover:bg-[var(--aw-control-hover)]"
         disabled={zoom <= minZoom}
         onClick={() => setZoom((current) => Math.max(minZoom, current - zoomStep))}
@@ -53,14 +52,11 @@ export function TerminalZoomControls({
       >
         −
       </IconButton>
-      <output
-        aria-label={shell ? "Shell zoom percentage" : "Terminal zoom percentage"}
-        aria-live="polite"
-      >
+      <output aria-label={`${target} zoom percentage`} aria-live="polite">
         {zoom}%
       </output>
       <IconButton
-        aria-label={shell ? "Shell zoom in" : "Zoom in"}
+        aria-label={`${label} in`}
         className="size-[26px] min-h-[26px] rounded-none border-0 bg-transparent text-[color:var(--aw-text)] hover:bg-[var(--aw-control-hover)]"
         disabled={zoom >= maxZoom}
         onClick={() => setZoom((current) => Math.min(maxZoom, current + zoomStep))}

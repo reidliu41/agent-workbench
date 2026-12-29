@@ -1,4 +1,5 @@
 // Run with AGENT_WORKBENCH_BROWSER_CHECK through claude-smoke.mjs.
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -82,7 +83,7 @@ try {
   await change({ type: "tags.assign", sessionIds: [id(2), id(3)], tagIds: [graph.tags[0].id] });
   await change({ type: "dependency.add", source: id(2), target: id(3) });
   await page.reload({ waitUntil: "networkidle0" }); await session(page, id(2));
-  await page.click('[aria-label="Board"]'); await page.waitForSelector('.session-board-card');
+  await selectWorkspaceView(page, "Board"); await page.waitForSelector('.session-board-card');
   await page.click('[aria-label="Expand all Board cards"]');
   await page.waitForSelector(`.session-board-card[data-session-id="${id(2)}"] select:not(:disabled)`);
   await page.select(`.session-board-card[data-session-id="${id(2)}"] select`, "doing");
@@ -92,7 +93,7 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('view'), "board");
   await page.click(`.session-board-card[data-session-id="${id(3)}"] .session-board-card-open`); await session(page, id(3));
   await page.goBack(); await page.waitForSelector('.session-board-card');
-  await page.click('[aria-label="Graph"]'); await page.waitForSelector('.graph-node');
+  await selectWorkspaceView(page, "Graph"); await page.waitForSelector('.graph-node');
   assert.equal(await page.$$eval('.graph-node', (nodes) => nodes.length), 2);
   await page.waitForSelector(`.graph-edge[data-source="${id(2)}"][data-target="${id(3)}"]`);
 

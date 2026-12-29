@@ -15,6 +15,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { LoginError, openSocket } from "./gatewayAuth";
 import { SessionIcon } from "./SessionActions";
 
 const ActivityPanel = React.lazy(() => import("./ActivityPanel"));
@@ -126,6 +127,12 @@ function activityStore() {
 const inactive = activityStore();
 const ActivityContext = createContext(inactive);
 
+// Read the existing activity snapshot on demand without subscribing a
+// terminal to repaints.
+export function useActivityLookup() {
+  return useContext(ActivityContext).working;
+}
+
 export function SessionActivityProvider({
   backendId,
   token,
@@ -148,12 +155,19 @@ export function SessionActivityProvider({
     let socket: WebSocket | undefined;
     let retry: number | undefined;
     let failures = 0;
-    const connect = () => {
+    const controller = new AbortController();
+    const reconnect = (): void => {
+      retry = window.setTimeout(connect, Math.min(15_000, 1000 * 2 ** Math.min(failures++, 4)));
+    };
+    const connect = async (): Promise<void> => {
       if (disposed) return;
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const current = new WebSocket(
-        `${protocol}//${window.location.host}/ws?activity=1&token=${encodeURIComponent(token)}`,
-      );
+      let current: WebSocket;
+      try {
+        current = await openSocket(token, "/ws?activity=1", controller.signal);
+      } catch (error) {
+        if (!disposed && !(error instanceof LoginError)) reconnect();
+        return;
+      }
       socket = current;
       current.addEventListener("open", () => {
         if (!disposed && socket === current) store.center.connect(current);
@@ -189,14 +203,13 @@ export function SessionActivityProvider({
         if (disposed || socket !== current) return;
         store.center.connect();
         store.replace([]);
-        if (event.code !== 1008) {
-          retry = window.setTimeout(connect, Math.min(15_000, 1000 * 2 ** Math.min(failures++, 4)));
-        }
+        if (event.code !== 1008) reconnect();
       });
     };
-    connect();
+    void connect();
     return () => {
       disposed = true;
+      controller.abort();
       if (retry !== undefined) window.clearTimeout(retry);
       socket?.close();
       store.center.connect();
@@ -206,9 +219,15 @@ export function SessionActivityProvider({
   return <ActivityContext.Provider value={store}>{children}</ActivityContext.Provider>;
 }
 
-export function SessionActivityIcon({ session }: { session: NativeCliSession }): React.JSX.Element {
+// A single metadata-only subscription. Only icons whose boolean changes
+// render; terminal streams never reach React state.
+export function useSessionWorking(session: { backendId: string; id: string; taskId?: string }) {
   const store = useContext(ActivityContext);
-  const working = useSyncExternalStore(store.subscribe, () => store.working(session));
+  return useSyncExternalStore(store.subscribe, () => store.working(session));
+}
+
+export function SessionActivityIcon({ session }: { session: NativeCliSession }): React.JSX.Element {
+  const working = useSessionWorking(session);
   return <SessionIcon icon={session.customization?.icon} working={working} />;
 }
 

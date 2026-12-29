@@ -92,6 +92,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// The activity provider exchanges the bearer token for a single-use gateway
+// ticket before opening the socket. Answer that exchange like the gateway
+// would, with a ticket that matches the format openSocket() accepts.
+const wsTicket = "0123456789abcdef0123456789abcdef";
+
+function stubWsTicketEndpoint(): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      const url = new URL(String(input), location.origin);
+      if (url.pathname !== "/api/ws-ticket") throw new Error(`Unexpected request: ${url.pathname}`);
+      return new Response(JSON.stringify({ ticket: wsTicket }), {
+        headers: { "content-type": "application/json" },
+      });
+    }),
+  );
+}
+
 describe("Activity Center UI", () => {
   it("shows shared badges, renders untrusted titles as text, sends read/mute actions and closes on Escape", async () => {
     const sockets: MockActivitySocket[] = [];
@@ -102,6 +120,7 @@ describe("Activity Center UI", () => {
       }
     }
     vi.stubGlobal("WebSocket", ActivitySocket);
+    stubWsTicketEndpoint();
     const onChange = vi.fn(async () => undefined);
     const onOpen = vi.fn();
     render(
@@ -109,7 +128,7 @@ describe("Activity Center UI", () => {
         <ActivityButton onChange={onChange} onOpen={onOpen} sessions={[]} />
       </SessionActivityProvider>,
     );
-    expect(sockets).toHaveLength(1);
+    await waitFor(() => expect(sockets).toHaveLength(1));
     const socket = sockets[0];
     if (!socket) throw new Error("Activity socket was not opened.");
     act(() => socket.open());
@@ -178,6 +197,7 @@ describe("Activity Center UI", () => {
       }
     }
     vi.stubGlobal("WebSocket", ActivitySocket);
+    stubWsTicketEndpoint();
     const onOpen = vi.fn();
     render(
       <SessionActivityProvider backendId="hermes" token="test-token">
@@ -188,6 +208,7 @@ describe("Activity Center UI", () => {
         />
       </SessionActivityProvider>,
     );
+    await waitFor(() => expect(sockets).toHaveLength(1));
     const socket = sockets[0];
     if (!socket) throw new Error("Activity socket was not opened.");
     act(() => socket.open());

@@ -29,32 +29,37 @@ const mockTerminalSession = vi.hoisted(() => ({
   dismissClipboard: vi.fn(),
 }));
 
-vi.mock("../useTerminalSession", () => ({
-  useTerminalSession: () => {
-    const containerRef = useRef<HTMLDivElement>(null);
-    const connectionRef = useRef({
-      reconnect: mockTerminalSession.reconnect,
-      clear: mockTerminalSession.clear,
-      stop: mockTerminalSession.stop,
-      scrollToBottom: mockTerminalSession.scrollToBottom,
-      copyClipboard: mockTerminalSession.copyClipboard,
-      dismissClipboard: mockTerminalSession.dismissClipboard,
-    });
-    return {
-      containerRef,
-      connectionRef,
-      status: mockTerminalSession.status,
-      cwd: mockTerminalSession.cwd,
-      error: mockTerminalSession.error,
-      isAtBottom: mockTerminalSession.isAtBottom,
-      questionEntries: [],
-      clipboardState: mockTerminalSession.clipboardState,
-      selection: undefined,
-      selectionBox: undefined,
-      selectionError: undefined,
-    };
-  },
-}));
+vi.mock("../useTerminalSession", () => {
+  const terminalRef = { current: undefined };
+  return {
+    useTerminalSession: () => {
+      const containerRef = useRef<HTMLDivElement>(null);
+      const connectionRef = useRef({
+        reconnect: mockTerminalSession.reconnect,
+        clear: mockTerminalSession.clear,
+        stop: mockTerminalSession.stop,
+        scrollToBottom: mockTerminalSession.scrollToBottom,
+        copyClipboard: mockTerminalSession.copyClipboard,
+        dismissClipboard: mockTerminalSession.dismissClipboard,
+      });
+      return {
+        containerRef,
+        terminalRef,
+        connectionRef,
+        status: mockTerminalSession.status,
+        cwd: mockTerminalSession.cwd,
+        error: mockTerminalSession.error,
+        isAtBottom: mockTerminalSession.isAtBottom,
+        questionEntries: [],
+        clipboardState: mockTerminalSession.clipboardState,
+        selection: undefined,
+        selectionBox: undefined,
+        selectionError: undefined,
+        captureVersion: 0,
+      };
+    },
+  };
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -111,7 +116,7 @@ function ZoomHarness({ initial }: { initial: number }) {
 
 function UpperZoomHarness() {
   const [zoom, setZoom] = useState(190);
-  return <TerminalZoomControls setZoom={setZoom} shell zoom={zoom} />;
+  return <TerminalZoomControls setZoom={setZoom} target="Shell" zoom={zoom} />;
 }
 
 function LinkPreviewHarness({ sessionId }: { sessionId: string }) {

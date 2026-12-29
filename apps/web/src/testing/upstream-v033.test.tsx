@@ -92,12 +92,23 @@ describe("v0.3.3 session search and activity", () => {
       }
     }
     vi.stubGlobal("WebSocket", ActivitySocket);
+    // The provider exchanges the bearer token for a single-use ticket before
+    // opening the socket; answer that exchange like the gateway would.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+        const url = new URL(String(input), location.origin);
+        if (url.pathname !== "/api/ws-ticket")
+          throw new Error(`Unexpected request: ${url.pathname}`);
+        return jsonResponse({ ticket: "0123456789abcdef0123456789abcdef" });
+      }),
+    );
     const activity = render(
       <SessionActivityProvider backendId="codex" token="token">
         <SessionActivityIcon session={session} />
       </SessionActivityProvider>,
     );
-    expect(sockets).toHaveLength(1);
+    await waitFor(() => expect(sockets).toHaveLength(1));
     const socket = sockets[0];
     if (!socket) throw new Error("Activity subscription was not created");
     socket.open();

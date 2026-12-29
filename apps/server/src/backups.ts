@@ -8,6 +8,7 @@ const agents = new Set(["codex", "claude", "opencode", "hermes", "brainstorm-mix
 
 export interface BackupState {
   busy: boolean;
+  activitySnapshot?: () => string;
 }
 
 export function registerBackups(app: FastifyInstance, store: string, state: BackupState): void {
@@ -31,7 +32,7 @@ export function registerBackups(app: FastifyInstance, store: string, state: Back
     let directory: string | undefined;
     try {
       directory = await mkdtemp(join(tmpdir(), "aw-backup-"));
-      const result = await createBackup(directory, store);
+      const result = await createBackup(directory, store, state.activitySnapshot?.());
       const content = await readFile(result.path);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       reply.header("cache-control", "private, no-store");

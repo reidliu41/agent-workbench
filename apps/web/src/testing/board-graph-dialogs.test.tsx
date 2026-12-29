@@ -30,6 +30,10 @@ import type { SessionOrganization } from "../useSessionOrganization";
 import { useWorkspaceNavigation } from "../useWorkspaceNavigation";
 import { expectNoA11yViolations } from "./setup";
 
+// Minimal gateway mock for components that need to reach the API. Calls are
+// not asserted here; components must tolerate an empty library response.
+const api = vi.fn().mockResolvedValue([]);
+
 beforeAll(() => {
   if (typeof globalThis.ResizeObserver === "undefined") {
     class MockResizeObserver implements ResizeObserver {
@@ -172,7 +176,7 @@ function PaletteHarness({
   sessions: NativeCliSession[];
   onNewSession: () => void;
   onSelectSession: (session: NativeCliSession) => void;
-  onSelectView: (view: "session" | "board" | "graph" | "settings" | "projects") => void;
+  onSelectView: (view: "session" | "board" | "graph" | "settings" | "projects" | "prs") => void;
   onToggleSidebar: () => void;
   onToggleTheme: () => void;
 }) {
@@ -504,6 +508,7 @@ describe("NewSessionDialog", () => {
 
     render(
       <NewSessionDialog
+        api={api}
         backendName="Codex CLI"
         creating={false}
         onBrowse={onBrowse}
@@ -1348,6 +1353,7 @@ describe("sidebar board shortcuts and new session preferences", () => {
     window.localStorage.setItem("agent-workbench.new-session.right", "true");
     window.localStorage.setItem("agent-workbench.new-session.column", "doing");
     const props = {
+      api,
       backendName: "Codex CLI",
       canSplit: true,
       creating: false,
@@ -1388,6 +1394,7 @@ describe("sidebar board shortcuts and new session preferences", () => {
     try {
       render(
         <NewSessionDialog
+          api={api}
           backendName="Codex CLI"
           canSplit
           creating={false}
@@ -1414,6 +1421,7 @@ describe("sidebar board shortcuts and new session preferences", () => {
   it("remembers the new tab preference independently of the split preference", async () => {
     window.localStorage.setItem("agent-workbench.new-session.tab", "true");
     const props = {
+      api,
       backendName: "Codex CLI",
       canSplit: true,
       creating: false,
@@ -1450,6 +1458,7 @@ describe("sidebar board shortcuts and new session preferences", () => {
     window.localStorage.setItem("agent-workbench.new-session.right", "1");
     render(
       <NewSessionDialog
+        api={api}
         backendName="Codex CLI"
         canSplit
         creating={false}
@@ -1469,6 +1478,7 @@ describe("sidebar board shortcuts and new session preferences", () => {
     const onCreate = vi.fn().mockResolvedValue(undefined);
     render(
       <NewSessionDialog
+        api={api}
         backendName="Codex CLI"
         canSplit={false}
         creating={false}
@@ -1504,6 +1514,7 @@ describe("sidebar board shortcuts and new session preferences", () => {
     const onCreate = vi.fn().mockResolvedValue(undefined);
     render(
       <NewSessionDialog
+        api={api}
         backendName="Codex CLI"
         canSplit
         creating={false}

@@ -1,3 +1,4 @@
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import { selectAgent } from "./browser-agent.mjs";
 import assert from "node:assert/strict";
 import { readFile, appendFile, writeFile } from "node:fs/promises";
@@ -11,7 +12,10 @@ const queue = async () => (await readFile(statePath + ".log", "utf8")).trim().sp
 const click = async (selector, text) => { assert.ok(await page.$$eval(selector, (buttons, text) => { const button = buttons.find((item) => (item.querySelector('strong')?.textContent ?? item.textContent) === text); if (!button || button.disabled) return false; button.click(); return true; }, text), `Missing or disabled button: ${text}`); };
 const setText = (label, value) => page.$eval(`textarea[aria-label="${label}"]`, (el, value) => { assertEditable(el); function assertEditable(el) { if (el.readOnly || el.disabled) throw new Error('Textarea must be editable'); } const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set; setter.call(el, value); el.dispatchEvent(new Event("input", { bubbles: true })); }, value);
 const savedMode = (mode) => page.waitForResponse((response) => { const request = response.request(); if (request.method() !== 'PATCH' || !request.url().includes('/api/session-graph')) return false; const body = JSON.parse(request.postData()); return body.operation?.type === 'handoff.mode' && body.operation.mode === mode && response.status() === 200; });
-const autoResult = () => page.waitForResponse((response) => { const request = response.request(); return request.method() === 'POST' && request.url().includes('/api/handoffs?') && JSON.parse(request.postData()).mode === 'auto'; });
+const autoResult = () => page.waitForResponse((response) => {
+  const request = response.request();
+  return request.method() === 'POST' && new URL(request.url()).pathname === '/api/handoffs' && JSON.parse(request.postData()).mode === 'auto';
+});
 const setQueueFailure = async (id, value) => { const state = JSON.parse(await readFile(statePath, 'utf8')); state.threads.find((item) => item.id === id).failQueue = value; if (backendId === 'claude') state.failList = value; await writeFile(statePath, JSON.stringify(state)); };
 const api = async (method, path, body) => { const response = await fetch(base + path + (path.includes("?") ? "&" : "?") + `token=${token}`, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); assert.equal(response.status, 200, await response.clone().text()); return response.json(); };
 const edge = `.graph-edge[data-source="${ids[0]}"][data-target="${ids[1]}"]`;
@@ -33,16 +37,16 @@ try {
   assert.equal(await page.$('.handoff-dialog'), null, 'focusing the page must not reopen historical reviews');
   phase = "only connection-level Handoff entries remain";
   const historyBefore = await api('GET', `/api/handoffs?backendId=${backendId}`);
-  await click('.brand-actions button', 'Graph');
+  await selectWorkspaceView(page, "Graph");
   await page.waitForFunction(() => document.querySelector('.native-session-view')?.hidden === false);
   assert.equal(await page.$('.handoff-inbox'), null, 'session view must have no handoff overlay');
-  await click('.brand-actions button', 'Board'); await page.waitForSelector('.session-board');
+  await selectWorkspaceView(page, "Board"); await page.waitForSelector('.session-board');
   assert.equal(await page.$('.handoff-inbox'), null, 'Board must have no handoff overlay');
   await page.reload({ waitUntil: 'networkidle0' }); await page.waitForSelector('.session-board');
   assert.equal(await page.$('.handoff-inbox'), null, 'refreshing outside Graph must not restore a floating launcher');
-  await click('.brand-actions button', 'Settings'); await page.waitForSelector('.settings-workspace');
+  await selectWorkspaceView(page, "Settings"); await page.waitForSelector('.settings-workspace');
   assert.equal(await page.$('.handoff-inbox'), null, 'Settings must have no handoff overlay');
-  await click('.brand-actions button', 'Graph'); await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`);
+  await selectWorkspaceView(page, "Graph"); await page.waitForSelector(`[data-handoff-source="${ids[0]}"]`);
   assert.equal(await page.$('.handoff-inbox, [aria-label="Open handoff history"]'), null, 'returning to Graph must not restore the duplicate toolbar entry');
   assert.deepEqual(await api('GET', `/api/handoffs?backendId=${backendId}`), historyBefore, 'view switches must preserve handoff records without sending');
   assert.equal(await page.$('.handoff-dialog'), null);

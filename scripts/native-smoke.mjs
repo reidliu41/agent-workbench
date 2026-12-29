@@ -217,6 +217,7 @@ try {
   assert.equal(updatedQuestions[1].text, "第二条中文问题\n还有第二行。");
   await writeFile(threads[0].path, `${JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "重写" } })}\n`);
   assert.equal((await request(`/api/sessions/${task.id}/questions`)).questions[0].text, "重写", "truncated session history must reset the index");
+  assert.deepEqual(await readLines(answered), {}, "truncation also invalidates old answer locations");
   a.socket.send(JSON.stringify({ type: "terminal.input", taskId: task.id, data: "AW_HISTORY\r" }));
   await waitFor(() => a.output.includes("HISTORY_299"), "long colored native history");
   const restoredHistory = await attach(task, "terminal", 100, 30, "HISTORY_299");

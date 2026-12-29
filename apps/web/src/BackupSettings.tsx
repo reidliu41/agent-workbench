@@ -68,7 +68,10 @@ export default function BackupSettings({
           {busy ? "Creating backup…" : "Download backup"}
         </Button>
       </header>
-      <p>Export local Workbench state as bounded JSON with sensitive fields redacted.</p>
+      <p>
+        Export local Workbench state and activity history as bounded JSON with sensitive fields
+        redacted.
+      </p>
       <small>
         The file can contain private session content. Keep it private and do not commit it.
       </small>

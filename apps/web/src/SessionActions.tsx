@@ -8,7 +8,7 @@ import type {
 import { SESSION_BOARD_COLUMNS, SESSION_ICONS } from "@agent-workbench/protocol";
 import { ChevronDown, Ellipsis, ExternalLink, Pencil, Tag, Trash2, X } from "@madronis/icons";
 import { Alert, Button, IconButton, Input } from "@madronis/react";
-import { Columns2, Layers, Pin, Smile } from "lucide-react";
+import { Columns2, GitPullRequestArrow, Layers, Pin, Smile } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -26,6 +26,23 @@ export interface SessionMenuAnchor {
   alignEnd: boolean;
   trigger: HTMLElement;
   surface?: SessionCardSurface;
+}
+
+export function PaneIcon(): React.JSX.Element {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 20 20"
+      width="18"
+      height="18"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      fill="none"
+    >
+      <rect x="2" y="3" width="16" height="14" rx="2" />
+      <path d="M10 3v14" />
+    </svg>
+  );
 }
 
 export function PinIcon(): React.JSX.Element {
@@ -100,6 +117,7 @@ export function SessionActionsMenu({
   onDelete,
   onClose,
   onAddToStack,
+  onLinkPull,
   onEditTags,
   detailsExpanded,
   onToggleDetails,
@@ -113,6 +131,7 @@ export function SessionActionsMenu({
   onDelete: (session: NativeCliSession) => Promise<void>;
   onClose: () => void;
   onAddToStack?: (session: NativeCliSession) => void;
+  onLinkPull?: (session: NativeCliSession) => void;
   onEditTags?: (session: NativeCliSession) => void;
   detailsExpanded?: boolean;
   onToggleDetails?: () => void;
@@ -435,6 +454,19 @@ export function SessionActionsMenu({
           <Smile aria-hidden="true" size={16} />
           Edit Icon
         </Button>
+        {onLinkPull && session.backendId !== "brainstorm-mix" ? (
+          <Button
+            className={menuItemClass}
+            disabled={busy}
+            onClick={() => onLinkPull(session)}
+            role="menuitem"
+            size="sm"
+            variant="ghost"
+          >
+            <GitPullRequestArrow aria-hidden="true" size={16} />
+            Link PR…
+          </Button>
+        ) : null}
         {onAddToStack ? (
           <Button
             className={menuItemClass}

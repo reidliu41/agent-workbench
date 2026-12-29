@@ -2,15 +2,39 @@ import type { BackendStatus, NativeCliSession, SessionGraphState } from "@agent-
 import { SEARCH_QUERY_LIMIT } from "@agent-workbench/protocol";
 import { MadronisEmblem } from "@madronis/icons";
 import { Badge } from "@madronis/react";
-import { Columns3, Command, FolderKanban, Network, Plus, RefreshCw, Settings } from "lucide-react";
+import { Command, Plus, RefreshCw } from "lucide-react";
 import type React from "react";
 import { AgentSelector } from "../components/AgentSelector";
-import { PinIcon, SessionActionButton, type SessionMenuHandler } from "../SessionActions";
-import { SessionActivityIcon } from "../SessionActivity";
+import type { SessionMenuHandler } from "../SessionActions";
 import { type SessionCardDetails, SessionCardDetailsButton } from "../SessionCardDetails";
+import { SessionRow } from "../SessionRow";
 import { SessionTagBadges } from "../SessionTags";
-import { SessionTimestamp } from "../SessionTimestamp";
 import type { WorkspaceView } from "../useWorkspaceNavigation";
+import { ViewMenu } from "../ViewMenu";
+
+// Icon paths follow the upstream Views dropdown shapes.
+const settings = [
+  "settings",
+  "Settings",
+  "M3 6h5m4 0h9 M8 4h4v4H8z M3 17h10m4 0h4 M13 15h4v4h-4z",
+] as const;
+const graph = [
+  "graph",
+  "Graph",
+  "M5 7a2 2 0 1 0 0.001 0.001M19 17a2 2 0 1 0 0.001 0.001M7 7h10a4 4 0 0 1 0 8h-6",
+] as const;
+const board = ["board", "Board", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"] as const;
+const projects = [
+  "projects",
+  "Projects",
+  "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+] as const;
+const prs = [
+  "prs",
+  "Pull requests",
+  "M6 4v9m0 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm0 0h5a4 4 0 0 1 4 4v1M18 8v6m0 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+] as const;
+const sidebarViews = [settings, graph, board, projects, prs] as const;
 
 export interface SidebarProps {
   activitySlot?: React.ReactNode;
@@ -23,10 +47,8 @@ export interface SidebarProps {
   onOpenCommandPalette: () => void;
   onOpenSession: (session: NativeCliSession) => void;
   onRefreshSessions: () => void;
-  onSelectBoard: () => void;
-  onSelectGraph: () => void;
-  onSelectProjects?: () => void;
-  onSelectSettings: () => void;
+  onSelectView: (view: WorkspaceView) => void;
+  onSaveSession: (session: NativeCliSession, patch: { name?: string }) => Promise<void>;
   onSearchChange: (value: string) => void;
   onSessionMenu: SessionMenuHandler;
   openingId?: string;
@@ -51,10 +73,8 @@ export function Sidebar({
   onOpenSession,
   onRefreshSessions,
   onSearchChange,
-  onSelectBoard,
-  onSelectGraph,
-  onSelectProjects = () => undefined,
-  onSelectSettings,
+  onSelectView,
+  onSaveSession,
   onSessionMenu,
   openingId,
   organizationGraph,
@@ -91,45 +111,13 @@ export function Sidebar({
             </div>
           </div>
           <nav aria-label="Workspace views" className="brand-actions">
-            <button
-              aria-pressed={view === "settings"}
-              className="secondary compact-button"
-              onClick={onSelectSettings}
-              type="button"
-            >
-              <Settings aria-hidden="true" size={13} />
-              <span>Settings</span>
-            </button>
-            <button
-              aria-label="Graph"
-              aria-pressed={view === "graph"}
-              className="secondary compact-button"
-              onClick={onSelectGraph}
-              type="button"
-            >
-              <Network aria-hidden="true" size={13} />
-              <span>Graph</span>
-            </button>
-            <button
-              aria-label="Projects"
-              aria-pressed={view === "projects"}
-              className="secondary compact-button"
-              onClick={onSelectProjects}
-              type="button"
-            >
-              <FolderKanban aria-hidden="true" size={13} />
-              <span>Projects</span>
-            </button>
-            <button
-              aria-label="Board"
-              aria-pressed={view === "board"}
-              className="secondary compact-button"
-              onClick={onSelectBoard}
-              type="button"
-            >
-              <Columns3 aria-hidden="true" size={13} />
-              <span>Board</span>
-            </button>
+            <ViewMenu
+              active={view === "session" ? undefined : view}
+              groupLabel="Workspace views"
+              label="Views"
+              select={onSelectView}
+              views={sidebarViews}
+            />
           </nav>
         </div>
       </div>
@@ -194,47 +182,27 @@ export function Sidebar({
               sessionId && (session.id === sessionId || session.taskId === sessionId),
             );
             return (
-              <article
-                aria-current={selected ? "page" : undefined}
-                className={`task-button native-session-row ${selected ? "selected" : ""} ${sidebarCards.isExpanded(session.id) ? "" : "is-collapsed"}`}
-                data-session-id={session.id}
+              <SessionRow
+                expanded={sidebarCards.isExpanded(session.id)}
                 key={`${session.backendId}:${session.id}`}
-                onContextMenu={(event) => onSessionMenu(session, event, "sidebar")}
+                onMenu={onSessionMenu}
+                onOpen={onOpenSession}
+                onSave={onSaveSession}
+                opening={openingId === session.id}
+                selected={selected}
+                session={session}
               >
-                <button
-                  aria-current={selected ? "page" : undefined}
-                  className="native-session-row-open"
-                  onClick={() => onOpenSession(session)}
-                  title={`${session.displayName}\n${session.cwd}\n${session.id}`}
-                  type="button"
-                >
-                  <span className="session-row-title">
-                    <SessionActivityIcon session={session} />
-                    <strong>{openingId === session.id ? "Opening…" : session.displayName}</strong>
-                    {session.backendId === "hermes" && session.profile ? (
-                      <Badge className="min-w-0 shrink-0 px-1.5 py-0 text-[10px]" tone="accent">
-                        {session.profile}
-                      </Badge>
-                    ) : null}
-                    {session.customization?.pinned ? (
-                      <span aria-label="Pinned" className="session-pinned" role="img">
-                        <PinIcon />
-                      </span>
-                    ) : null}
-                  </span>
-                  <small>{session.cwd}</small>
-                  <SessionTagBadges
-                    ids={organizationGraph.sessionTags[session.id]}
-                    limit={2}
-                    tags={organizationGraph.tags}
-                  />
-                  <span className="session-row-meta">
-                    <SessionTimestamp value={session.lastUpdated} />
-                    <code>{session.id.slice(0, 8)}</code>
-                  </span>
-                </button>
-                <SessionActionButton onMenu={onSessionMenu} session={session} surface="sidebar" />
-              </article>
+                {session.backendId === "hermes" && session.profile ? (
+                  <Badge className="min-w-0 shrink-0 px-1.5 py-0 text-[10px]" tone="accent">
+                    {session.profile}
+                  </Badge>
+                ) : null}
+                <SessionTagBadges
+                  ids={organizationGraph.sessionTags[session.id]}
+                  limit={2}
+                  tags={organizationGraph.tags}
+                />
+              </SessionRow>
             );
           })}
           {!loading && visibleSessions.length === 0 ? (

@@ -8,6 +8,7 @@ export * from "./storage/captures.js";
 export * from "./storage/localStore.js";
 export * from "./storage/storeFactory.js";
 export { readNativeCodexThread } from "./integrations/codexRpc.js";
+export { codexAnswerLines } from "./integrations/codexQuestions.js";
 export { CodexTurnActivity } from "./integrations/codexTurnActivity.js";
 export { findClaudeSession } from "./integrations/claudeSessions.js";
 export { OPENCODE_SESSION_ID, findOpenCodeSession, openCodeSessionWorking } from "./integrations/opencodeSessions.js";

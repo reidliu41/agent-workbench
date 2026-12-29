@@ -1,5 +1,9 @@
-import type { DirectoryBrowserResponse, SessionBoardColumn } from "@agent-workbench/protocol";
-import { SESSION_BOARD_COLUMNS } from "@agent-workbench/protocol";
+import type {
+  DirectoryBrowserResponse,
+  PullStart,
+  SessionBoardColumn,
+} from "@agent-workbench/protocol";
+import { PROMPT_CONTROL_PATTERN, SESSION_BOARD_COLUMNS } from "@agent-workbench/protocol";
 import { X } from "@madronis/icons";
 import { Alert, Badge, Button, IconButton, Input } from "@madronis/react";
 import { Folder } from "lucide-react";
@@ -17,18 +21,23 @@ import {
   storeNewTab,
   storeSplit,
 } from "./newSessionPreferences";
+import type { Api } from "./pulls/api";
+import { SessionPrompt } from "./SessionPrompt";
 
 export interface NewSessionOptions {
   column: SessionBoardColumn;
   createCwd: boolean;
   openInNewTab: boolean;
   openToRight: boolean;
+  prompt?: string;
 }
 
 export function NewSessionDialog({
   backendName,
   canSplit = false,
   creating,
+  api,
+  pull,
   onBrowse,
   onCreate,
   onClose,
@@ -36,6 +45,8 @@ export function NewSessionDialog({
   backendName: string;
   canSplit?: boolean;
   creating: boolean;
+  api: Api;
+  pull?: PullStart;
   onBrowse: (
     path?: string,
     signal?: AbortSignal,
@@ -55,6 +66,11 @@ export function NewSessionDialog({
   const [column, setColumn] = useState<SessionBoardColumn>(readStoredBoardColumn);
   const [openInNewTab, setOpenInNewTab] = useState<boolean>(readStoredNewTab);
   const [openToRight, setOpenToRight] = useState(readStoredSplit);
+  // Keep the optional prompt local to the editor instead of rebuilding the
+  // folder list on every keystroke.
+  const prompt = useRef<string | undefined>(undefined);
+  const [promptState, setPromptState] = useState<"none" | "empty" | "ready">("none");
+  const submitLabel = pull?.prompt || promptState !== "none" ? "Create and send" : "Create session";
   const version = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const controller = useRef<AbortController | undefined>(undefined);
@@ -231,16 +247,21 @@ export function NewSessionDialog({
   }
 
   async function create(): Promise<void> {
-    if (!cwd || loading || creating || composing.current) return;
+    if (!cwd || loading || creating || composing.current || promptState === "empty") return;
+    if (prompt.current && new RegExp(PROMPT_CONTROL_PATTERN).test(prompt.current)) {
+      setError("Prompts cannot contain terminal control characters.");
+      return;
+    }
     const customName = name.trim();
     const customTitle = customName && customName !== "New session" ? customName : undefined;
     try {
-      if (column !== "todo" || pendingFolder || openInNewTab || openToRight) {
+      if (column !== "todo" || pendingFolder || openInNewTab || openToRight || prompt.current) {
         await onCreate(cwd, customTitle, {
           column,
           createCwd: Boolean(pendingFolder),
           openInNewTab,
           openToRight: canSplit && openToRight,
+          prompt: prompt.current,
         });
       } else {
         await onCreate(cwd, customTitle);
@@ -402,6 +423,22 @@ export function NewSessionDialog({
             Show hidden
           </label>
         </div>
+        {pull ? (
+          <small>
+            {pull.repo} #{pull.number} ·{" "}
+            {pull.prompt ? "Create and send the selected prompt" : "Link to this pull request"}
+          </small>
+        ) : null}
+        {!pull ? (
+          <SessionPrompt
+            api={api}
+            disabled={creating}
+            onChange={(content) => {
+              prompt.current = content;
+              setPromptState(content === undefined ? "none" : content.trim() ? "ready" : "empty");
+            }}
+          />
+        ) : null}
         <fieldset className="new-session-launch-options m-0 border-0 px-3 py-2">
           <legend className="px-0 text-xs text-[var(--aw-secondary)]">Launch options</legend>
           <fieldset aria-label="Board column" className="m-0 border-0 p-0 flex flex-wrap gap-1.5">
@@ -518,12 +555,12 @@ export function NewSessionDialog({
             Cancel
           </Button>
           <Button
-            disabled={creating || loading || !cwd}
+            disabled={creating || loading || !cwd || promptState === "empty"}
             onClick={() => void create()}
             size="sm"
             variant="primary"
           >
-            {creating ? "Starting…" : "Create session"}
+            {creating ? "Starting…" : submitLabel}
           </Button>
         </footer>
       </div>

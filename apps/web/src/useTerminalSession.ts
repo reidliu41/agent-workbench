@@ -14,6 +14,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { type ILinkHandler, type IMarker, Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "./auth";
+import { matchesComposer } from "./composerDetection";
+import { LoginError, openSocket } from "./gatewayAuth";
 import { claudeTranscriptViewing, jumpToClaudeQuestion } from "./nativeClaudeNavigation";
 import {
   invalidateNativeQuestionNavigation,
@@ -22,6 +24,7 @@ import {
   nativeFindEditing,
   nativeTranscriptReading,
 } from "./nativeTranscriptNavigation";
+import { useActivityLookup } from "./SessionActivity";
 import { attachTerminalClipboard, type TerminalClipboardState } from "./terminalClipboard";
 import { createTerminalImeGuard } from "./terminalIme";
 import { attachTerminalInputTrace } from "./terminalInputDiagnostics";
@@ -40,7 +43,9 @@ interface TerminalConnection {
   clear: () => void;
   stop: () => void;
   focus: () => void;
-  insertPrompt: (content: string, submit?: boolean) => void;
+  insertPrompt: (content: string, submit?: boolean, inline?: boolean) => void;
+  initialPromptReady: () => boolean;
+  sendCheckedPrompt: (content: string, signal: AbortSignal) => Promise<void>;
   scrollToBottom: () => void;
   updateQuestions: (questions: SessionQuestion[]) => void;
   jumpToQuestion: (id: string) => boolean | Promise<boolean>;
@@ -76,12 +81,15 @@ export function useTerminalSession({
   selectionActions?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const terminalRef = useRef<Terminal | undefined>(undefined);
+  const working = useActivityLookup();
   const connectionRef = useRef<TerminalConnection | undefined>(undefined);
   const updateRef = useRef(onTaskUpdated);
   const layoutRef = useRef(onLayout);
   layoutRef.current = onLayout;
   const fontSizeRef = useRef(fontSize);
   const worktreePathRef = useRef(task.worktreePath);
+  const agentSessionIdRef = useRef(task.agentSessionId);
   const [status, setStatus] = useState("connecting");
   const [cwd, setCwd] = useState(task.worktreePath);
   const [error, setError] = useState<string>();
@@ -95,6 +103,7 @@ export function useTerminalSession({
   updateRef.current = onTaskUpdated;
   fontSizeRef.current = fontSize;
   worktreePathRef.current = task.worktreePath;
+  agentSessionIdRef.current = task.agentSessionId;
 
   useEffect(() => {
     const currentContainer = containerRef.current;
@@ -102,11 +111,13 @@ export function useTerminalSession({
     const container: HTMLDivElement = currentContainer;
     let disposed = false;
     let socket: WebSocket | undefined;
+    let connecting: AbortController | undefined;
     let reconnectTimer: number | undefined;
     let fontFrame: number | undefined;
     let scrollFrame: number | undefined;
     let lastAtBottom = true;
     let writes = 0;
+    let lastInput = -Infinity;
     let hasConnected = false;
     let startExited = false;
     let reconnectDelay = 500;
@@ -178,6 +189,7 @@ export function useTerminalSession({
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(container);
+    terminalRef.current = terminal;
     fit.fit();
     const clipboard = attachTerminalClipboard(terminal, setClipboardState);
     const selectionReader = selectionActions
@@ -422,8 +434,26 @@ export function useTerminalSession({
     const observer = new ResizeObserver(resize);
     observer.observe(container);
 
-    function connect(): void {
+    async function drainOutput(): Promise<void> {
+      // A wheel gesture can enqueue another repaint while xterm drains the
+      // first batch. Only wait on explicit clicks, never on normal output.
+      const deadline = performance.now() + 250;
+      while (!disposed && writes > 0 && performance.now() < deadline) {
+        await new Promise<void>((resolve) => terminal.write("", resolve));
+      }
+    }
+
+    function retryConnection(): void {
+      setStatus("reconnecting");
+      reconnectTimer = window.setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 5000);
+    }
+
+    async function connect(): Promise<void> {
       if (disposed || reconnectBlocked) return;
+      connecting?.abort();
+      const attempt = new AbortController();
+      connecting = attempt;
       wheel.reset();
       cancelNavigation(true);
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
@@ -432,10 +462,24 @@ export function useTerminalSession({
       if (hasConnected) terminal.reset();
       questionRetries = 4;
       latestQuestionLocated = !questions.length;
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const current = new WebSocket(
-        `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}${channel === "shell" ? "&shellOnly=1" : ""}`,
-      );
+      // Exchange the bearer for a single-use WebSocket ticket so the gateway
+      // token never appears in a connection URL.
+      const flags = new URLSearchParams();
+      if (channel === "shell") flags.set("shellOnly", "1");
+      let current: WebSocket;
+      try {
+        current = await openSocket(
+          token,
+          flags.toString() ? `/ws?${flags}` : "/ws",
+          attempt.signal,
+        );
+      } catch (error) {
+        if (attempt.signal.aborted) return;
+        setError(error instanceof Error ? error.message : "Could not connect to Workbench.");
+        if (error instanceof LoginError) setStatus("error");
+        else retryConnection();
+        return;
+      }
       socket = current;
       current.addEventListener("open", () => {
         if (disposed || socket !== current) return;
@@ -521,9 +565,7 @@ export function useTerminalSession({
           );
           return;
         }
-        setStatus("reconnecting");
-        reconnectTimer = window.setTimeout(connect, reconnectDelay);
-        reconnectDelay = Math.min(reconnectDelay * 2, 5000);
+        retryConnection();
       });
     }
 
@@ -571,7 +613,50 @@ export function useTerminalSession({
       dismissClipboard: clipboard.dismiss,
       readInputTrace: () => inputTrace?.read(),
       focus: () => terminal.focus(),
-      insertPrompt: (content, submit = false) => {
+      initialPromptReady: () =>
+        lastInput === -Infinity &&
+        !writes &&
+        !navigation &&
+        !ime.hasPendingInput() &&
+        terminal.modes.bracketedPasteMode &&
+        matchesComposer(terminal, task.backendId),
+      async sendCheckedPrompt(content, signal) {
+        const original = socket,
+          input = lastInput;
+        function check() {
+          if (
+            signal.aborted ||
+            disposed ||
+            socket !== original ||
+            socket?.readyState !== WebSocket.OPEN ||
+            document.hidden
+          )
+            throw new Error("The session changed. Reopen it and try again.");
+          if (
+            working({
+              backendId: task.backendId,
+              id: agentSessionIdRef.current ?? task.id,
+              taskId: task.id,
+            })
+          )
+            throw new Error("The agent is still working. Wait for its reply, then try again.");
+          if (navigation || writes || !terminal.modes.bracketedPasteMode)
+            throw new Error("The CLI is still updating. Try again when the prompt appears.");
+          if (input !== lastInput || ime.hasPendingInput() || performance.now() - lastInput < 180)
+            throw new Error("CLI input changed. Check your draft before trying again.");
+        }
+        if (new RegExp(PROMPT_CONTROL_PATTERN).test(content))
+          throw new Error("Invalid prompt request.");
+        wheel.reset();
+        if (writes) await drainOutput();
+        check();
+        if (!matchesComposer(terminal, task.backendId))
+          throw new Error("The CLI prompt changed. Check it before trying again.");
+        lastInput = performance.now();
+        terminal.paste(content);
+        send("input", { data: "\r" });
+      },
+      insertPrompt: (content, submit = false, inline = false) => {
         if (disposed || socket?.readyState !== WebSocket.OPEN)
           throw new Error("The terminal is not connected. Reconnect and try again.");
         if (new RegExp(PROMPT_CONTROL_PATTERN).test(content))
@@ -583,6 +668,7 @@ export function useTerminalSession({
             "Safe multiline paste is not available. Try again when the terminal input is ready.",
           );
         wheel.reset();
+        lastInput = performance.now();
         const restoringFind = Boolean(navigation && navigationFind);
         const restoringClaude = Boolean(nativeClaude && navigation);
         cancelNavigation(true);
@@ -599,7 +685,7 @@ export function useTerminalSession({
         // Always add an extra blank first/last line, even if the saved prompt
         // already contains leading or trailing newlines. Submit only when the
         // user explicitly checked the prompt's Send with Enter option.
-        terminal.paste(`\n${content}\n`);
+        terminal.paste(inline ? content : `\n${content}\n`);
         if (submit) send("input", { data: "\r" });
       },
       scrollToBottom: () => {
@@ -746,12 +832,13 @@ export function useTerminalSession({
       if (!window.matchMedia("(max-width: 720px)").matches) terminal.focus();
     };
     if (channel === "terminal") container.addEventListener("aw-show-activity", revealActivity);
-    connect();
+    void connect();
     return () => {
       container.removeEventListener("aw-show-activity", revealActivity);
       cancelLinkRequest();
       cancelNavigation(true);
       disposed = true;
+      connecting?.abort();
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       if (fontFrame !== undefined) window.cancelAnimationFrame(fontFrame);
       if (scrollFrame !== undefined) window.cancelAnimationFrame(scrollFrame);
@@ -772,10 +859,11 @@ export function useTerminalSession({
       links?.dispose();
       terminal.element?.removeEventListener("mousedown", refreshLinkHit, true);
       wheel.dispose();
+      terminalRef.current = undefined;
       terminal.dispose();
       connectionRef.current = undefined;
     };
-  }, [task.id, task.backendId, token, channel, paneId, linkHandler, selectionActions]);
+  }, [task.id, task.backendId, token, channel, paneId, linkHandler, selectionActions, working]);
 
   useEffect(() => {
     connectionRef.current?.setFontSize(fontSize);
@@ -783,6 +871,7 @@ export function useTerminalSession({
 
   return {
     containerRef,
+    terminalRef,
     connectionRef,
     status,
     cwd,

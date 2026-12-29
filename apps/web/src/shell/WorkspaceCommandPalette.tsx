@@ -1,6 +1,15 @@
 import type { NativeCliSession } from "@agent-workbench/protocol";
 import { CommandPalette, type CommandPaletteGroup } from "@madronis/react";
-import { Columns3, Network, PanelLeft, Plus, Settings, SunMoon, Terminal } from "lucide-react";
+import {
+  Columns3,
+  GitPullRequestArrow,
+  Network,
+  PanelLeft,
+  Plus,
+  Settings,
+  SunMoon,
+  Terminal,
+} from "lucide-react";
 import type React from "react";
 import type { WorkspaceView } from "../useWorkspaceNavigation";
 
@@ -57,6 +66,13 @@ export function WorkspaceCommandPalette({
           description: "Inspect runtime configuration and doctor checks",
           icon: <Settings size={15} />,
           onSelect: () => onSelectView("settings"),
+        },
+        {
+          value: "view:prs",
+          label: "Pull Requests",
+          description: "Browse, tag and link GitHub pull requests",
+          icon: <GitPullRequestArrow size={15} />,
+          onSelect: () => onSelectView("prs"),
         },
       ],
     },

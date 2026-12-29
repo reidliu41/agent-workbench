@@ -1,9 +1,18 @@
-import type { SessionQuestion, SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
+import type {
+  LinkedPull,
+  SessionQuestion,
+  SessionQuestionListResponse,
+  Task,
+} from "@agent-workbench/protocol";
 import { Alert, Badge, Button } from "@madronis/react";
 import React, { useEffect, useRef, useState } from "react";
+import { AnswerLineToggle } from "./AnswerLineToggle";
 import { apiFetch } from "./auth";
 import { CaptureButton } from "./CaptureButton";
 import { PromptLibrary } from "./PromptLibrary";
+import { type Api, linkPull } from "./pulls/api";
+import { PullZoom } from "./pulls/PullZoom";
+import { takePrompt, useLinkedPulls } from "./pulls/session";
 import { SessionSummary } from "./SessionSummary";
 import { ShellCommandLibrary } from "./ShellCommandLibrary";
 import { SkillLibrary } from "./SkillLibrary";
@@ -17,6 +26,7 @@ import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
 import { useTerminalSession } from "./useTerminalSession";
 
+const PullDetail = React.lazy(() => import("./pulls/Detail").then((m) => ({ default: m.Detail })));
 const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
 const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
@@ -32,6 +42,7 @@ function terminalStatusTone(status: string): "ok" | "warning" | "danger" | "neut
 export default function NativeTerminalWorkspace({
   task,
   token,
+  api,
   onSaveSummary,
   onTaskUpdated,
   onToggleSplit,
@@ -39,6 +50,7 @@ export default function NativeTerminalWorkspace({
 }: {
   task: Task;
   token: string;
+  api: Api;
   onSaveSummary: (summary: string) => Promise<Task>;
   onTaskUpdated: (task: Task) => void;
   onToggleSplit?: () => void;
@@ -49,7 +61,8 @@ export default function NativeTerminalWorkspace({
   const [zoom, setZoom] = useTerminalZoom(terminalZoomKey);
   const [shellOpen, setShellOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
-  const sideOpen = shellOpen || notesOpen;
+  const [prOpen, setPrOpen] = useState(false);
+  const sideOpen = shellOpen || notesOpen || prOpen;
   const [revealShell, setRevealShell] = useState<{ id: string }>();
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
@@ -65,9 +78,15 @@ export default function NativeTerminalWorkspace({
   const [selectingCommands, setSelectingCommands] = useState(false);
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
+  const [links, updatePull] = useLinkedPulls(task);
+  const [pull, setPull] = useState<LinkedPull>();
+  const [initial, setInitial] = useState<string>();
+  const [manual, setManual] = useState(false);
+  const [pullError, setPullError] = useState("");
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
   const {
     containerRef,
+    terminalRef,
     connectionRef,
     status,
     error,
@@ -87,6 +106,37 @@ export default function NativeTerminalWorkspace({
     linkHandler,
     selectionActions: true,
   });
+  // A PR start option can carry an optional first prompt. Send it only after
+  // the CLI shows its empty composer, or offer it as a manual draft.
+  useEffect(() => {
+    setInitial(takePrompt(task.id));
+  }, [task.id]);
+  useEffect(() => {
+    if (!initial || manual) return;
+    if (status === "exited" || status === "error") {
+      setManual(true);
+      return;
+    }
+    if (status !== "running") return;
+    const controller = new AbortController();
+    const deadline = Date.now() + 8000;
+    let timer: number;
+    const attempt = (): void => {
+      const connection = connectionRef.current;
+      if (!document.hidden && connection?.initialPromptReady()) {
+        void connection.sendCheckedPrompt(initial, controller.signal).then(
+          () => setInitial(undefined),
+          () => setManual(true),
+        );
+      } else if (Date.now() >= deadline) setManual(true);
+      else timer = window.setTimeout(attempt, 200);
+    };
+    timer = window.setTimeout(attempt, 250);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [initial, manual, status, connectionRef]);
   const updateQuestionsRef = useRef<(questions: SessionQuestion[]) => void>((questions) => {
     connectionRef.current?.updateQuestions(questions);
   });
@@ -234,7 +284,63 @@ export default function NativeTerminalWorkspace({
             <small title={task.worktreePath}>{task.worktreePath}</small>
             {task.agentSessionId ? <code>{task.agentSessionId}</code> : null}
           </div>
+          {!!links.length && (
+            <div className="pr-session-links">
+              {links.map((link) => (
+                <button
+                  key={`${link.repo}#${link.number}`}
+                  type="button"
+                  className="secondary compact-button"
+                  title={`${link.repo} · ${link.title}`}
+                  aria-pressed={prOpen && pull?.repo === link.repo && pull.number === link.number}
+                  onClick={() => {
+                    setPull(link);
+                    setPullError("");
+                    setPrOpen(!(prOpen && pull?.repo === link.repo && pull.number === link.number));
+                  }}
+                >
+                  <span aria-hidden="true">⑂</span> #{link.number} {link.state}
+                </button>
+              ))}
+            </div>
+          )}
         </header>
+        {initial && (
+          <div className="pr-first-prompt" role="status">
+            {manual
+              ? "Prompt not sent. Check your CLI before inserting."
+              : "Waiting for an empty CLI prompt…"}
+            {manual && (
+              <button
+                type="button"
+                className="secondary compact-button"
+                onClick={() => {
+                  try {
+                    if (!connectionRef.current) throw new Error("Reconnect the agent first.");
+                    connectionRef.current.insertPrompt(initial, false);
+                    setInitial(undefined);
+                    setPullError("");
+                  } catch (e) {
+                    setPullError(String(e));
+                  }
+                }}
+              >
+                Insert draft
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary compact-button"
+              onClick={() => {
+                setInitial(undefined);
+                setPullError("");
+              }}
+            >
+              Cancel
+            </button>
+            {pullError}
+          </div>
+        )}
         <SessionSummary onSave={onSaveSummary} task={task} />
         <nav aria-label="Session tabs" className="session-tabs native-session-controls">
           <Button
@@ -379,7 +485,19 @@ export default function NativeTerminalWorkspace({
               state={clipboardState}
             />
             <TerminalQuestionNavigator
-              actions={<TerminalZoomControls setZoom={setZoom} zoom={zoom} />}
+              actions={
+                <>
+                  {task.backendId === "codex" ? (
+                    <AnswerLineToggle
+                      task={task}
+                      terminal={terminalRef}
+                      token={token}
+                      visible={!selectingCommands}
+                    />
+                  ) : null}
+                  <TerminalZoomControls setZoom={setZoom} zoom={zoom} />
+                </>
+              }
               enabled={["codex", "claude", "opencode"].includes(task.backendId)}
               error={questionsError}
               loading={questionsLoading}
@@ -462,6 +580,50 @@ export default function NativeTerminalWorkspace({
           {sideOpen ? "›" : "‹"}
         </Button>
       </div>
+      {prOpen && pull ? (
+        <aside aria-label="PR" className="native-project-terminal pr-side">
+          <div className="pr-side-tools">
+            <button
+              className="secondary compact-button"
+              onClick={() => setPrOpen(false)}
+              type="button"
+            >
+              ‹ Agent CLI
+            </button>
+            <PullZoom />
+            <button
+              className="secondary compact-button"
+              onClick={async () => {
+                try {
+                  await linkPull(api, {
+                    repo: pull.repo,
+                    number: pull.number,
+                    backendId: task.backendId,
+                    sessionId: task.agentSessionId ?? task.id,
+                    unlink: true,
+                  });
+                  setPrOpen(false);
+                } catch (e) {
+                  setPullError(String(e));
+                }
+              }}
+              type="button"
+            >
+              Unlink PR
+            </button>
+          </div>
+          {pullError ? <div role="alert">{pullError}</div> : null}
+          <React.Suspense fallback={<p className="empty">Opening PR…</p>}>
+            <PullDetail
+              api={api}
+              close={() => setPrOpen(false)}
+              key={`${pull.repo}#${pull.number}`}
+              onRead={({ overview }) => updatePull(overview)}
+              target={pull}
+            />
+          </React.Suspense>
+        </aside>
+      ) : null}
       {shellOpen ? (
         <aside aria-label="Shell" className="native-project-terminal">
           <React.Suspense fallback={null}>

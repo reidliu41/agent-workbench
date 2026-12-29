@@ -710,6 +710,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .session-row-title input {
+    min-width: 0;
+    height: 22px;
+    padding: 0 4px;
+    font-size: 14px;
+    user-select: text;
+  }
+  .session-row-title input:focus {
+    border-color: var(--aw-accent);
+    outline-offset: -1px;
+  }
   .session-row-meta {
     display: flex;
     justify-content: space-between;
@@ -800,6 +811,14 @@
   .session-actions-menu {
     width: 210px;
     padding: 5px;
+  }
+  /* The view menu popup is a fieldset for group semantics; reset the
+     browser defaults so it renders like the plain container it replaces. */
+  .view-menu {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-inline-size: 0;
   }
   .session-actions-menu[data-surface="sidebar"] {
     width: 224px;

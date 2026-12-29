@@ -463,7 +463,7 @@ function ProjectShellSession({
     if (editing) renameInputRef.current?.focus();
   }, [editing]);
   const [zoom, setZoom] = useTerminalZoom(shellZoomKey, 100);
-  const zoomControls = <TerminalZoomControls zoom={zoom} setZoom={setZoom} shell />;
+  const zoomControls = <TerminalZoomControls zoom={zoom} setZoom={setZoom} target="Shell" />;
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
   const { containerRef, connectionRef, status, cwd, error, isAtBottom, clipboardState } =
     useTerminalSession({

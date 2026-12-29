@@ -181,6 +181,15 @@ interface QueuedTurn {
   queuedAt: string;
 }
 
+export async function readSessionQuestions(task: Task | undefined): Promise<SessionQuestionListResponse> {
+  if (!task) throw new Error("Session not found.");
+  if (!task.agentSessionId) return { questions: [] };
+  if (task.backendId === "claude") return { questions: await listClaudeSessionQuestions(task.agentSessionId) };
+  if (task.backendId === "opencode") return { questions: listOpenCodeSessionQuestions(task.agentSessionId) };
+  if (task.backendId !== "codex") return { questions: [] };
+  return { questions: await listNativeCodexQuestions(task.agentSessionId) };
+}
+
 const BRAINSTORM_BACKEND_ID = "brainstorm-mix";
 const BRAINSTORM_TIMEOUT_MS = Number.parseInt(process.env.AGENT_WORKBENCH_BRAINSTORM_TIMEOUT_MS ?? "180000", 10);
 const MAX_SESSION_FILE_BYTES = 5 * 1024 * 1024;
@@ -285,13 +294,7 @@ export class WorkbenchOrchestrator {
   }
 
   async listSessionQuestions(taskId: string): Promise<SessionQuestionListResponse> {
-    const task = await this.options.store.getTask(taskId);
-    if (!task) throw new Error("Session not found.");
-    if (!task.agentSessionId) return { questions: [] };
-    if (task.backendId === "claude") return { questions: await listClaudeSessionQuestions(task.agentSessionId) };
-    if (task.backendId === "opencode") return { questions: listOpenCodeSessionQuestions(task.agentSessionId) };
-    if (task.backendId !== "codex") return { questions: [] };
-    return { questions: await listNativeCodexQuestions(task.agentSessionId) };
+    return readSessionQuestions(await this.options.store.getTask(taskId));
   }
 
   async listNativeSessions(backendId: string = "codex", refresh = false): Promise<NativeCliSessionListResponse> {

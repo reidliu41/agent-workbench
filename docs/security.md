@@ -24,6 +24,11 @@ That makes it a local code-execution surface. Defaults must be conservative.
 - Keep storage local.
 - Use isolated worktrees for agent work.
 
+## Credentials and requests
+
+- The web client sends `Authorization: Bearer` on protected same-origin HTTP requests. Each WebSocket gets a single-use ticket via `POST /api/ws-ticket`. Tickets expire after 15 seconds and match only the requested socket path and query. Proxies must forward the Authorization, Origin, Host and Sec-WebSocket-Protocol headers. Keep credentials and handshake headers out of proxy logs.
+- Legacy clients can continue using a query token for API and WebSocket routes when no Authorization header is supplied; an explicit Authorization header always takes precedence and a query token can never rescue an invalid one. HTTP and WebSocket handlers check the Origin header when supplied. Static pages and `/api/health` are available before login.
+
 ## Remote SSH Usage
 
 Users can bind to all interfaces:

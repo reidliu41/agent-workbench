@@ -10,6 +10,21 @@ Default storage is a local JSON store:
 
 The JSON store keeps installation simple and avoids native database dependencies in the published npm package.
 
+Two private sidecars share the store's path and permissions:
+
+| File | Contents | Backup path |
+| --- | --- | --- |
+| `store.json.activity.json` | Up to 100 finished or failed activity records, read state and muted session keys | `workbench/store.json.activity.json` |
+| `store.json.pr.sqlite` | Repositories, cached pull requests, saved labels, PR tags and session links | `workbench/store.json.pr.sqlite` |
+
+For example, setting the store path to `/data/aw/catalog.json` places PR data at `/data/aw/catalog.json.pr.sqlite`. Follow the custom path instructions in the archive when restoring.
+
+## Sidecar details
+
+**Activity.** The activity center stores identifiers, titles, timestamps, outcomes, read flags and mute preferences. It coalesces writes. A backup can take the current saved-state representation from memory before the next write; a retained older session host falls back to the file. Working states and outstanding approval requests stay in memory.
+
+**PR.** `repos` holds folder and label selections. `pulls` holds list metadata, GitHub review status and viewing history. `cache` holds response data, validators and timestamps. `links` pairs a repository and PR number with a backend and session ID. `pr_tags` defines names and icons. `pr_tag_links` assigns them to PRs. Deleting the database also loses personal tags and links.
+
 ## Core Entities
 
 ### Project

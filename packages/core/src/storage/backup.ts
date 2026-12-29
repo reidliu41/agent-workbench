@@ -55,7 +55,7 @@ export interface BackupExport {
   redactions: number;
 }
 
-export async function createBackup(directory: string, store: string): Promise<BackupExport> {
+export async function createBackup(directory: string, store: string, activity?: string): Promise<BackupExport> {
   const destination = resolve(directory);
   const source = resolve(store);
   await Promise.all([privateDirectory(destination), regularFile(source)]);
@@ -81,11 +81,22 @@ export async function createBackup(directory: string, store: string): Promise<Ba
   const redactions = before === JSON.stringify(stateForExport)
     ? 0
     : (JSON.stringify(stateForExport).match(/\[REDACTED\]/g) ?? []).length;
+  // The gateway supplies its own durable Activity Center snapshot. Redact it
+  // like the store state so backups never gain unreviewed fields.
+  let activityForExport: unknown;
+  if (activity !== undefined) {
+    try {
+      activityForExport = redactBackupValue(JSON.parse(activity));
+    } catch {
+      activityForExport = undefined;
+    }
+  }
   const content = `${JSON.stringify({
     version: 1,
     createdAt: new Date().toISOString(),
     format: "agent-workbench-state",
     state: stateForExport,
+    ...(activityForExport !== undefined ? { activity: activityForExport } : {}),
   }, null, 2)}\n`;
   if (Buffer.byteLength(content) > BACKUP_SOURCE_LIMIT + 1024 * 1024) {
     fail("The redacted backup exceeds the size limit.", 413);

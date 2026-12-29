@@ -52,6 +52,7 @@
     "check:package": "node scripts/check-package-contents.mjs",
     "prepack": "node scripts/check-package-contents.mjs",
     "smoke": "node scripts/smoke.mjs && tsx scripts/queue-smoke.ts",
+    "smoke:auth": "node --import tsx scripts/gateway-auth-smoke.mjs",
     "smoke:native": "node --import tsx scripts/codex-history-smoke.mjs && node scripts/native-smoke.mjs",
     "smoke:questions": "node --import tsx scripts/questions-smoke.mjs",
     "smoke:prompts": "node --import tsx scripts/prompts-smoke.mjs",

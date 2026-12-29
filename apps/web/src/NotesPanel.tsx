@@ -1,7 +1,6 @@
 import type { StudyNote } from "@agent-workbench/protocol";
 import { Button } from "@madronis/react";
-import type React from "react";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { apiFetch } from "./auth";
 import "./notes.css";
 
@@ -68,6 +67,11 @@ function markdown(text: string): React.ReactNode[] {
   }
   return blocks;
 }
+
+// Shared with the pull request workspace, which renders PR descriptions.
+export const Preview = React.memo(function Preview({ text }: { text: string }) {
+  return <article className="notes-preview">{markdown(text)}</article>;
+});
 
 export default function NotesPanel({
   taskId,

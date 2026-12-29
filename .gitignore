@@ -201,6 +201,20 @@ handoff-exports/
 handoff-drafts.json
 handoff-drafts.json.*
 
+# Local pull request cache, review history, session links and dated copies.
+*.pr.sqlite.*
+# PR browser checks can use a temporary directory inside the checkout.
+aw-pr-check-*/
+aw-pr-desktop.png
+aw-pr-mobile.png
+aw-pr-ci*.png
+aw-pr-picker-*.png
+aw-pr-states*.png
+aw-pr-tag-*.png
+aw-pr-session-prompt*.png
+aw-pr-session-model*.png
+aw-pr-sidebar-*.png
+
 # Custom local CLI profiles and copied live-session/inbox metadata.
 claude-profile/
 claude-home/
@@ -238,11 +252,35 @@ recordings/
 storage-state*.json
 storageState*.json
 auth-state*.json
+aw-auth-check.*/
 cookies*.json
 codex-clipboard-*
 /agent-workbench.png
 /agent-workbench-*.png
 /aw-*.png
+/aw-*.webp
+# Session UI test screenshots can include titles and working directories.
+aw-sidebar-board-*.png
+aw-card-details-*.png
+aw-new-session-name-*.png
+aw-session-name-failure-*.png
+# Answer-line checks can contain terminal replays, test profiles and screenshots.
+aw-answer-check.*/
+aw-answer-check-*/
+aw-lines-upgrade-*/
+aw-native-smoke-*/
+/*.ansi
+aw-answer-lines*.png
+*.png-*.png
+# Keep raw mobile captures and local exports separate from docs/assets/mobile-*.webp.
+mobile-screenshots/
+aw-phone-*.png
+aw-phone-*.webp
+aw-iphone-*/
+# Split-session and Shell browser previews may be written to a custom directory.
+aw-split-preview/
+aw-split-*.png
+aw-shell-*.png
 # Manually saved terminal diagnostics may describe private input activity.
 terminal-input-trace*.json
 terminal-input-trace*.txt

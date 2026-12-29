@@ -1,4 +1,5 @@
 // Run with either isolated native smoke harness; never attach a real agent.
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -78,7 +79,7 @@ try {
   assert.equal(await readFile(transcript, 'utf8'), historyBefore, 'hover and selecting never submit a new question');
   assert.equal(await terminal.evaluate((element) => element === document.querySelector('.native-terminal-surface .xterm-helper-textarea')), true);
   phase = "pending hover timer is cleared when the session view unmounts";
-  await page.hover(toggle); await page.waitForSelector(panel); await outside(); await page.click('[aria-label="Board"]');
+  await page.hover(toggle); await page.waitForSelector(panel); await outside(); await selectWorkspaceView(page, "Board");
   await page.waitForSelector('.session-board'); await wait(250);
   assert.equal(await page.$(panel), null); assert.deepEqual(errors, []);
   console.log(`Question hover passed (${backend}): hover opening, stable button/list/preview transitions, list and preview scrolling, exact question jump, leave/re-entry, keyboard/touch/close controls, preserved CLI/input/history and timer cleanup.`);

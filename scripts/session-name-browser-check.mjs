@@ -1,4 +1,5 @@
 // Run through native-smoke.mjs or claude-smoke.mjs; all sessions use temporary mock CLIs.
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -119,9 +120,24 @@ try {
   let saved = (await catalog()).sessions.find((session) => session.id === namedId);
   assert.equal(saved.customization.name, "Sample task"); assert.notEqual(saved.originalDisplayName, "Sample task");
   await page.reload({ waitUntil: "networkidle0" }); await title(namedId, "Sample task");
-  await page.click('[aria-label="Board"]');
+  await selectWorkspaceView(page, "Board");
   await page.waitForFunction((id) => document.querySelector(`.session-board-card[data-session-id="${id}"] strong`)?.textContent === "Sample task", {}, namedId);
   await page.click(`.session-board-card[data-session-id="${namedId}"] .session-board-card-open`); await title(namedId, "Sample task");
+  phase = "inline rename keeps the draft after a failed save and retries on blur";
+  const row = `.native-session-row[data-session-id="${namedId}"]`;
+  const input = row + ' input[aria-label="Rename session"]';
+  await page.click(row + " strong", { count: 2 });
+  await page.waitForSelector(input);
+  assert.equal(await page.$eval(input, el => el.value.slice(el.selectionStart, el.selectionEnd)), "Sample task");
+  await fill(input, "Quick rename"); failName = true;
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(row + ' [role="alert"]');
+  assert.equal(await value(input), "Quick rename");
+  await page.focus(input);
+  await page.click('.session-search');
+  await title(namedId, "Quick rename");
+  assert.equal(renames.length, 3);
+  phase = "menu rename";
   await rename(namedId, "Updated sample task"); await page.reload({ waitUntil: "networkidle0" }); await title(namedId, "Updated sample task");
 
   phase = "default and blank keep native naming";

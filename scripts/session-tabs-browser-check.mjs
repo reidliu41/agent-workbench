@@ -1,4 +1,5 @@
 // Run with AGENT_WORKBENCH_BROWSER_CHECK via native-smoke.mjs (isolated sessions).
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
@@ -25,6 +26,23 @@ const startsBefore = (await events()).filter((entry) => entry.kind === "tty.star
 const browser = await puppeteer.launch({ executablePath: process.env.AGENT_WORKBENCH_CHROME_PATH, headless: true, defaultViewport: { width: 1680, height: 1050 }, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const page = await browser.newPage(); page.setDefaultTimeout(12000);
 const errors = [], parentOpens = [];
+const ticketTargets = new Set();
+let authenticated = 0;
+page.on("request", request => {
+  const url = new URL(request.url());
+  if (url.origin !== base) return;
+  if (request.headers().referer?.includes(token)) errors.push("Token in referrer");
+  if (!url.pathname.startsWith("/api/") || url.pathname === "/api/health") return;
+  if (url.searchParams.has("token")) errors.push("Token in API URL");
+  if (request.headers().authorization !== "Bearer " + token) errors.push("Missing API bearer");
+  else authenticated++;
+  if (url.pathname === "/api/ws-ticket") ticketTargets.add(JSON.parse(request.postData()).target);
+});
+const network = await page.createCDPSession();
+await network.send("Network.enable");
+network.on("Network.webSocketCreated", ({ url }) => {
+  if (url.includes(token) || new URL(url).searchParams.has("ticket")) errors.push("Credential in socket URL");
+});
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/api/native-sessions/open")) parentOpens.push(request.postData()); });
 let phase = "open source session";
@@ -36,13 +54,13 @@ async function waitSession(target, n) {
 async function openTab(selector, n, context = false, keyboard = false, reload = false) {
   await page.bringToFront();
   const sourceUrl = page.url(), sourceOpens = parentOpens.length;
-  const sourceView = await page.$eval('.brand-actions [aria-pressed="true"]', (el) => el.textContent);
+  const sourceView = await page.$eval('.brand-actions .view-trigger[data-active]', (el) => el.dataset.active);
   await page.click(context ? selector : `${selector} .session-actions-button`, context ? { button: "right" } : {});
   await page.waitForSelector('.session-actions-menu a[role="menuitem"]');
   const link = await page.$eval('.session-actions-menu a[role="menuitem"]', (el) => ({ href: el.href, target: el.target, rel: el.rel, text: el.textContent }));
   const url = new URL(link.href);
   assert.equal(url.origin, base); assert.equal(url.searchParams.get("backend"), "codex"); assert.equal(url.searchParams.get("session"), id(n));
-  assert.equal(url.searchParams.get("token"), token); assert.equal(url.searchParams.has("view"), false);
+  assert.equal(url.searchParams.has("token"), false); assert.equal(url.searchParams.has("view"), false);
   for (const key of ["stack", "tags", "returnView"]) assert.equal(url.searchParams.has(key), false);
   assert.equal(link.target, "_blank"); assert.ok(link.rel.split(" ").includes("noopener")); assert.equal(link.text, "Open in new tab");
   const created = browser.waitForTarget((target) => target.type() === "page" && target.url() === link.href, { timeout: 12000 });
@@ -60,7 +78,7 @@ async function openTab(selector, n, context = false, keyboard = false, reload = 
   assert.equal(new URL(child.url()).searchParams.has("tags"), false);
   if (reload) { await child.reload({ waitUntil: "networkidle0" }); await waitSession(child, n); }
   assert.equal(page.url(), sourceUrl); assert.equal(parentOpens.length, sourceOpens);
-  assert.equal(await page.$eval('.brand-actions [aria-pressed="true"]', (el) => el.textContent), sourceView);
+  assert.equal(await page.$eval('.brand-actions .view-trigger[data-active]', (el) => el.dataset.active), sourceView);
   assert.equal(await page.$eval(".native-session-heading code", (el) => el.textContent), id(2));
   assert.equal(await page.$eval(".native-session-row.selected", (el) => el.dataset.sessionId), id(2));
   assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), "Saved Codex");
@@ -68,8 +86,10 @@ async function openTab(selector, n, context = false, keyboard = false, reload = 
 }
 try {
   await page.goto(`${base}/?token=${token}&backend=codex&session=${id(2)}&stack=${stack}&tags=${tag}`, { waitUntil: "networkidle0" });
+  assert.equal(new URL(page.url()).searchParams.has("token"), false);
+  assert.ok(authenticated > 0 && ticketTargets.has("/ws") && ticketTargets.has("/ws?activity=1"));
   await waitSession(page, 2); await page.type('[aria-label="Search sessions"]', "Saved Codex");
-  await page.click('[aria-label="Board"]'); await page.waitForSelector(".session-board-card");
+  await selectWorkspaceView(page, "Board"); await page.waitForSelector(".session-board-card");
   phase = "sidebar three dots, same session and reload";
   await openTab(`.native-session-row[data-session-id="${id(2)}"]`, 2, false, false, true);
   assert.equal((await events()).filter((entry) => entry.kind === "tty.start").length, startsBefore, "opening an already attached session must reuse its CLI");
@@ -79,7 +99,7 @@ try {
   await openTab(`.session-board-card[data-session-id="${id(4)}"]`, 4);
   phase = "Board right click";
   await openTab(`.session-board-card[data-session-id="${id(5)}"]`, 5, true);
-  await page.bringToFront(); await page.click('[aria-label="Graph"]'); await page.waitForSelector(".graph-stack-summary");
+  await page.bringToFront(); await selectWorkspaceView(page, "Graph"); await page.waitForSelector(".graph-stack-summary");
   phase = "Graph three dots";
   await openTab(`.graph-node[data-graph-node="${id(2)}"]`, 2);
   phase = "Graph right click";

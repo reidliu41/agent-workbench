@@ -35,7 +35,8 @@ describe("Sidebar", () => {
   } as unknown as SessionGraphState;
 
   it("renders brand, navigation controls, session rows, and passes axe-core checks", async () => {
-    const onSelectBoard = vi.fn();
+    const onSelectView = vi.fn();
+    const onSaveSession = vi.fn();
     const onNewSession = vi.fn();
     const { container } = render(
       <Sidebar
@@ -51,9 +52,8 @@ describe("Sidebar", () => {
         onOpenSession={vi.fn()}
         onRefreshSessions={vi.fn()}
         onSearchChange={vi.fn()}
-        onSelectBoard={onSelectBoard}
-        onSelectGraph={vi.fn()}
-        onSelectSettings={vi.fn()}
+        onSelectView={onSelectView}
+        onSaveSession={onSaveSession}
         onSessionMenu={vi.fn()}
         organizationGraph={graph}
         search=""
@@ -64,8 +64,9 @@ describe("Sidebar", () => {
       />,
     );
     expect(screen.getByText("Demo Workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Views" }));
     fireEvent.click(screen.getByRole("button", { name: "Board" }));
-    expect(onSelectBoard).toHaveBeenCalledTimes(1);
+    expect(onSelectView).toHaveBeenCalledWith("board");
     fireEvent.click(screen.getByRole("button", { name: "New session" }));
     expect(onNewSession).toHaveBeenCalledTimes(1);
     await expectNoA11yViolations(container);

@@ -23,6 +23,7 @@ import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import { codexResumeArgs } from "./codexTerminal.js";
 import { CodexHistoryBridge } from "./codexHistoryBridge.js";
+import { socketTickets } from "./socketTickets.js";
 import { trackMouseEncoding } from "./terminalMouseEncoding.js";
 import { ShellInputrc } from "./shellInputrc.js";
 import { inspectSelectionShell } from "./shellSelection.js";
@@ -31,6 +32,7 @@ import { ShellLayouts } from "./shellLayouts.js";
 import { shellLeaves, type ShellChange, type ShellResult } from "@agent-workbench/protocol";
 import { SHELL_SELECTION_LIMIT, type ShellSelectionTarget, type RunShellSelectionRequest } from "@agent-workbench/protocol";
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
+import { registerPullRequests } from "./pullRequests.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
 import { registerBackups, type BackupState } from "./backups.js";
@@ -44,7 +46,7 @@ import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol"
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { CodexTurnActivity, EventBus, captureTaskScope, GitClient, HERMES_SESSION_ID, hermesSessionResumeArgs, OPENCODE_SESSION_ID, prepareSessionDirectory, validateHermesProfile, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
+import { codexAnswerLines, CodexTurnActivity, EventBus, captureTaskScope, GitClient, HERMES_SESSION_ID, hermesSessionResumeArgs, OPENCODE_SESSION_ID, prepareSessionDirectory, validateHermesProfile, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, mapSessionFileOpenError, openCodeSessionWorking, readSessionQuestions, sanitizedChildEnv, tokenMatches, validateAgentSessionId } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, HermesTerminalBackend, OpenCodeTerminalBackend, QwenTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ActivityAction,
@@ -236,7 +238,7 @@ export async function createSessionHost(options: ServerOptions = {}) {
     listTasks: () => store.listTasks(),
   });
   await brainstormActivity.seed();
-  const backups: BackupState = { busy: false };
+  const backups: BackupState = { busy: false, activitySnapshot: () => center.snapshot() };
   const handoffTimer = setInterval(() => { void handoffs.observeReplies().catch(() => undefined); }, 5000);
   handoffTimer.unref();
   let closed = false;
@@ -304,6 +306,23 @@ export async function prepareGateway(
     logger: loggerEnabled ? workbenchLoggerOptions : false,
     ajv: { customOptions: { removeAdditional: false } },
   });
+  const tickets = socketTickets();
+  // Distinct close reasons keep the browser console actionable and let the
+  // security smoke verify each check independently.
+  function socketDenial(request: FastifyRequest): string | undefined {
+    if (!isAllowedHost(request.headers.host, host)) {
+      return "Forbidden host";
+    }
+    const origin = request.headers.origin;
+    if (origin && !isAllowedOrigin(origin, request.headers.host, host)) return "Forbidden origin";
+    const protocols = request.headers["sec-websocket-protocol"];
+    if (protocols !== undefined) return tickets.consume(request.url, protocols) ? undefined : "Unauthorized";
+    // Existing tabs and non-browser clients can reconnect during an upgrade.
+    const query = request.query as { token?: string };
+    return tokenMatches(extractToken({
+      authorization: request.headers.authorization, queryToken: query.token,
+    }), token) ? undefined : "Unauthorized";
+  }
   await app.register(websocket, {
     options: {
       maxPayload: 256 * 1024,
@@ -344,6 +363,16 @@ export async function prepareGateway(
       return;
     }
     await requireToken(request, reply, token, host);
+  });
+
+  app.post("/api/ws-ticket", { bodyLimit: 2048 }, async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    // The shared preHandler validates the bearer and Origin. This endpoint
+    // never accepts the legacy query parameter as its credential.
+    if (!request.headers.authorization) return reply.code(401).send({ error: "Unauthorized." });
+    const ticket = tickets.issue((request.body as { target?: unknown } | undefined)?.target);
+    if (!ticket) return reply.code(400).send({ error: "Invalid WebSocket destination." });
+    return { ticket };
   });
 
   app.get("/api/health", async () => ({
@@ -483,6 +512,7 @@ export async function prepareGateway(
   });
 
   app.get("/", async (request, reply) => {
+    reply.header("Referrer-Policy", "strict-origin").header("Cache-Control", "no-store");
     const indexPath = await findWebAsset("index.html");
     if (indexPath) {
       return reply.type("text/html").send(await readFile(indexPath, "utf8"));
@@ -645,6 +675,7 @@ export async function prepareGateway(
     if (!task) throw new Error("Session not found.");
     return task;
   };
+  const pulls = registerPullRequests(app, store.path);
   const captures = await registerCaptures(app, store.path, skills, skillTask, (item) => terminals.captureReady(item.backend, item.session));
   registerStudyNotes(app, store.path, skillTask);
   registerBackups(app, store.path, backups);
@@ -700,7 +731,24 @@ export async function prepareGateway(
 
   app.get("/api/sessions/:id/questions", async (request) => {
     const { id } = request.params as { id: string };
-    return orchestrator.listSessionQuestions(id);
+    // The retained session host may predate this gateway. Both routes must
+    // resolve question IDs with the same version of the transcript index.
+    return readSessionQuestions(await store.getTask(id));
+  });
+
+  app.get("/api/sessions/:id/answer-lines", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { id } = request.params as { id: string };
+    const { ids, match } = request.query as { ids?: string; match?: string };
+    const samples = typeof match === "string" && /^\d{1,16}(,\d{1,16}){0,11}$/.test(match) ? match.split(",").map(Number) : undefined;
+    if (match !== undefined && (!samples || (!ids && samples.length < 2) || samples.some(n => !Number.isSafeInteger(n) || n <= 0)))
+      return reply.code(400).send({ message: "Invalid answer line samples." });
+    if ((!samples || ids !== undefined) && (typeof ids !== "string" || !ids || ids.length > 512 || ids.split(",").length > (samples ? 1 : 6)))
+      return reply.code(400).send({ message: "Choose up to six questions." });
+    const task = await store.getTask(id);
+    if (!task) return reply.code(404).send({ message: "Session not found." });
+    if (task.backendId !== "codex" || !task.agentSessionId) return {};
+    return codexAnswerLines(task.agentSessionId, ids?.split(",") ?? [], samples);
   });
 
   // A hot gateway upgrade can still be using the previous single-Shell host.
@@ -781,6 +829,7 @@ export async function prepareGateway(
     const result = await terminals.deleteCodexSession(sessionId);
     for (const id of result.deletedSessionIds) terminals.forgetCodex(id);
     center.remove("codex", result.deletedSessionIds);
+    pulls.remove("codex", result.deletedSessionIds);
     return result;
   });
 
@@ -796,6 +845,7 @@ export async function prepareGateway(
     await terminals.stopClaudeSession(sessionId);
     const result = await orchestrator.deleteNativeClaudeSession(sessionId);
     center.remove("claude", result.deletedSessionIds);
+    pulls.remove("claude", result.deletedSessionIds);
     for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
@@ -811,6 +861,7 @@ export async function prepareGateway(
     if (confirmedSessionId !== sessionId) return reply.code(400).send({ message: "Confirm the exact native session ID before deleting." });
     const result = await orchestrator.deleteNativeOpenCodeSession(sessionId);
     center.remove("opencode", result.deletedSessionIds);
+    pulls.remove("opencode", result.deletedSessionIds);
     for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
@@ -830,6 +881,7 @@ export async function prepareGateway(
     validateHermesProfile(profile);
     const result = await orchestrator.deleteNativeHermesSession(sessionId, profile);
     center.remove("hermes", result.deletedSessionIds, profile);
+    pulls.remove("hermes", result.deletedSessionIds);
     for (const id of result.deletedTaskIds) terminals.remove(id);
     return result;
   });
@@ -973,7 +1025,9 @@ export async function prepareGateway(
   }, async (request) => {
     const input = request.body as OpenNativeCliSessionRequest;
     validateNativeSessionOpenInput(input);
-    return orchestrator.openNativeSession(input);
+    const task = await orchestrator.openNativeSession(input);
+    const pullLinks = input.sessionId && pulls.links(input.backendId, input.sessionId);
+    return pullLinks?.length ? { ...task, pullLinks } : task;
   });
 
   app.get("/api/sessions/overview", async () => orchestrator.listSessionOverviews());
@@ -1489,25 +1543,10 @@ export async function prepareGateway(
   });
 
   app.get("/ws", { websocket: true }, (connection, request) => {
-    if (!isAllowedHost(request.headers.host, host)) {
-      rejectSocket(connection, "Forbidden host");
-      return;
-    }
-
-    const origin = request.headers.origin;
-    if (origin && !isAllowedOrigin(origin, request.headers.host, host)) {
-      rejectSocket(connection, "Forbidden origin");
-      return;
-    }
-
-    const query = request.query as { token?: string; activity?: string; shellOnly?: string };
-    const provided = extractToken({
-      authorization: request.headers.authorization,
-      queryToken: query.token,
-    });
-
-    if (!tokenMatches(provided, token)) {
-      rejectSocket(connection, "Unauthorized");
+    const query = request.query as { activity?: string; shellOnly?: string };
+    const denial = socketDenial(request);
+    if (denial) {
+      rejectSocket(connection, denial);
       return;
     }
 
@@ -1672,7 +1711,7 @@ export function normalizeApiError(error: unknown): WorkbenchApiError {
   if (
     typeof source.statusCode === "number" &&
     source.statusCode >= 400 &&
-    (code === "NOT_FOUND" || code === "PATH_ESCAPE" || code === "INVALID_SESSION_FILE" || code === "SESSION_FILE_TOO_LARGE" || code === "INVALID_PATH")
+    (code === "PULL_ERROR" || code === "NOT_FOUND" || code === "PATH_ESCAPE" || code === "INVALID_SESSION_FILE" || code === "SESSION_FILE_TOO_LARGE" || code === "INVALID_PATH")
   ) {
     return apiError(source.statusCode, code, simplifyServerError(rawMessage));
   }

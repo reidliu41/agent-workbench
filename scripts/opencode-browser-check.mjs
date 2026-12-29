@@ -1,3 +1,4 @@
+import { selectWorkspaceView } from "./workspace-views.mjs";
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { WebSocket } from 'ws';
@@ -40,7 +41,7 @@ try {
   await page.click('[aria-label="Agent"]');await page.keyboard.press('Tab');assert.equal(await page.$('.agent-selector-options'),null);assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Search sessions');
   await page.click('[aria-label="Agent"]');await page.click('.native-session-browser h2');assert.equal(await page.$('.agent-selector-options'),null);
   phase='Settings matches the visible agents';
-  await page.$$eval('.brand-actions button',els=>els.find(el=>el.textContent==='Settings').click());await page.waitForSelector('.settings-workspace .settings-list strong');
+  await selectWorkspaceView(page, "Settings");await page.waitForSelector('.settings-workspace .settings-list strong');
   assert.deepEqual(await page.$$eval('.settings-list strong',els=>els.map(el=>el.textContent)),['Codex CLI terminal','Claude Code terminal','OpenCode terminal','Brainstorm Mix']);
   assert.deepEqual(new Set(await page.$$eval('.backend-health-item strong',els=>els.map(el=>el.textContent))),new Set(['Codex CLI','Claude Code','OpenCode','Brainstorm Mix']));
   const settings=await page.$eval('.settings-workspace',el=>el.textContent);
@@ -51,7 +52,7 @@ try {
   await page.$$eval('.settings-workspace header button',els=>els.find(el=>el.textContent==='Refresh').click());
   await page.waitForFunction(()=>document.querySelector('.settings-workspace header button')?.textContent==='Refresh');
   assert.equal(/Gemini|Qwen|Copilot/.test(await page.$eval('.settings-workspace',el=>el.textContent)),false);assert.equal(await starts(),initial);
-  await page.$$eval('.brand-actions button',els=>els.find(el=>el.textContent==='Settings').click());
+  await selectWorkspaceView(page, "Settings");
   await selectAgent(page,'claude');await selectAgent(page,'opencode');await page.waitForSelector(row(id(1)));assert.equal(await starts(),initial,'switching the picker never starts a native session');
   await page.reload({waitUntil:'networkidle0'});assert.equal(await page.$eval('[aria-label="Agent"]',el=>el.value),'opencode');await page.waitForSelector(row(id(1)));assert.equal(await starts(),initial);
   phase='resume and independent Shell';
@@ -72,8 +73,8 @@ try {
   assert.equal((await events()).some(event=>event.kind==='input'&&String(event.data).includes('AW_OPENCODE_SHELL_OK')),false,'Shell input stays outside OpenCode');
   phase='activity state in visible Board and Graph';
   send('terminal.input',{data:'AW_ACTIVITY working\r'});await working(row(id(1))+' .session-icon',true);
-  await page.click('[aria-label="Board"]');await page.waitForSelector('.session-board-card');await working(`.session-board-card[data-session-id="${id(1)}"] .session-icon`,true);
-  await page.click('[aria-label="Graph"]');await page.waitForSelector(`[data-graph-node="${id(1)}"]`);await working(`[data-graph-node="${id(1)}"] .session-icon`,true);
+  await selectWorkspaceView(page, "Board");await page.waitForSelector('.session-board-card');await working(`.session-board-card[data-session-id="${id(1)}"] .session-icon`,true);
+  await selectWorkspaceView(page, "Graph");await page.waitForSelector(`[data-graph-node="${id(1)}"]`);await working(`[data-graph-node="${id(1)}"] .session-icon`,true);
   send('terminal.input',{data:'AW_ACTIVITY idle\r'});await working(`[data-graph-node="${id(1)}"] .session-icon`,false);
   await page.screenshot({path:'/tmp/aw-opencode-graph.png'});
   phase='new named session uses the selected folder';

@@ -121,6 +121,11 @@ export class ActivityCenter {
     this.viewers.delete(socket);
   }
 
+  // Backups can run before the debounced write. Only include durable state.
+  snapshot() {
+    return JSON.stringify({ history: this.history, muted: [...this.muted] });
+  }
+
   transition(source: Source, state: ActivityState | "idle"): void {
     if (this.closed || !backendIds.has(source.backendId) || !validSession(source.sessionId)) return;
     if (source.profile !== undefined && !validProfile(source.profile)) return;
@@ -272,7 +277,7 @@ export class ActivityCenter {
     this.saving = this.saving.then(async () => {
       const tmp = this.file + "." + randomUUID() + ".tmp";
       try {
-        await writeFile(tmp, JSON.stringify({ history: this.history, muted: [...this.muted] }), { flag: "wx", mode: 0o600 });
+        await writeFile(tmp, this.snapshot(), { flag: "wx", mode: 0o600 });
         await rename(tmp, this.file);
       } finally {
         await unlink(tmp).catch(() => undefined);

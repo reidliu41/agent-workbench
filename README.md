@@ -23,14 +23,22 @@ that unifies a React 19 + React Compiler, Vite 8, Tailwind CSS v4, and `mad-core
 (`DESIGN.md` v1.0) frontend with a Fastify 5 HTTP/WebSocket gateway and a lazy-loaded
 `node-pty` multiplexer for managing native coding-agent sessions (**Mad Hermes**, Codex CLI,
 Claude Code, OpenCode, and Brainstorm Mix) across **Session**, **Board**, **Graph**,
-**Projects**, and **Settings** views, plus on-demand **Handoffs**, **Captures**, **Notes**,
-and a global **Activity Center**. Sessions stay attached to their original working directories and native
-stores, while every HTTP, WebSocket, terminal, and Git action crosses explicit Bearer-token,
-`Host`/`Origin`, CSP, environment-sanitization, and worktree-containment boundaries.
+**Projects**, **Pull requests** (GitHub PR workspace with custom tags, filters and
+persistent text zoom), and **Settings** views, plus on-demand **Handoffs**, **Captures**,
+**Notes**, and a global **Activity Center**. Sidebar sessions rename inline with a
+double-click, new sessions can carry an optional first prompt that is delivered only once
+the CLI shows its empty composer, and Codex answers can show persistent line numbers for
+precise references. Sessions stay attached to their original working directories and native
+stores, while every HTTP, WebSocket, terminal, and Git action crosses explicit Bearer-token
+(browsers exchange it for a single-use WebSocket ticket, so the gateway token never
+appears in a connection URL), `Host`/`Origin`, CSP, environment-sanitization, and
+worktree-containment boundaries.
 
 ## Quickstart
 
 **Prerequisites:** [Node.js `20.19+`](https://nodejs.org/), `npm`, `git`, and at least one installed and authenticated coding-agent CLI (Codex CLI with `app-server` APIs - native transcript disclosure targets Codex `0.174.0` compatibility, covered by mock fixtures in the repository - Claude Code, or OpenCode).
+
+Hover over or click **Views** in the sidebar to open **Settings**, **Graph**, **Board**, **Projects** or **Pull requests**. Use **Projects** to find conversations across agents, **Activity** to see who needs input, **Board** to track progress, **Graph** to connect related tasks, and **Pull requests** to review public GitHub PRs and link them to sessions. Open a Shell to test in the same environment; sessions in one checkout share file changes, so choose separate working directories or Git worktrees when you need independent edits.
 
 ### Build and run
 
@@ -395,7 +403,7 @@ Smoke checks use temporary mock CLIs, fictional profiles, and temporary director
 
 ## Security & reliability invariants
 
-- **Loopback-first binding and constant-time Bearer auth.** The gateway binds `127.0.0.1:3030` by default; HTTP `Authorization: Bearer` and WebSocket auth are verified with SHA-256 digests and `timingSafeEqual`, using `AGENT_WORKBENCH_TOKEN` or an auto-generated local token.
+- **Loopback-first binding and constant-time Bearer auth.** The gateway binds `127.0.0.1:3030` by default; HTTP `Authorization: Bearer` and WebSocket auth are verified with SHA-256 digests and `timingSafeEqual`, using `AGENT_WORKBENCH_TOKEN` or an auto-generated local token. The browser exchanges its Bearer for a short-lived single-use WebSocket ticket over an authenticated POST, and a legacy query token can never override or rescue an invalid Authorization header.
 - **DNS-rebinding and CSWSH defense.** When bound to loopback (`127.0.0.1` / `::1`, the default), `isAllowedHost` enforces loopback hostnames (including IPv6 wildcard checks) and `isAllowedOrigin` checks same-host origins (`[::1]`, `:80`/`:443`, case-insensitive) on both HTTP and WebSocket upgrades; binding all interfaces (`0.0.0.0` / `::`) or explicitly opting into remote origins widens accepted hosts while keeping constant-time Bearer token auth enforced.
 - **Hardened headers and asset containment.** Responses set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a strict `Content-Security-Policy` with `script-src 'self'` and `frame-ancestors 'none'`; `/files/raw` is sandboxed and `/assets/*` resolves through realpath containment.
 - **Bounded WebSocket and terminal lifecycle.** The gateway uses `maxPayload: 256 KiB`, `perMessageDeflate: false`, bounded session file reads, lazy-loaded `node-pty`, and a hardened `TerminalManager` lifecycle.

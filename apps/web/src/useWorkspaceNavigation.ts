@@ -2,7 +2,7 @@ import type { SessionBoardColumn } from "@agent-workbench/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stripTokenFromUrl } from "./auth";
 
-export type WorkspaceView = "session" | "settings" | "board" | "graph" | "projects";
+export type WorkspaceView = "session" | "settings" | "board" | "graph" | "projects" | "prs";
 export interface WorkspaceRoute {
   backendId: string;
   view: WorkspaceView;
@@ -74,7 +74,11 @@ function readRoute(): WorkspaceRoute {
   return {
     backendId: allowedBackend(backend) ?? readStoredBackend(),
     view:
-      view === "settings" || view === "board" || view === "graph" || view === "projects"
+      view === "settings" ||
+      view === "board" ||
+      view === "graph" ||
+      view === "projects" ||
+      view === "prs"
         ? view
         : "session",
     sessionId: params.get("session") || undefined,
@@ -85,7 +89,8 @@ function readRoute(): WorkspaceRoute {
       previous === "settings" ||
       previous === "board" ||
       previous === "graph" ||
-      previous === "projects"
+      previous === "projects" ||
+      previous === "prs"
         ? previous
         : undefined,
   };
