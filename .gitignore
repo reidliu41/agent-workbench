@@ -309,6 +309,10 @@ aw-answer-check.*/
 aw-answer-check-*/
 aw-lines-upgrade-*/
 aw-native-smoke-*/
+# Test workspaces when TMPDIR is inside the checkout.
+aw-notes-??????/
+aw-learn-??????/
+aw-mix-??????/
 # Approval test profiles, mock session state and command logs when TMPDIR is in the checkout.
 aw-voice-smoke-*/
 /*.ansi
@@ -326,6 +330,11 @@ mix-screenshots/
 # Local Learn exports can include private examples and notes.
 AW-Learn*.html
 aw-learn-*.png
+# Additional browser previews written next to AW_LEARN_SCREEN.
+*.png.study.png
+*.png.notes.png
+*.png.notes-mobile.png
+*.png.mobile.png
 [Aa][Ww]-[Ll]earn*.mp4
 [Aa][Ww]-[Ll]earn*.webm
 # Split-session and Shell browser previews may be written to a custom directory.

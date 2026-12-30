@@ -174,10 +174,17 @@ export async function checkMix({ base, token, project, calls }) {
     await button(".mix-bar", "Stop");
     await page.waitForSelector(".mix-notice");
     await button(".mix-header", "Notes");
+    const noteTime = ".session-notes-panel .note-heading time";
+    assert.equal(await page.$(noteTime), null);
     await button(".session-notes-panel", "Edit");
     await fill(".session-notes-editor", "Keep the existing behavior.");
     await button(".session-notes-panel", "Save");
     await page.waitForSelector(".session-notes-view");
+    await page.waitForSelector(noteTime);
+    assert.match(await page.$eval(noteTime, el => el.textContent), /^Updated: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector(noteTime);
+    assert.match(await page.$eval(".session-notes-view", el => el.textContent), /Keep the existing behavior/);
     await button(".mix-header", "Discussion");
     await page.setViewport({ width: 1050, height: 700 });
     await shot("narrow");

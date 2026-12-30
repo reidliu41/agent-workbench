@@ -5372,6 +5372,21 @@ small {
   gap: 12px;
 }
 
+.note-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.note-heading time {
+  color: var(--aw-muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 .session-notes-panel {
   background: #15191a;
   border: 1px solid #2a3031;

@@ -152,7 +152,7 @@ try {
   await openShell(); assert.equal(await text(shellZoom), "150%"); assert.equal(await text(agentZoom), "140%");
   await page.reload({ waitUntil: "networkidle0" });
   await page.waitForSelector(agentZoom); assert.equal(await text(agentZoom), "140%");
-  await openShell(); assert.equal(await text(shellZoom), "150%");
+  await page.waitForSelector(shellZoom); assert.equal(await text(shellZoom), "150%");
   send("printf '\\nSHELL_PID_FINAL=%s SENTINEL=%s\\n' \"$$\" \"$AW_SHELL_TEST_SENTINEL\"\r");
   await wait(() => output.includes(`SHELL_PID_FINAL=${pid} SENTINEL=kept`), "same shell process and draft environment after zoom/collapse/reload");
   assert.equal(await page.$eval(agentRows, (element) => element.textContent.includes("SHELL_PID_FINAL")), false);

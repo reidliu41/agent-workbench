@@ -30,6 +30,7 @@ import { TagEditor } from "./TagEditor";
 import { SessionTagBadges } from "./SessionTags";
 import { SessionCardDetailsButton, useSessionCardDetails } from "./SessionCardDetails";
 import { SessionRow } from "./SessionRow";
+import { NoteUpdated } from "./SessionTimestamp";
 import { useSessionCatalogs } from "./useSessionCatalogs";
 import { sessionKey, useSessionPanes } from "./useSessionPanes";
 import { revealOpenPane, SessionPane, usePaneDrag } from "./SessionPane";
@@ -562,6 +563,7 @@ function App(): React.JSX.Element {
             {panes.map(pane => {
               const { session, task, error: paneError } = pane;
               const visible = view === "session" || pane === review;
+              const panelMemory = navigation.panelMemory(sessionKey(session));
               return <SessionPane key={sessionKey(session)} session={session} active={sessionKey(session) === activeKey} mixed={mixed}
                 split={split} visible={visible} onFocus={() => layout.focus(session)} onMenu={showSessionMenu}
                 onClose={() => pane === review ? layout.showReview() : layout.remove(session.backendId, new Set([session.id]))}>
@@ -569,10 +571,10 @@ function App(): React.JSX.Element {
                   : !task ? <p className="empty">Opening session…</p>
                   : <React.Suspense fallback={<p className="empty">Opening session…</p>}>
                     {task.backendId === "brainstorm-mix"
-                      ? <MixWorkspace id={task.id} visible={view === "session"} title={session.displayName}
+                      ? <MixWorkspace id={task.id} visible={view === "session"} title={session.displayName} panelMemory={panelMemory}
                         notes={<SessionNotesPanel task={task} onSave={text => saveNotes(task, text)} />} token={token} api={api}
                         onDeleted={() => { layout.remove(session.backendId, new Set([session.id])); void refresh(session.backendId, true); }} />
-                      : <NativeTerminalWorkspace api={api} visible={visible} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
+                      : <NativeTerminalWorkspace api={api} visible={visible} panelMemory={panelMemory} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
                         task={{ ...task, title: session.displayName, worktreePath: session.cwd }} token={token} />}
                   </React.Suspense>}
               </SessionPane>;
@@ -800,7 +802,10 @@ function SessionNotesPanel({
     <section className="session-notes-panel">
       <header>
         <div>
-          <h3>Session Notes</h3>
+          <div className="note-heading">
+            <h3>Session Notes</h3>
+            <NoteUpdated value={task?.notesUpdatedAt} />
+          </div>
           <p>Keep discussion notes, plans, and follow-up context with this session.</p>
         </div>
         <div className="session-notes-actions">

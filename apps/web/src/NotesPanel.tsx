@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useStudyNote } from "./useStudyNote";
+import { NoteUpdated } from "./SessionTimestamp";
 import { marked, type MarkedToken, type Token } from "marked";
 import { copyText } from "./clipboard";
 import "./notes.css";
@@ -60,7 +61,10 @@ export default function NotesPanel({ taskId, token, close }: { taskId: string; t
 
   return <div className="study-notes">
     <header>
-      <strong>Notes</strong>
+      <div className="note-heading">
+        <strong>Notes</strong>
+        <NoteUpdated value={note.updatedAt} />
+      </div>
       <div role="group" aria-label="Note view">
         {modes.map(view => <button key={view} type="button" disabled={!ready} aria-pressed={mode === view}
           onClick={() => { setMode(view); setCopy("Copy"); }}>{view}</button>)}

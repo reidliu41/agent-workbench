@@ -376,6 +376,8 @@ On desktop, drag the thin scrollbar at the right of each session or click the tr
 
 On desktop, click the triangle on the sidebar divider to hide the sidebar. Click it again at the left edge to restore it. The browser remembers this choice across views and reloads.
 
+Reloading a session in the same tab restores the open **Shell**, **Learn**, **Notes** or linked PR panel in each pane. Collapsed panels stay closed. Mix also remembers whether you were viewing the discussion or its notes.
+
 **Compare sessions on desktop.** Open a session, then drag another sidebar card onto the workspace or choose **Open to the right** from its menu. Repeat to add equal-width panes. Click a pane to select it. A normal sidebar click replaces the selected pane or focuses the session if it is already open. Use **×** beside a pane’s menu to close just that view. The CLI keeps running. Reloading the same tab restores the layout, and sharing the link opens only the selected session.
 
 Sidebar and Board cards start collapsed to their titles. The compact button beside Refresh in the sidebar and the one before Tags on the Board independently expand or collapse all cards. Use **Expand card / Collapse card** in a card's three-dot or right-click menu for individual exceptions. Preferences stay in the current browser, separately for each view and CLI. Expanded Board cards and Graph nodes show the native session's last update time in the same local format as the sidebar; hover the time for its full date and timezone.
@@ -513,7 +515,7 @@ This requires a running **Codex CLI** session using **Auto**, a shared daemon su
 
 Open **Study** beside **Shell** in a Codex, Claude Code or OpenCode session. Hover or click on desktop. On mobile, tap **Tools → Study**.
 
-**Notes** opens the session's Markdown file in **Preview**. Choose **Edit** to write or **Raw** to read and copy the source. Changes save automatically on the Workbench host. Wait for **Saved on disk** before closing the browser. Hover over that status to see the file path.
+**Notes** opens the session's Markdown file in **Preview**. Choose **Edit** to write or **Raw** to read and copy the source. Changes save automatically on the Workbench host. **Updated** shows the last save time in your device's local time (`YYYY-MM-DD HH:mm`). Wait for **Saved on disk** before closing the browser. Hover over that status to see the file path.
 
 - The default location is `~/.agent-workbench/notes/<backend>/<session-id>.md`. A custom store uses the `notes` folder beside the store file. Settings → Backup includes these files. Each file can hold up to 8 MiB.
 - Open the same session on another device connected to this Workbench to read the saved file. If the file changed while you were editing, copy your draft before reloading from disk.

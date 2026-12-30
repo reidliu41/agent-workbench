@@ -15,7 +15,8 @@
   background: var(--aw-card-fill);
 }
 .study-notes header { border-bottom: 1px solid var(--aw-divider); flex-wrap: wrap; }
-.study-notes header strong { margin-right: auto; font-size: 18px; }
+.study-notes .note-heading { margin-right: auto; }
+.study-notes header strong { font-size: 18px; }
 .study-notes [role=group] {
   display: flex;
   padding: 3px;
@@ -109,6 +110,11 @@
 .notes-table table { width: 100%; border-collapse: collapse; }
 .notes-table th { background: var(--aw-card); }
 .notes-table :is(th,td) { border: 1px solid var(--aw-divider); padding: 5px 9px; }
+@container (max-width: 520px) {
+  /* Keep the editor in place when the first save adds the timestamp. */
+  .study-notes header [role=group] { order: 1; flex: 1 0 100%; }
+  .study-notes header [role=group] button { flex: 1; }
+}
 @container (max-width: 355px) {
   .study-notes header { padding: 8px; gap: 6px; }
   .study-notes [role=group] button { padding-inline: 7px; }

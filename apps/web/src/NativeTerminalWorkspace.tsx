@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { LinkedPull, Task } from "@agent-workbench/protocol";
+import type { Task } from "@agent-workbench/protocol";
+import type { PanelMemory, SessionPanel } from "./useWorkspaceNavigation";
 import { rememberShell } from "./shellFocus";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
-import { StudyMenu, type StudyView } from "./StudyMenu";
+import { StudyMenu } from "./StudyMenu";
 import { ToolbarMenu } from "./ViewMenu";
 import { ApproveMenu } from "./ApprovalControls";
 import { CaptureButton } from "./CaptureButton";
@@ -248,7 +249,8 @@ function AgentShortcuts({ backend, disabled, run, menu, container, status, recon
   </div>;
 }
 
-export default function NativeTerminalWorkspace({ task, api, token, features, network, onSaveSummary, onTaskUpdated, visible = true }: {
+export default function NativeTerminalWorkspace({ task, api, token, features, network, panelMemory, onSaveSummary, onTaskUpdated, visible = true }: {
+  panelMemory: PanelMemory;
   api: Api;
   network?: string;
   visible?: boolean;
@@ -264,8 +266,16 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
   const [links, updatePull] = useLinkedPulls(task);
-  const [pull, setPull] = useState<LinkedPull>();
-  const [panel, setPanel] = useState<"shell" | "PR" | StudyView>();
+  const [selected, selectPanel] = useState(panelMemory.initial);
+  // Resolve saved PRs against today's links before opening any detail view.
+  const pull = selected && typeof selected === "object"
+    ? links.find(link => link.repo === selected.repo && link.number === selected.number) : undefined;
+  const panel = pull ? "PR" : selected === "shell" ? selected
+    : supportsSkills && (selected === "Notes" || selected === "Learn") ? selected : undefined;
+  function setPanel(next?: SessionPanel) {
+    selectPanel(next);
+    panelMemory.save(next);
+  }
   const [revealShell, setRevealShell] = useState<{ id: string }>();
   function showCommandShell(id?: string) {
     if (id) {
@@ -388,8 +398,8 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
           </div>
           {!!links.length && <div className="pr-session-links">{links.map(link=><button key={link.repo+"#"+link.number}
             type="button" className="secondary compact-button" title={link.repo+" · "+link.title}
-            aria-pressed={panel === "PR" && pull?.repo === link.repo && pull.number === link.number}
-            onClick={()=>{setPull(link);setPullError("");setPanel(panel === "PR" && pull?.repo === link.repo && pull.number === link.number?undefined:"PR");}}>
+            aria-pressed={pull === link}
+            onClick={() => { setPullError(""); setPanel(pull === link ? undefined : { repo: link.repo, number: link.number }); }}>
             <span aria-hidden="true">⑂</span> #{link.number} {link.state}</button>)}</div>}
         </header>
         {initial && <div className="pr-first-prompt" role="status">
@@ -520,6 +530,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
       {study && visible && <aside aria-label={study} className={`native-project-terminal ${study === "Learn" ? "learn-panel" : "notes-panel"}`}>
         <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close {study}</button>}>
           {study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} /> :
+          features.pending ? <button className="secondary" onClick={toggleSide}>Close Learn</button> :
           <LearnPanel key={task.id} taskId={task.id} token={token} enabled={features.learn === 1}
             codex={task.backendId === "codex" ? { shared: !network || network === "auto", running: status === "running", sample: features.sideChat === 1 } : undefined}
             selection={selection?.text} close={toggleSide} sendToMain={task.backendId === "codex" ? undefined : (text, signal) => {
@@ -532,9 +543,10 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
       {visible && panel === "shell" ? <aside aria-label="Shell" className="native-project-terminal">
         {mobile && <button type="button" className="secondary mobile-close-shell" onClick={() => setPanel(undefined)}>‹ Agent CLI</button>}
         <React.Suspense fallback={null}>
-          <ProjectShellPanel key={task.id} task={task} token={token} enabled={features.shellPanes === 1}
+          {/* Don't attach the legacy shell while the saved layout capability is still unknown. */}
+          {!features.pending && <ProjectShellPanel key={task.id} task={task} token={token} enabled={features.shellPanes === 1}
             reveal={revealShell} onClose={() => setPanel(undefined)}
-            maxWidth={maxShellWidth} onExpand={width => setShellWidth(Math.min(maxShellWidth, width))} />
+            maxWidth={maxShellWidth} onExpand={width => setShellWidth(Math.min(maxShellWidth, width))} />}
         </React.Suspense>
       </aside> : null}
     </div>

@@ -9,3 +9,12 @@ export function SessionTimestamp({ value, className }: { value: string; classNam
   if (!Number.isFinite(timestamp)) return <span className={className} title="Update time unavailable">—</span>;
   return <time className={className} dateTime={value} title={`Last updated: ${full.format(timestamp)}`}>{compact.format(timestamp)}</time>;
 }
+
+export const NoteUpdated = React.memo(function NoteUpdated({ value }: { value?: string }) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join("-");
+  return <time dateTime={value}>Updated: {day} {pad(date.getHours())}:{pad(date.getMinutes())}</time>;
+});

@@ -1310,7 +1310,11 @@ export class WorkbenchOrchestrator {
     if (notes.length > 20000) {
       throw new Error("Session notes must be 20000 characters or fewer.");
     }
-    return this.updateTask({ ...task, notes, updatedAt: new Date().toISOString() });
+    const updated = { ...task, notes };
+    if (task.backendId === MIX_BACKEND_ID && notes !== (task.notes ?? "")) {
+      updated.notesUpdatedAt = new Date().toISOString();
+    }
+    return this.updateTask(updated);
   }
 
   async updateNativeSessionCustomization(input: UpdateSessionCustomizationRequest): Promise<SessionCustomization> {

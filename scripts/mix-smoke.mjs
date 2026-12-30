@@ -97,6 +97,11 @@ try {
   const previous = await api("/api/sessions", { backendId, projectId: "project", brainstormTopic: "Saved topic", brainstormParticipants: ["codex"] });
   const imported = await api("/api/mix/" + previous.id);
   assert.equal(imported.page.messages[0].text, "Saved topic");
+  const patchSession = body => api("/api/sessions/" + previous.id, body, 200, "PATCH");
+  const savedNote = await patchSession({ notes: "Meeting notes" });
+  assert.ok(Number.isFinite(Date.parse(savedNote.notesUpdatedAt)));
+  assert.equal((await patchSession({ title: "Renamed" })).notesUpdatedAt, savedNote.notesUpdatedAt);
+  assert.equal((await patchSession({ notes: "Meeting notes" })).notesUpdatedAt, savedNote.notesUpdatedAt);
   assert.deepEqual(imported.state.members.map(member => member.backend), ["codex"]);
   await api("/api/native-sessions/brainstorm-mix/" + previous.id, { confirmedSessionId: previous.id }, 200, "DELETE");
   const create = (mix, status) => api("/api/native-sessions/open", { backendId, cwd: project, title: "Test discussion", mix }, status);

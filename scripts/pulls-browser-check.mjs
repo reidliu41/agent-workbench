@@ -669,6 +669,8 @@ try {
     await openInSessions();
     await page.locator(".pr-session-links button").click();
     await page.locator(".pr-side .pr-summary").waitFor();
+    await page.reload();
+    await page.locator(".pr-side .pr-summary").waitFor();
     assert.equal(await page.getByRole("button", { name: "Insert follow-up prompt" }).count(), 0);
     await page.locator(".pr-progress").waitFor({ state: "hidden" });
     assert.equal(await zoom.textContent(), "120%");

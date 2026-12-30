@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SessionBoardColumn } from "@agent-workbench/protocol";
+import type { PullRef, SessionBoardColumn } from "@agent-workbench/protocol";
+import type { StudyView } from "./StudyMenu";
 
 export type WorkspaceView = "session" | "settings" | "board" | "graph" | "prs";
 export interface WorkspaceRoute {
@@ -11,7 +12,17 @@ export interface WorkspaceRoute {
   returnView?: WorkspaceView;
 }
 export interface BoardViewport { left: number; columns: Partial<Record<SessionBoardColumn, number>> }
-interface WorkspaceUI { search: string; boards: Record<string, BoardViewport>; paneIds?: string[] }
+export type SessionPanel = "shell" | StudyView | PullRef;
+export interface PanelMemory {
+  initial?: SessionPanel;
+  save: (panel?: SessionPanel) => void;
+}
+interface WorkspaceUI {
+  search: string;
+  boards: Record<string, BoardViewport>;
+  paneIds?: string[];
+  panels?: Record<string, SessionPanel>;
+}
 interface HistoryEntry { id: string; ui: WorkspaceUI }
 const stateKey = "agentWorkbenchNavigation";
 let sequence = 0;
@@ -86,7 +97,9 @@ export function useWorkspaceNavigation() {
     // Keep the layout local to this history entry. Shared URLs open just the active session.
     let ui = current.current.entry.ui;
     if (options.paneIds || next.backendId !== current.current.route.backendId || !next.sessionId) {
-      ui = { ...ui, paneIds: options.paneIds && options.paneIds.length > 1 ? options.paneIds : undefined };
+      const remaining = options.paneIds ?? [];
+      const panels = ui.panels && Object.fromEntries(Object.entries(ui.panels).filter(([key]) => remaining.includes(key)));
+      ui = { ...ui, paneIds: remaining.length > 1 ? remaining : undefined, panels };
     }
     const target: HistoryEntry = { id: options.replace ? current.current.entry.id : newId(), ui };
     window.history[options.replace ? "replaceState" : "pushState"]({ ...window.history.state, [stateKey]: target }, "", url);
@@ -116,5 +129,23 @@ export function useWorkspaceNavigation() {
     return ids?.includes(key) ? ids : [key];
   }, []);
   const getEntryId = useCallback(() => current.current.entry.id, []);
-  return { route, navigate, getRoute, getPaneIds, getEntryId, ui: current.current.entry.ui, entryId: current.current.entry.id, setSearch, saveBoardViewport };
+  // Save only the panel identity alongside the existing per-tab split layout.
+  // The pane owns rendering. No app-wide update or history write on resize.
+  function panelMemory(key: string): PanelMemory {
+    return {
+      initial: current.current.entry.ui.panels?.[key],
+      save(panel) {
+        const target = current.current.entry;
+        if (target.ui.panels?.[key] === panel) return;
+        const panels = { ...target.ui.panels };
+        if (panel) panels[key] = panel;
+        else delete panels[key];
+        target.ui = { ...target.ui, panels };
+        snapshots.current.set(target.id, target.ui);
+        // On reload the browser can snapshot this entry before pagehide.
+        saveEntry(target);
+      },
+    };
+  }
+  return { route, navigate, getRoute, getPaneIds, getEntryId, ui: current.current.entry.ui, entryId: current.current.entry.id, setSearch, saveBoardViewport, panelMemory };
 }

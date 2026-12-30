@@ -44,7 +44,7 @@ async function read(path: string): Promise<StudyNote> {
     }
     if (info.size > limit) fail(413, "This note exceeds 8 MiB.");
     const text = await file.readFile("utf8");
-    return { path, text, revision: revision(text) };
+    return { path, text, revision: revision(text), updatedAt: info.mtime.toISOString() };
   } finally { await file.close(); }
 }
 
@@ -55,14 +55,19 @@ async function save(path: string, text: string, previous: string | null) {
   if (current.revision !== previous) fail(409, "This note changed on disk.");
   const tmp = join(dirname(path), "." + randomUUID() + ".tmp");
   const file = await open(tmp, "wx", 0o600);
+  let updatedAt: string;
   try {
-    try { await file.writeFile(text); await file.sync(); } finally { await file.close(); }
+    try {
+      await file.writeFile(text);
+      await file.sync();
+      updatedAt = (await file.stat()).mtime.toISOString();
+    } finally { await file.close(); }
     await rename(tmp, path);
   } catch (error) {
     await unlink(tmp).catch(() => {});
     throw error;
   }
-  return { path, revision: revision(text) };
+  return { path, revision: revision(text), updatedAt };
 }
 
 export function registerStudyNotes(app: FastifyInstance, store: string, getTask: (id: string) => Promise<Task>) {
@@ -85,8 +90,8 @@ export function registerStudyNotes(app: FastifyInstance, store: string, getTask:
     const write = (writes.get(path) ?? Promise.resolve()).catch(() => {}).then(() => save(path, body.text, body.revision));
     writes.set(path, write);
     try {
-      const { revision } = await write;
-      return { path, revision };
+      const { revision, updatedAt } = await write;
+      return { path, revision, updatedAt };
     } finally { if (writes.get(path) === write) writes.delete(path); }
   });
 }

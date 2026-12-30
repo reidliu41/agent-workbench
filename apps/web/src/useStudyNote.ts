@@ -96,10 +96,10 @@ function createNote(taskId: string, token: string) {
           return;
         }
         if (!result.ok) throw new Error(result.status === 413 ? "Note too large." : "Save failed.");
-        const saved: Pick<StudyNote, "revision"> = await result.json();
+        const saved: Pick<StudyNote, "revision" | "updatedAt"> = await result.json();
         const imported = legacy && (text === legacy || text.endsWith("\n\n" + legacy));
         if (imported) removeLegacy(legacy);
-        update({ ...state, revision: saved.revision, legacy: imported ? undefined : state.legacy,
+        update({ ...state, revision: saved.revision, updatedAt: saved.updatedAt, legacy: imported ? undefined : state.legacy,
           phase: text === state.text ? "saved" : "pending" });
       }
     } catch (error) {

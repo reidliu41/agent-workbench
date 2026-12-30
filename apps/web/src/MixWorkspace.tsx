@@ -4,8 +4,10 @@ import type { MixAction, MixJob, MixMember, MixMemberOptions, MixMessage, MixMod
 import { MixAvatar, MixMembers } from "./MixMembers";
 import { RichMessage } from "./RichMessage";
 import { mobile } from "./mobile";
+import type { PanelMemory } from "./useWorkspaceNavigation";
 
 type Props = {
+  panelMemory: PanelMemory;
   id: string;
   visible: boolean;
   title: string;
@@ -113,7 +115,7 @@ function EditorDialog({ editor, set, state, submit, busy, connected, error }: {
   </dialog>;
 }
 
-export default function MixWorkspace({ id, visible, title, api, token, notes, onDeleted }: Props) {
+export default function MixWorkspace({ id, visible, title, api, token, notes, onDeleted, panelMemory }: Props) {
   const [state, setState] = useState<MixState>();
   const [phase, setPhase] = useState<MixState["phase"]>();
   const [messages, setMessages] = useState<MixMessage[]>([]);
@@ -121,7 +123,11 @@ export default function MixWorkspace({ id, visible, title, api, token, notes, on
   const [connected, setConnected] = useState(false);
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [showNotes, setShowNotes] = useState(false);
+  const [showNotes, toggleNotes] = useState(panelMemory.initial === "Notes");
+  function setShowNotes(open: boolean) {
+    toggleNotes(open);
+    panelMemory.save(open ? "Notes" : undefined);
+  }
   const [showTeam, setShowTeam] = useState(!mobile);
   const [editor, setEditor] = useState<Editor>();
   const [reported, setReported] = useState<Record<string, MixModelStatus>>();

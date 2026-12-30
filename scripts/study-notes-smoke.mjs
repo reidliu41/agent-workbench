@@ -1,7 +1,7 @@
 // node --import tsx scripts/study-notes-smoke.mjs
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,13 +31,18 @@ try {
   assert.equal((await request("a",note,"wrong")).statusCode,401);
   assert.equal((await request("a",{text:"Missing revision"})).statusCode,400);
   assert.equal((await request("d",note)).statusCode,400);
-  assert.equal((await request("a")).json().revision,null);
+  const blank = (await request("a")).json();
+  assert.equal(blank.revision,null);
+  assert.equal(blank.updatedAt,undefined);
   assert.ok(!(await readdir(root)).includes("notes"));
+  const earlier = new Date("2026-10-10T01:04:59.000Z");
   for (const { id, backendId, agentSessionId } of tasks.slice(0,3)) {
     const saved = await request(id, {...note,text:note.text + id});
     assert.equal(saved.statusCode,200,saved.body);
     assert.equal(saved.json().path,join(root,"notes",backendId,agentSessionId + ".md"));
     assert.equal(await readFile(saved.json().path,"utf8"),note.text + id);
+    assert.equal(saved.json().updatedAt,(await stat(saved.json().path)).mtime.toISOString());
+    if (id === "a") await utimes(saved.json().path,earlier,earlier);
   }
   assert.ok(!(await readFile(storePath,"utf8")).includes("保存内容"));
   await app.close();
@@ -45,9 +50,14 @@ try {
   for (const {id} of tasks.slice(0,3)) assert.equal((await request(id)).json().text, note.text + id);
   const first = await request("a");
   assert.equal(first.headers["cache-control"], "no-store");
-  const { path, revision } = first.json();
+  const { path, revision, text, updatedAt } = first.json();
+  assert.equal(updatedAt,earlier.toISOString());
+  assert.equal((await request("a",{text,revision})).json().updatedAt,updatedAt);
+  assert.equal((await stat(path)).mtime.toISOString(),updatedAt);
   await writeFile(path, "External edit");
+  const external = (await stat(path)).mtime.toISOString();
   assert.equal((await request("a",{text:"Stale",revision})).statusCode,409);
+  assert.equal((await request("a")).json().updatedAt,external);
   assert.equal(await readFile(path,"utf8"),"External edit");
   assert.equal((await request("a",{text:"",revision:(await request("a")).json().revision})).statusCode,200);
   assert.equal(await readFile(path,"utf8"),"");
