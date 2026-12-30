@@ -3,17 +3,8 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
-import type { VoiceApprovals } from "./voiceApprovals.js";
 
 interface Bridge { path: string; close: () => Promise<void>; }
-
-// Avoid decoding streamed deltas from any terminal, including while another
-// session is waiting for a decision. Confirm the full method after parsing.
-function voiceFrame(raw: Buffer, voice: VoiceApprovals | undefined): boolean {
-  if (!voice?.enabled) return false;
-  return raw.includes('/requestApproval"') || (voice.pending &&
-    (raw.includes('serverRequest/resolved') || raw.includes('/completed"') || raw.includes('thread/closed')));
-}
 
 // Codex 0.174 can leave earlier activity outside a completed turn's disclosure
 // when its history arrives in item pages. Use the full-snapshot compatibility
@@ -22,14 +13,11 @@ function voiceFrame(raw: Buffer, voice: VoiceApprovals | undefined): boolean {
 export class CodexHistoryBridge {
   private readonly bridges = new Map<string, Promise<Bridge>>();
 
-  constructor(private readonly voice?: VoiceApprovals) {}
-
-  async socket(upstream: string, legacy = true): Promise<string> {
-    const key = String(legacy) + upstream;
-    let bridge = this.bridges.get(key);
+  async socket(upstream: string): Promise<string> {
+    let bridge = this.bridges.get(upstream);
     if (!bridge) {
-      bridge = this.start(upstream, legacy).catch((error) => { this.bridges.delete(key); throw error; });
-      this.bridges.set(key, bridge);
+      bridge = this.start(upstream).catch((error) => { this.bridges.delete(upstream); throw error; });
+      this.bridges.set(upstream, bridge);
     }
     return (await bridge).path;
   }
@@ -40,7 +28,7 @@ export class CodexHistoryBridge {
     await Promise.all(bridges.map(async (pending) => { const bridge = await pending.catch(() => undefined); await bridge?.close(); }));
   }
 
-  private async start(upstreamPath: string, legacy: boolean): Promise<Bridge> {
+  private async start(upstreamPath: string): Promise<Bridge> {
     const directory = await mkdtemp(join(tmpdir(), "aw-codex-ui-"));
     const path = join(directory, "rpc.sock");
     const server = createServer();
@@ -59,28 +47,16 @@ export class CodexHistoryBridge {
       const pending = new Map<string, string>();
       const queued: Array<{ data: Buffer; binary: boolean }> = [];
       let client: WebSocket | undefined;
-      let thread = "";
-      const voice = this.voice;
-      const disconnect = () => voice?.disconnect(upstream);
 
       upstream.on("upgrade", (response) => replies.set(request, response.headers));
       upstream.on("message", (data, binary) => {
         const raw = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
         let output = raw;
-        // On current CLIs, pass through streaming output without decoding it.
-        if (!binary && (legacy || voiceFrame(raw, voice))) {
+        if (!binary) {
           try {
             const message = JSON.parse(raw.toString());
-            const method = legacy && message.method === undefined ? pending.get(JSON.stringify(message.id)) : undefined;
+            const method = message.method === undefined ? pending.get(JSON.stringify(message.id)) : undefined;
             if (method) pending.delete(JSON.stringify(message.id));
-            if (voice?.enabled && thread && message.params?.threadId === thread) {
-              const params = message.params;
-              if (message.method === "item/commandExecution/requestApproval") voice.request(upstream, thread, message.id, params);
-              if (message.method === "serverRequest/resolved") voice.answered(upstream, params.requestId);
-              if (message.method === "item/completed") voice.completed(upstream, thread, params.turnId, params.item?.id);
-              if (message.method === "turn/completed") voice.completed(upstream, thread, params.turn?.id);
-              if (message.method === "thread/closed") disconnect();
-            }
             if ((method === "thread/read" || method === "thread/resume") && message.result?.thread?.historyMode === "paginated") {
               message.result.thread.historyMode = "legacy";
               if (method === "thread/resume") {
@@ -104,22 +80,13 @@ export class CodexHistoryBridge {
           downstream.on("message", (data, binary) => {
             if (upstream.readyState !== WebSocket.OPEN) return;
             let output = data;
-            if (!binary && (legacy || voice?.pending || !Buffer.isBuffer(data) || data.includes('"thread/resume"'))) {
+            if (!binary) {
               try {
                 const message = JSON.parse(String(data));
-                if (voice && message.method === "thread/resume") {
-                  disconnect();
-                  thread = typeof message.params?.threadId === "string" ? message.params.threadId : "";
-                }
-                if (voice?.pending && message.params?.threadId === thread &&
-                    (message.method === "turn/interrupt" || message.method === "thread/unsubscribe")) disconnect();
-                if (voice?.pending && message.method === undefined && ("result" in message || "error" in message)) {
-                  voice.answered(upstream, message.id);
-                }
-                if (legacy && (typeof message.id === "number" || typeof message.id === "string") && typeof message.method === "string") {
+                if ((typeof message.id === "number" || typeof message.id === "string") && typeof message.method === "string") {
                   pending.set(JSON.stringify(message.id), message.method);
                 }
-                if (legacy && message.method === "thread/resume" && message.params?.excludeTurns === true) {
+                if (message.method === "thread/resume" && message.params?.excludeTurns === true) {
                   message.params.excludeTurns = false;
                   output = Buffer.from(JSON.stringify(message));
                 }
@@ -128,11 +95,11 @@ export class CodexHistoryBridge {
             upstream.send(output, { binary });
           });
           downstream.on("error", () => upstream.terminate());
-          downstream.on("close", () => { disconnect(); sockets.delete(downstream); upstream.close(); });
+          downstream.on("close", () => { sockets.delete(downstream); upstream.close(); });
         });
       });
       upstream.on("error", () => { client?.terminate(); socket.destroy(); });
-      upstream.on("close", () => { disconnect(); sockets.delete(upstream); client?.close(); socket.destroy(); });
+      upstream.on("close", () => { sockets.delete(upstream); client?.close(); socket.destroy(); });
       socket.on("error", () => upstream.terminate());
       socket.on("close", () => { if (upstream.readyState === WebSocket.CONNECTING) upstream.terminate(); });
     });

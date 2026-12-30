@@ -8,15 +8,13 @@
   "dependencies": {
     "@agent-workbench/protocol": "0.1.0",
     "@types/better-sqlite3": "^7.6.13",
-    "better-sqlite3": "^12.9.0",
-    "tar-stream": "^3.1.7"
+    "better-sqlite3": "^12.9.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/node": "^20.19.0",
-    "@types/tar-stream": "^3.1.5",
     "typescript": "^5.8.3"
   }
 }

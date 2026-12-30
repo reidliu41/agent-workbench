@@ -1,4 +1,5 @@
-import React, { useLayoutEffect, useRef } from "react";
+import type React from "react";
+import { useLayoutEffect, useRef } from "react";
 import { TerminalZoomControls, useTerminalZoom } from "../TerminalZoomControls";
 
 // Keep open PR panes in sync without rerendering their lists, diffs or terminals.
@@ -9,7 +10,9 @@ export function PullZoom() {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     controls.add(setZoom);
-    return () => { controls.delete(setZoom); };
+    return () => {
+      controls.delete(setZoom);
+    };
   }, [setZoom]);
   useLayoutEffect(() => {
     const pane = ref.current?.closest<HTMLElement>(".pr-workspace, .pr-side");
@@ -17,7 +20,15 @@ export function PullZoom() {
   }, [zoom]);
   return (
     <div className="pr-zoom" ref={ref}>
-      <TerminalZoomControls target="PR" zoom={zoom} setZoom={(change) => controls.forEach((set) => set(change))} />
+      <TerminalZoomControls
+        target="PR"
+        zoom={zoom}
+        setZoom={(change) => {
+          controls.forEach((set) => {
+            set(change);
+          });
+        }}
+      />
     </div>
   );
 }

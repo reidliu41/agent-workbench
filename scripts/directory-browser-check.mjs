@@ -1,6 +1,6 @@
 // Run through native-smoke.mjs. All folders and creation requests are fictional.
 import assert from "node:assert/strict";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
 const { base, token, project, statePath } = JSON.parse(process.argv[2]);
@@ -81,7 +81,7 @@ try {
   assert.equal(await page.$eval(`${folders} mark`, (element) => element.textContent), "alpha");
   await button("Create session");
   await page.waitForFunction(() => document.querySelector('.new-native-session-dialog [role="alert"]'));
-  assert.deepEqual(creations, [{ backendId: "codex", cwd: join(project, "alpha"), launch: { network: "auto" }, saveDefault: false }]);
+  assert.deepEqual(creations, [{ backendId: "codex", cwd: join(project, "alpha") }]);
 
   phase = "trailing separator, Up and relative paths";
   await fill(join(project, "alpha") + "/"); await names(["child"]);
@@ -95,28 +95,9 @@ try {
   await page.waitForFunction((value) => document.querySelector('[aria-label="Folder path"]')?.value === value, {}, join(project, "alpha space"));
   await names([]); assert.equal(await createDisabled(), false);
 
-  phase = "new folders, hidden folders, empty input and Home shorthand";
-  const missing = join(project, "missing");
-  await fill(missing); await names([]); assert.equal(await createDisabled(), false);
-  assert.match(await page.$eval(folders, element => element.textContent), /will be created/);
-  assert.equal(await page.$eval(`${dialog} footer small`, element => element.title), missing);
-  assert.equal(await page.$eval('.new-session-favorites header button', element => element.disabled), true);
-  await button("Go"); await names([]);
-  await assert.rejects(stat(missing), { code: "ENOENT" });
-  await button("Create session");
-  await page.waitForFunction(() => document.querySelector('.new-native-session-dialog [role="alert"]'));
-  assert.equal(creations.at(-1).cwd, missing);
-  assert.equal(creations.at(-1).createCwd, true);
-  const reads = requests.length;
-  await fill(missing + "/nested"); await names([]); assert.equal(await createDisabled(), false);
-  assert.equal(requests.length, reads, "filtering within a missing parent should also use the cache");
-  await fill(missing + "/nested/"); await names([]); assert.equal(await createDisabled(), false);
-  await button("Cancel"); await page.waitForSelector(dialog, { hidden: true });
-  await assert.rejects(stat(missing), { code: "ENOENT" });
-  await open();
-  await fill(project + "/al/"); await names([]); assert.equal(await createDisabled(), false);
-  assert.equal(await page.$eval(`${dialog} footer small`, element => element.title), join(project, "al"));
-  await fill(project + "/.alpha-hidden"); await names([]); assert.equal(await createDisabled(), true);
+  phase = "no match, hidden folders, empty input and Home shorthand";
+  await fill(project + "/missing"); await names([]); assert.equal(await createDisabled(), true);
+  assert.ok((await page.$eval(folders, (element) => element.textContent)).includes("No matching folders"));
   await fill(project + "/."); await names([]); await page.click(`${dialog} input[type="checkbox"]`); await names([".alpha-hidden"]);
   await page.click(`${dialog} input[type="checkbox"]`); await names([]);
   await fill(""); await names(["Workspace"]); assert.equal(await createDisabled(), true);

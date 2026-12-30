@@ -61,8 +61,7 @@ try {
   for (const body of [{ title: ' ', content: 'pwd' }, { title: 'x', content: ' ' }, { title: 'x', content: '\x1b[2J' }, { title: 'x', content: 'x'.repeat(65537) }]) {
     assert.equal((await api('POST', '/api/shell-commands', body)).statusCode, 400);
   }
-  const stripped = await api('POST', '/api/shell-commands', { title: 'Valid', content: 'pwd', extra: 'ignored' });
-  assert.equal(stripped.statusCode, 200); assert.equal(Object.hasOwn(stripped.json(), 'extra'), false);
+  assert.equal((await api('POST', '/api/shell-commands', { title: 'Valid', content: 'pwd', extra: 'ignored' })).statusCode, 400, 'unknown command fields must be rejected');
   assert.equal((await api('PUT', '/api/shell-commands/missing', { title: 'Changed', content })).statusCode, 404);
   assert.equal((await api('DELETE', '/api/shell-commands/' + saved.id)).statusCode, 200);
   assert.equal((await api('DELETE', '/api/shell-commands/' + saved.id)).statusCode, 404);

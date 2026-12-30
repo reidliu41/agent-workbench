@@ -301,7 +301,7 @@ try {
       JSON.stringify({ numbers: [601], more: false }), String(version));
     old.close();
   }
-  await selectWorkspaceView(page, "PR");
+  await selectWorkspaceView(page, "Pull requests");
   await click("Add repository");
   await page.locator("dialog input").fill(repo);
   let time = performance.now();
@@ -442,9 +442,9 @@ try {
   }
   const before = calls.length;
   time = performance.now();
-  await selectWorkspaceView(page, "PR");
+  await selectWorkspaceView(page, "Pull requests");
   await page.locator(".pr-workspace").waitFor({ state: "hidden" });
-  await selectWorkspaceView(page, "PR");
+  await selectWorkspaceView(page, "Pull requests");
   await rows.nth(99).waitFor();
   console.log("Cached 100 visible incl. leaving and reopening PR (ms)", elapsed(time));
   if (!live) {
@@ -689,7 +689,7 @@ try {
     await click("Link PR");
     await page.locator(".pr-session-links button").waitFor();
     const beforeRefresh = calls.length;
-    await selectWorkspaceView(page, "PR");
+    await selectWorkspaceView(page, "Pull requests");
     await rows.nth(99).waitFor();
     assert.equal(await zoom.textContent(), "110%", "side pane and workspace share a saved PR zoom");
     assert.equal(calls.length, beforeRefresh);
@@ -808,7 +808,7 @@ try {
     const parallel = await Promise.all(Array.from({ length: 6 }, () => api("/api/pr/lookup?repo=" + repo + "&number=123")));
     assert.equal(calls.length, count + 1);
     assert.ok(parallel.every((r) => r.json().number === 123 && !("body" in r.json())));
-    await selectWorkspaceView(page, "PR");
+    await selectWorkspaceView(page, "Pull requests");
     await rows.nth(99).waitFor();
     const local = calls.length;
     await page.getByLabel("Search cached PRs").fill("321");
@@ -1107,7 +1107,7 @@ try {
     const limited = await api("/api/pr/detail?live=1&repo=" + repo + "&number=" + number);
     assert.equal(limited.statusCode, 429);
     const blocked = calls.length;
-    await selectWorkspaceView(page, "PR");
+    await selectWorkspaceView(page, "Pull requests");
     await page.locator(".pr-session-links button").click();
     await page.getByText(/Showing saved data.*Retry after.*min/).waitFor();
     await page.locator(".pr-side .pr-summary").waitFor();
@@ -1115,7 +1115,7 @@ try {
     assert.equal(calls.length, blocked, "reuse saved data during cooldown without hitting GitHub");
     offline = false;
     assert.equal((await api("/api/pr/list?repo=" + repo + "&live=1")).statusCode, 200, "separate search quota");
-    await selectWorkspaceView(page, "PR");
+    await selectWorkspaceView(page, "Pull requests");
     await rows.nth(99).waitFor();
     await reviewsDone();
     const beforeAdd = calls.length;

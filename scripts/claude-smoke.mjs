@@ -48,22 +48,13 @@ try {
   assert.equal((await listClaudeSessionQuestions(id(1))).length, 2);
   await assert.rejects(findClaudeSession("../outside"), /Invalid/);
   const before = await readFile(pathFor(project, 1), "utf8");
-  const legacyLaunch = { network: "auto", model: "obsolete:7b" };
-  await writeFile(join(root, "store.json"), JSON.stringify({
-    launchDefaults: { claude: legacyLaunch },
-    sessionCustomizations: { claude: { [id(1)]: { launch: legacyLaunch } } },
-  }));
-  server = await createWorkbenchServer({ host: "127.0.0.1", port: 0, token: "claude-test-token", storePath: join(root, "store.json"), worktreeRoot: join(root, "worktrees"), mixProxy: { https_proxy: "http://proxy.invalid:1234" } });
+  server = await createWorkbenchServer({ host: "127.0.0.1", port: 0, token: "claude-test-token", storePath: join(root, "store.json"), worktreeRoot: join(root, "worktrees") });
   const address = `http://127.0.0.1:${server.app.server.address().port}`;
   const api = async (path, body, method = body ? "POST" : "GET") => {
     const response = await fetch(`${address}${path}${path.includes("?") ? "&" : "?"}token=claude-test-token`, { method, headers: body ? { "content-type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
     assert.equal(response.status, 200, await response.clone().text()); return response.json();
   };
   const catalog = await api("/api/native-sessions?backendId=claude");
-  for (const suffix of ["", "&sessionId=" + id(1)]) {
-    const options = await api("/api/native-sessions/launch-options?backendId=claude" + suffix);
-    assert.deepEqual(options.launch, { network: "auto" }, "ignore old Claude model overrides");
-  }
   assert.equal(catalog.sessions.length, 3, "discover native sessions without registering projects or starting Claude");
   assert.equal(JSON.stringify(catalog).includes("DO_NOT_EXPOSE"), false);
   assert.equal(await readFile(logPath, "utf8"), "");
@@ -111,29 +102,6 @@ try {
   assert.equal((await api("/api/native-sessions?backendId=claude&refresh=1")).sessions.some((s) => s.id === id(1)), false);
   const pending = await api("/api/native-sessions/open", { backendId: "claude", cwd: project });
   await api(`/api/native-sessions/claude/${pending.agentSessionId}`, { confirmedSessionId: pending.agentSessionId }, "DELETE");
-  const launch = { network: "direct" };
-  const custom = await api("/api/native-sessions/open", { backendId: "claude", cwd: project, launch, saveDefault: true });
-  await attach(custom);
-  const customStart = (await events()).find(e => e.kind === "start" && e.id === custom.agentSessionId);
-  assert.ok(!customStart.proxy);
-  assert.deepEqual(customStart.args, ["--session-id", custom.agentSessionId]);
-  const options = "/api/native-sessions/launch-options?backendId=";
-  assert.deepEqual((await api(options + "claude")).launch, launch);
-  assert.deepEqual((await api(options + "claude&sessionId=" + id(3))).launch, { network: "auto" });
-  assert.deepEqual((await api(options + "codex")).launch, { network: "auto" });
-  const patch = { backendId: "claude", sessionId: custom.agentSessionId };
-  const renamed = await api("/api/native-sessions/customization", { ...patch, name: "Example" }, "PATCH");
-  assert.deepEqual(renamed.launch, launch);
-  await api("/api/native-sessions/customization", { ...patch, launch: { network: "proxy", model: "" } }, "PATCH");
-  await attach(custom);
-  assert.equal((await events()).filter(e => e.kind === "start" && e.id === custom.agentSessionId).length, 1);
-  assert.deepEqual((await api(options + "claude")).launch, launch);
-  assert.deepEqual((await api(options + "claude&sessionId=" + custom.agentSessionId)).launch, { network: "proxy" });
-  for (const invalid of [null, {}, { network: "unknown" }, { ...launch, model: "example:7b" }, { ...launch, model: "--help" }, { ...launch, model: "https://example.invalid" }]) {
-    const result = await server.app.inject({ method: "POST", url: "/api/native-sessions/open?token=claude-test-token",
-      payload: { backendId: "claude", cwd: project, launch: invalid } });
-    assert.equal(result.statusCode, 400);
-  }
   console.log("Claude smoke passed: global discovery, incremental private metadata/questions, native titles, exact IDs/cwd, lazy attach, PTY sharing, durable new/resumed sessions, aliases, board isolation, confirmed deletion and preserved projects/history.");
 } finally {
   if (server) {

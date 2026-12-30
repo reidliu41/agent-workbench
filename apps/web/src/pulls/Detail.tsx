@@ -1,6 +1,4 @@
-import React, { useEffect, useState } from "react";
 import {
-  pullUrl,
   type NativeCliSession,
   type PullDetails,
   type PullEntry,
@@ -9,12 +7,14 @@ import {
   type PullRef,
   type PullSection,
   type PullStart,
+  pullUrl,
 } from "@agent-workbench/protocol";
-import { Diff } from "./Diff";
-import { CheckList } from "./CheckList";
+import React, { useEffect, useState } from "react";
 import { Preview } from "../NotesPanel";
 import { type Api, linkChanged, linkPull, messageOf, query, refOf } from "./api";
+import { CheckList } from "./CheckList";
 import { SessionPicker, StartDialog } from "./Dialogs";
+import { Diff } from "./Diff";
 import "./pulls.css";
 
 const sections = {
@@ -49,10 +49,18 @@ function Source({ href, children }: { href?: string; children: React.ReactNode }
       {children}
     </a>
   ) : (
-    <>{children}</>
+    children
   );
 }
-function Entry({ entry, section, split }: { entry: PullEntry; section: PullSection; split: boolean }) {
+function Entry({
+  entry,
+  section,
+  split,
+}: {
+  entry: PullEntry;
+  section: PullSection;
+  split: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const title = (
     <>
@@ -85,12 +93,23 @@ function Entry({ entry, section, split }: { entry: PullEntry; section: PullSecti
         <Source href={entry.url}>{title}</Source>
       </header>
       {entry.path && <code>{entry.path}</code>}
-      {entry.text && (section === "commits" ? <pre>{entry.text}</pre> : <Preview text={entry.text} />)}
+      {entry.text &&
+        (section === "commits" ? <pre>{entry.text}</pre> : <Preview text={entry.text} />)}
     </article>
   );
 }
 
-function Results({ api, item, section, split }: { api: Api; item: PullDetails; section: PullSection; split: boolean }) {
+function Results({
+  api,
+  item,
+  section,
+  split,
+}: {
+  api: Api;
+  item: PullDetails;
+  section: PullSection;
+  split: boolean;
+}) {
   const page = item.parts[section];
   const [more, setMore] = useState<PullPage<PullEntry>[]>([]);
   const [loading, setLoading] = useState(false);
@@ -109,15 +128,24 @@ function Results({ api, item, section, split }: { api: Api; item: PullDetails; s
         <CheckList title={names[section]} items={items} more={hasMore} />
       ) : (
         <>
-          <h4>{names[section]} · {items.length}{hasMore && "+"}</h4>
-          {items.map((entry, i) => (
-            <Entry entry={entry} section={section} split={split} key={i} />
+          <h4>
+            {names[section]} · {items.length}
+            {hasMore && "+"}
+          </h4>
+          {items.map((entry) => (
+            <Entry
+              entry={entry}
+              key={entry.url || `${entry.name}:${entry.path ?? ""}:${entry.date ?? ""}`}
+              section={section}
+              split={split}
+            />
           ))}
         </>
       )}
       {error && <p role="alert">{error}</p>}
       {hasMore && (
         <button
+          type="button"
           className="secondary"
           disabled={loading}
           onClick={async () => {
@@ -130,7 +158,7 @@ function Results({ api, item, section, split }: { api: Api; item: PullDetails; s
                   baseSha: item.overview.baseSha,
                   section,
                   page: more.length + 2,
-                })
+                }),
               );
               setMore([...more, next]);
               setError("");
@@ -157,11 +185,14 @@ function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; a
   const [loading, setLoading] = useState(false);
   const loaded = new Set(actions.sessions.map((s) => s.backendId));
   const sessions = [...actions.sessions, ...extra.filter((s) => !loaded.has(s.backendId))];
-  const match = (link: PullLink) => sessions.find((s) => s.backendId === link.backendId && s.id === link.sessionId);
+  const match = (link: PullLink) =>
+    sessions.find((s) => s.backendId === link.backendId && s.id === link.sessionId);
+  const pullRepo = pull.repo;
+  const pullNumber = pull.number;
   useEffect(() => {
     let current = true;
     const read = () =>
-      api<PullLink[]>(query("links", refOf(pull)))
+      api<PullLink[]>(query("links", refOf({ repo: pullRepo, number: pullNumber })))
         .then((result) => {
           if (current) setLinks(result);
         })
@@ -172,12 +203,14 @@ function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; a
       current = false;
       window.removeEventListener(linkChanged, read);
     };
-  }, [api, pull.repo, pull.number]);
+  }, [api, pullRepo, pullNumber]);
   // Resolve names from native catalogs without importing or starting sessions.
   useEffect(() => {
-    const missing = (dialog === "link" ? ["codex", "claude", "opencode"] : [...new Set(links.map((l) => l.backendId))]).filter(
-      (agent) => !actions.sessions.some((s) => s.backendId === agent)
-    );
+    const missing = (
+      dialog === "link"
+        ? ["codex", "claude", "opencode"]
+        : [...new Set(links.map((l) => l.backendId))]
+    ).filter((agent) => !actions.sessions.some((s) => s.backendId === agent));
     if (!missing.length) {
       setLoading(false);
       return;
@@ -186,38 +219,59 @@ function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; a
     setLoading(true);
     void Promise.allSettled(
       missing.map((backendId) =>
-        api<{ sessions: NativeCliSession[] }>("/api/native-sessions?backendId=" + backendId, { signal: controller.signal })
-      )
+        api<{ sessions: NativeCliSession[] }>(`/api/native-sessions?backendId=${backendId}`, {
+          signal: controller.signal,
+        }),
+      ),
     ).then((results) => {
       if (controller.signal.aborted) return;
       setExtra(results.flatMap((r) => (r.status === "fulfilled" ? r.value.sessions : [])));
       setLoading(false);
-      if (results.some((r) => r.status === "rejected")) setError("Some agent sessions could not be loaded.");
+      if (results.some((r) => r.status === "rejected"))
+        setError("Some agent sessions could not be loaded.");
     });
     return () => controller.abort();
-  }, [links, dialog, api, actions.agent]);
+    // The sessions array identity is not tracked on purpose: this effect only
+    // re-resolves links and dialogs, and Array#some itself never changes.
+  }, [links, dialog, api, actions.sessions.some]);
   return (
     <section className="pr-related">
       <header>
         <strong>Sessions · {links.length}</strong>
-        <button className="secondary" onClick={() => setDialog("link")}>
+        <button type="button" className="secondary" onClick={() => setDialog("link")}>
           Link existing
         </button>
-        <button onClick={() => setDialog("new")}>+ New session</button>
+        <button type="button" onClick={() => setDialog("new")}>
+          + New session
+        </button>
       </header>
       {links.map((link) => {
         const s = match(link);
         return (
           <div key={link.backendId + link.sessionId}>
-            <button className="secondary pr-linked-name" title={s?.cwd} disabled={!s} onClick={() => s && actions.open(s)}
-              aria-current={actions.review?.backendId === link.backendId && actions.review.id === link.sessionId || undefined}>
-              {s?.displayName ?? (loading ? "Loading…" : link.sessionId)} <small>· {s?.backendName ?? link.backendId}</small>
+            <button
+              type="button"
+              className="secondary pr-linked-name"
+              title={s?.cwd}
+              disabled={!s}
+              onClick={() => s && actions.open(s)}
+              aria-current={
+                (actions.review?.backendId === link.backendId &&
+                  actions.review.id === link.sessionId) ||
+                undefined
+              }
+            >
+              {s?.displayName ?? (loading ? "Loading…" : link.sessionId)}{" "}
+              <small>· {s?.backendName ?? link.backendId}</small>
             </button>
             <button
+              type="button"
               className="secondary"
               title="Unlink · Keep this session"
-              aria-label={"Unlink " + (s?.displayName ?? link.sessionId)}
-              onClick={() => linkPull(api, { ...link, unlink: true }).catch((e) => setError(messageOf(e)))}
+              aria-label={`Unlink ${s?.displayName ?? link.sessionId}`}
+              onClick={() =>
+                linkPull(api, { ...link, unlink: true }).catch((e) => setError(messageOf(e)))
+              }
             >
               ×
             </button>
@@ -241,7 +295,12 @@ function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; a
           initialAgent={actions.agent}
           start={actions.start}
           pull={pull}
-          path={actions.path ?? sessions.find((s) => s.cwd.split(/[\\/]/).pop()?.toLowerCase() === pull.repo.split("/")[1])?.cwd}
+          path={
+            actions.path ??
+            sessions.find(
+              (s) => s.cwd.split(/[\\/]/).pop()?.toLowerCase() === pull.repo.split("/")[1],
+            )?.cwd
+          }
           close={() => setDialog(undefined)}
         />
       )}
@@ -271,12 +330,19 @@ export function Detail({
   const tabsRef = React.useRef<HTMLElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
-  const [reload, setReload] = useState(0);
   const { repo, number } = target;
-  useEffect(() => {
+  // The parent passes an inline callback; keep it out of the load identity.
+  const onReadRef = React.useRef(onRead);
+  onReadRef.current = onRead;
+  const inflight = React.useRef<AbortController | undefined>(undefined);
+  const load = React.useCallback(() => {
+    inflight.current?.abort();
     const controller = new AbortController();
+    inflight.current = controller;
     const read = (live?: string) =>
-      api<PullDetails | null>(query("detail", { repo, number, live, header: 1 }), { signal: controller.signal });
+      api<PullDetails | null>(query("detail", { repo, number, live, header: 1 }), {
+        signal: controller.signal,
+      });
     setWarnings({});
     setError("");
     setBusy(true);
@@ -287,7 +353,7 @@ export function Detail({
       const head = await read("1");
       if (!head || controller.signal.aborted) return;
       setItem(head);
-      onRead?.(head);
+      onReadRef.current?.(head);
     })()
       .catch((e) => {
         if (!controller.signal.aborted) setError(messageOf(e));
@@ -295,8 +361,11 @@ export function Detail({
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
       });
-    return () => controller.abort();
-  }, [repo, number, reload, api]);
+  }, [repo, number, api]);
+  useEffect(() => {
+    load();
+    return () => inflight.current?.abort();
+  }, [load]);
   const pull = item?.overview;
   // The overview costs one request. Only revalidate the currently selected
   // section, and reuse it when moving between tabs of the same open PR.
@@ -305,12 +374,17 @@ export function Detail({
     const controller = new AbortController();
     const { sha, baseSha } = pull;
     setPending(true);
-    void api<PullDetails>(query("detail", { repo, number, live: "parts", section: sections[tab], sha, baseSha }), {
-      signal: controller.signal,
-    })
+    void api<PullDetails>(
+      query("detail", { repo, number, live: "parts", section: sections[tab], sha, baseSha }),
+      {
+        signal: controller.signal,
+      },
+    )
       .then((result) => {
         if (controller.signal.aborted) return;
-        setItem((current) => current && { ...current, parts: { ...current.parts, ...result.parts } });
+        setItem(
+          (current) => current && { ...current, parts: { ...current.parts, ...result.parts } },
+        );
         setWarnings((old) => ({ ...old, [tab]: result.errors.map(messageOf) }));
       })
       .catch((e) => {
@@ -337,15 +411,16 @@ export function Detail({
         )}
         <span className="pr-spacer" />
         <button
+          type="button"
           className="secondary"
           disabled={busy || pending}
           aria-label="Refresh PR"
           title="Refresh PR"
-          onClick={() => setReload((v) => v + 1)}
+          onClick={() => load()}
         >
           ↻
         </button>
-        <button className="secondary" aria-label="Close PR" onClick={close}>
+        <button type="button" className="secondary" aria-label="Close PR" onClick={close}>
           ×
         </button>
       </header>
@@ -365,8 +440,8 @@ export function Detail({
           <div className="pr-summary">
             <h2>{pull.title}</h2>
             <div>
-              @{pull.author} · {pull.files} {pull.files === 1 ? "file" : "files"} · <b>+{pull.additions}</b>{" "}
-              <i>−{pull.deletions}</i>
+              @{pull.author} · {pull.files} {pull.files === 1 ? "file" : "files"} ·{" "}
+              <b>+{pull.additions}</b> <i>−{pull.deletions}</i>
               {pull.state === "open" &&
                 (pull.mergeable === false
                   ? " · Conflicts"
@@ -382,14 +457,20 @@ export function Detail({
           <nav ref={tabsRef} aria-label="PR tabs">
             {(Object.keys(sections) as Tab[]).map((name) => (
               <button
+                type="button"
                 key={name}
                 className="secondary"
                 aria-pressed={tab === name}
                 onClick={() => {
                   const view = detailRef.current,
                     nav = tabsRef.current;
-                  if (view && nav && nav.getBoundingClientRect().top < view.getBoundingClientRect().top + 50)
-                    view.scrollTop += nav.getBoundingClientRect().top - view.getBoundingClientRect().top - 50;
+                  if (
+                    view &&
+                    nav &&
+                    nav.getBoundingClientRect().top < view.getBoundingClientRect().top + 50
+                  )
+                    view.scrollTop +=
+                      nav.getBoundingClientRect().top - view.getBoundingClientRect().top - 50;
                   setTab(name);
                 }}
               >
@@ -411,20 +492,36 @@ export function Detail({
           ) : null}
           <div className="pr-content" key={tab}>
             {tab === "Files" && item.parts.files && (
-              <div className="pr-diff-mode" role="group" aria-label="Diff view">
-                <button className="secondary" aria-pressed={!split} onClick={() => setSplit(false)}>
+              <fieldset className="pr-diff-mode" aria-label="Diff view">
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-pressed={!split}
+                  onClick={() => setSplit(false)}
+                >
                   Unified
                 </button>
-                <button className="secondary" aria-pressed={split} onClick={() => setSplit(true)}>
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-pressed={split}
+                  onClick={() => setSplit(true)}
+                >
                   Split
                 </button>
-              </div>
+              </fieldset>
             )}
             {tab === "Overview" ? (
               <Preview text={pull.body || "No description."} />
             ) : (
               sections[tab].map((section) => (
-                <Results key={section + item.checked} api={api} section={section} item={item} split={split} />
+                <Results
+                  key={section + item.checked}
+                  api={api}
+                  section={section}
+                  item={item}
+                  split={split}
+                />
               ))
             )}
             <small>Checked {new Date(item.checked).toLocaleString()}</small>

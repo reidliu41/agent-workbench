@@ -4,11 +4,10 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Argument, Command, Option } from "commander";
-import { defaultStorePath } from "@agent-workbench/core";
-import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
-import { WorkbenchService, servicePort, takeMixProxy, type ServiceOptions, type ServiceStatus } from "./service.js";
-import { completionScript, shells } from "./completion.js";
+import { Command, Option } from "commander";
+import { defaultStorePath, sanitizedChildEnv } from "@agent-workbench/core";
+import { createWorkbenchServer, isAllInterfaces, type StartedServer } from "@agent-workbench/server";
+import { WorkbenchService, servicePort, type ServiceOptions, type ServiceStatus } from "./service.js";
 import { registerCapture } from "./capture.js";
 import { serveManaged } from "./managedGateway.js";
 
@@ -31,16 +30,15 @@ program
   .option("-p, --port <port>", "Port to bind", process.env.AGENT_WORKBENCH_PORT ?? "3030")
   .addOption(new Option("--managed").hideHelp())
   .action(async (options: { host: string; port: string; managed?: boolean }) => {
-    const port = Number.parseInt(options.port, 10);
+    const port = servicePort(options.port);
     try {
       if (options.managed) return await serveManaged(resolveEntry(), options.host, port);
       const started = await createWorkbenchServer({
-        mixProxy: takeMixProxy(),
         host: options.host,
         port,
         logger: false,
       });
-      if (started.host === "0.0.0.0") {
+      if (isAllInterfaces(started.host)) {
         console.warn("Warning: Agent Workbench is listening on all interfaces. Keep the token private and prefer SSH port forwarding when possible.");
       }
       printServerUrls(started);
@@ -76,43 +74,6 @@ program.command("url").description("Show the running service's private, tokenize
 });
 
 registerCapture(program);
-const https = program.command("https").description("Manage optional LAN HTTPS for the running Workbench (Linux/systemd).");
-https.command("on").description("Start a separate HTTPS listener and show the public CA fingerprint.")
-  .option("--address <ip>", "Local private IPv4 address (auto-detect by default)")
-  .option("--port <port>", "HTTPS port (default 3032)", servicePort)
-  .action(async options => (await import("./https.js")).httpsCommand("on", service, resolveEntry(), options));
-for (const [name, description] of [
-  ["off", "Stop only LAN HTTPS and keep the local CA."],
-  ["status", "Check LAN HTTPS without exposing the token."],
-  ["url", "Print the private, tokenized LAN HTTPS link."],
-] as const) {
-  https.command(name).description(description)
-    .action(async () => (await import("./https.js")).httpsCommand(name, service, resolveEntry()));
-}
-https.command("cert").description("Show the public CA file and SHA-256 fingerprint.")
-  .option("--out <file>", "Copy the public certificate to a new file")
-  .action(async options => (await import("./https.js")).httpsCommand("cert", service, resolveEntry(), options));
-https.command("listen <address> <port>", { hidden: true })
-  .action(async (address, port) => (await import("./https.js")).listen(service, address, servicePort(port)));
-
-const mobile = program.command("mobile").description("Manage optional private phone access (Linux/systemd).");
-mobile.command("on").description("Install if needed, sign in and start private HTTPS access.")
-  .option("--duration <time>", "Automatically disconnect after a duration such as 30m or 2h")
-  .action(async options => (await import("./mobile.js")).mobileCommand("on", service, options));
-for (const [name, description] of [
-  ["install", "Prepare the mobile gateway without starting it."],
-  ["login", "Authorize the mobile device without starting a new HTTPS listener."],
-  ["off", "Disconnect mobile access and disable its automatic startup."],
-  ["status", "Check the gateway, sign-in and HTTPS status."],
-  ["url", "Print the mobile HTTPS address without a Workbench token."],
-] as const) {
-  mobile.command(name).description(description)
-    .action(async () => (await import("./mobile.js")).mobileCommand(name, service));
-}
-mobile.command("uninstall").description("Remove the mobile gateway. Keep device credentials by default.")
-  .option("--purge", "Also remove the local mobile device identity and address")
-  .option("--yes", "Confirm removal without prompting")
-  .action(async options => (await import("./mobile.js")).mobileCommand("uninstall", service, options));
 
 program.command("doctor").description("Check local prerequisites.").action(async () => {
   const host = process.env.AGENT_WORKBENCH_HOST ?? "127.0.0.1";
@@ -135,20 +96,17 @@ program.command("doctor").description("Check local prerequisites.").action(async
     console.log(`${marker.padEnd(8)} ${check.name.padEnd(8)} ${check.output}`);
   }
   console.log(`info     bind     ${host}:${port}`);
-  if (host === "0.0.0.0") {
+  if (isAllInterfaces(host)) {
     console.log("warning  network  listening on all interfaces requires a private token and network controls");
   }
 });
 
-program.command("completion")
-  .description("Print the Tab completion script for your shell.")
-  .addArgument(new Argument("<shell>").choices(shells))
-  .action((shell: typeof shells[number]) => console.log(completionScript(program, shell)));
-
-if (!new URL(import.meta.url).searchParams.has("aw-gateway")) program.parseAsync(process.argv).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : "The Workbench command failed.");
-  process.exitCode = 1;
-});
+if (!new URL(import.meta.url).searchParams.has("aw-gateway")) {
+  program.parseAsync(process.argv).catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : "The Workbench command failed.");
+    process.exitCode = 1;
+  });
+}
 
 function resolveEntry(): string {
   return realpathSync(process.argv[1] || fileURLToPath(import.meta.url));
@@ -188,21 +146,44 @@ function packageVersion(): string {
 
 async function checkCommand(name: string, args: string[]): Promise<{ name: string; ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(name, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const maxOutputBytes = 64 * 1024;
+    const child = spawn(name, args, { env: sanitizedChildEnv(), stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
+    let outputBytes = 0;
+    let settled = false;
+    let truncated = false;
+    const finish = (result: { name: string; ok: boolean; output: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ name, ok: false, output: "timed out" });
+    }, 10_000);
+    timer.unref();
+    const append = (chunk: string) => {
+      if (truncated) return;
+      const chunkBytes = Buffer.byteLength(chunk, "utf8");
+      if (outputBytes + chunkBytes > maxOutputBytes) {
+        output = Buffer.from(`${output}${chunk}`, "utf8").subarray(0, maxOutputBytes).toString("utf8");
+        truncated = true;
+        child.kill("SIGKILL");
+        return;
+      }
+      output += chunk;
+      outputBytes += chunkBytes;
+    };
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      output += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk;
-    });
+    child.stdout.on("data", append);
+    child.stderr.on("data", append);
     child.on("error", (error) => {
-      resolve({ name, ok: false, output: error.message });
+      finish({ name, ok: false, output: error.message });
     });
     child.on("close", (exitCode) => {
-      resolve({ name, ok: exitCode === 0, output: output.trim() });
+      finish({ name, ok: exitCode === 0 && !truncated, output: output.trim() });
     });
   });
 }

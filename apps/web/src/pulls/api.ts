@@ -8,12 +8,19 @@ export function query(path: string, values: object) {
     if (Array.isArray(value)) for (const v of value) params.append(key, v);
     else if (value !== undefined) params.set(key, String(value));
   }
-  return "/api/pr/" + path + "?" + params;
+  return `/api/pr/${path}?${params}`;
 }
 
 export async function linkPull(api: Api, link: PullLink & { folder?: string; unlink?: boolean }) {
-  const links = await api<LinkedPull[]>("/api/pr/link", { method: "POST", body: JSON.stringify(link) });
-  window.dispatchEvent(new CustomEvent(linkChanged, { detail: { backendId: link.backendId, sessionId: link.sessionId, links } }));
+  const links = await api<LinkedPull[]>("/api/pr/link", {
+    method: "POST",
+    body: JSON.stringify(link),
+  });
+  window.dispatchEvent(
+    new CustomEvent(linkChanged, {
+      detail: { backendId: link.backendId, sessionId: link.sessionId, links },
+    }),
+  );
   return links;
 }
 
@@ -43,6 +50,6 @@ export function messageOf(error: unknown) {
   return text.replace(retryTime, (_, stamp: string) => {
     const date = new Date(stamp);
     const minutes = Math.ceil((date.getTime() - Date.now()) / 60000);
-    return "Retry after " + date.toLocaleTimeString() + (minutes > 0 ? " (about " + minutes + " min)" : "");
+    return `Retry after ${date.toLocaleTimeString()}${minutes > 0 ? ` (about ${minutes} min)` : ""}`;
   });
 }

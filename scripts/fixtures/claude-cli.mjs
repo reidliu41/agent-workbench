@@ -22,7 +22,7 @@ const file = join(directory, `${id}.jsonl`);
 const log = (event) => appendFileSync(process.env.AGENT_WORKBENCH_TEST_CLAUDE_LOG, JSON.stringify(event) + "\n");
 if (args.includes("--resume") && !existsSync(file)) { console.error("NO CLAUDE CONVERSATION FOUND"); process.exit(3); }
 mkdirSync(directory, { recursive: true });
-log({ kind: "start", id, cwd, args, proxy: !!(process.env.HTTPS_PROXY || process.env.https_proxy) });
+log({ kind: "start", id, cwd, args });
 mkdirSync(join(home, "sessions"), { recursive: true, mode: 0o700 });
 mkdirSync(join(home, "inboxes"), { recursive: true, mode: 0o700 });
 const inbox = join(home, "inboxes", `${process.pid}.sock`), registration = join(home, "sessions", `${process.pid}.json`);
@@ -69,22 +69,9 @@ if (existsSync(file)) for (const line of readFileSync(file, "utf8").trim().split
 }
 process.stdout.write("\r\n❯ ");
 let draft = "", paste = false;
-let selection;
-function drawChoice() {
-  process.stdout.write("\x1b[2J\x1b[HChoose a test option\r\n" + (selection ? "  No\r\n> Yes" : "> No\r\n  Yes") + "\r\nEnter to confirm");
-}
 process.stdin.on("data", (chunk) => {
   const data = chunk.toString(); log({ kind: "input", id, data });
   if (data.includes("\x03")) process.exit(0);
-  if (data === "AW_CHOICE\r") { selection = false; process.stdout.write("\x1b[?1h"); drawChoice(); return; }
-  if (selection !== undefined) {
-    if (data === "\x1bOB" || data === "\x1bOA") { selection = data === "\x1bOB"; drawChoice(); }
-    if (data === "\r" || data === "\x1b") {
-      process.stdout.write("\x1b[?1l\r\n" + (data === "\x1b" ? "Cancelled" : selection ? "Confirmed Yes" : "Confirmed No") + "\r\n");
-      selection = undefined;
-    }
-    return;
-  }
   const activityCommands = data.split("\r").filter(Boolean).map((line) => /^AW_ACTIVITY (working|idle|approval|noise)$/.exec(line)?.[1]);
   if (activityCommands.length && data.endsWith("\r") && activityCommands.every(Boolean)) {
     for (const activity of activityCommands) {

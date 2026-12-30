@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
 import type { LinkedPull, PullOverview, Task } from "@agent-workbench/protocol";
+import { useEffect, useState } from "react";
 import { linkChanged } from "./api";
 
 // Links ride along with the normal open response. No extra HTTP request per
@@ -21,8 +21,8 @@ export function useLinkedPulls(task: Task & { pullLinks?: LinkedPull[] }) {
       previous.map((link) =>
         link.repo === overview.repo && link.number === overview.number
           ? { ...link, state: overview.state, title: overview.title, updated: overview.updated }
-          : link
-      )
+          : link,
+      ),
     );
   }
   return [links, update] as const;

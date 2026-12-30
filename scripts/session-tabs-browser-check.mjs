@@ -54,7 +54,7 @@ async function waitSession(target, n) {
 async function openTab(selector, n, context = false, keyboard = false, reload = false) {
   await page.bringToFront();
   const sourceUrl = page.url(), sourceOpens = parentOpens.length;
-  const sourceView = await page.$eval('.session-browser-header .view-trigger[data-active]', (el) => el.dataset.active);
+  const sourceView = await page.$eval('.brand-actions .view-trigger[data-active]', (el) => el.dataset.active);
   await page.click(context ? selector : `${selector} .session-actions-button`, context ? { button: "right" } : {});
   await page.waitForSelector('.session-actions-menu a[role="menuitem"]');
   const link = await page.$eval('.session-actions-menu a[role="menuitem"]', (el) => ({ href: el.href, target: el.target, rel: el.rel, text: el.textContent }));
@@ -78,7 +78,7 @@ async function openTab(selector, n, context = false, keyboard = false, reload = 
   assert.equal(new URL(child.url()).searchParams.has("tags"), false);
   if (reload) { await child.reload({ waitUntil: "networkidle0" }); await waitSession(child, n); }
   assert.equal(page.url(), sourceUrl); assert.equal(parentOpens.length, sourceOpens);
-  assert.equal(await page.$eval('.session-browser-header .view-trigger[data-active]', (el) => el.dataset.active), sourceView);
+  assert.equal(await page.$eval('.brand-actions .view-trigger[data-active]', (el) => el.dataset.active), sourceView);
   assert.equal(await page.$eval(".native-session-heading code", (el) => el.textContent), id(2));
   assert.equal(await page.$eval(".native-session-row.selected", (el) => el.dataset.sessionId), id(2));
   assert.equal(await page.$eval('[aria-label="Search sessions"]', (el) => el.value), "Saved Codex");

@@ -1,16 +1,5 @@
 export * from "./pulls.js";
-export * from "./mix.js";
-export * from "./shellLayout.js";
-export * from "./sideChat.js";
 export * from "./capture.js";
-export type BackupProgress = {
-  stage: "scan" | "database" | "compress" | "finalize";
-  source: string;
-  files: number;
-  totalFiles: number;
-  bytes: number;
-  totalBytes: number;
-};
 export { TERMINAL_SCROLLBACK, TERMINAL_THEME } from "./terminal.js";
 export { emptySessionGraph, normalizeSessionGraph, updateSessionGraph, removeGraphSessions, stackUsesStepOrder, matchesSessionTags, SessionGraphError } from "./sessionGraph.js";
 export type { SessionStack, SessionDependency, SessionGraphPosition, SessionGraphState, SessionGraphOperation, UpdateSessionGraphRequest, SessionTag } from "./sessionGraph.js";
@@ -21,11 +10,31 @@ export type { SkillBackendId, SkillScope, SkillLocation, NativeSkill, SkillLibra
 export { cleanQuestionText, answerLineText, answerLineKey, answerSourceKey, answerMatchScore, INLINE_ANSWER_LINES, type AnswerLineWindow } from "./questions.js";
 export { SEARCH_QUERY_LIMIT, searchTerms, matchesSearch } from "./search.js";
 export { SESSION_BOARD_COLUMNS, populateSessionBoard, moveSessionOnBoard } from "./sessionBoard.js";
-export type { BoardSession, SessionBoardColumn, SessionBoardState, MoveSessionBoardRequest } from "./sessionBoard.js";
+export type {
+  BoardSession,
+  MoveSessionBoardRequest,
+  SessionBoardColumn,
+  SessionBoardState,
+} from "./sessionBoard.js";
 export { SESSION_ICONS, mergeSessionCustomization } from "./sessionCustomization.js";
-export type { SessionCustomization, UpdateSessionCustomizationRequest, SessionLaunch, LaunchOptions } from "./sessionCustomization.js";
+export type { SessionCustomization, UpdateSessionCustomizationRequest } from "./sessionCustomization.js";
 export { SHELL_SELECTION_LIMIT } from "./shellSelection.js";
 export type { ShellSelectionTarget, RunShellSelectionRequest, SavedShellCommand, SaveShellCommandRequest } from "./shellSelection.js";
+export {
+  SHELL_NAME_MAX,
+  SHELL_ID_MAX,
+  SHELL_MAX_TABS,
+  SHELL_MAX_PANES,
+  SHELL_MAX_DEPTH,
+  SHELL_VERSION_MAX,
+  SHELL_ID_PATTERN,
+  shellLeaves,
+  countPanes,
+  parseShellLayout,
+  validateShellChange,
+  ShellLayoutError,
+} from "./shellLayout.js";
+export type { ShellPane, ShellSplit, ShellNode, ShellLayout, ShellChange, ShellResult } from "./shellLayout.js";
 import type { SessionCustomization } from "./sessionCustomization.js";
 
 export type TaskStatus =
@@ -49,7 +58,7 @@ export type AgentContextStatus =
   | "transcript_fallback"
   | "unknown";
 
-export type BackendKind = "gemini" | "codex" | "claude" | "opencode" | "qwen" | "copilot" | "brainstorm" | "generic-pty" | "external";
+export type BackendKind = "gemini" | "codex" | "claude" | "opencode" | "hermes" | "qwen" | "copilot" | "brainstorm" | "generic-pty" | "external";
 
 export type AgentCapability =
   | "terminal"
@@ -143,7 +152,7 @@ export interface ProjectBranch {
   updatedAt?: string;
 }
 
-export type BrainstormParticipantId = "gemini" | "codex" | "claude" | "qwen" | "copilot";
+export type BrainstormParticipantId = "gemini" | "codex" | "claude" | "qwen" | "copilot" | "hermes";
 
 export interface BrainstormParticipant {
   enabled: boolean;
@@ -170,6 +179,7 @@ export interface Task {
   prompt: string;
   status: TaskStatus;
   agentSessionId?: string;
+  agentSessionProfile?: string;
   agentSessionKind?: "acp" | "native-cli" | "native-cli-pending";
   agentSessionOrigin?: "imported" | "new";
   agentSessionResumeMode?: "new" | "load" | "resume";
@@ -289,7 +299,7 @@ export interface GeminiProjectSession {
   summary?: string;
 }
 
-export type NativeCliBackendId = "gemini-acp" | "codex" | "claude" | "opencode" | "qwen" | "copilot";
+export type NativeCliBackendId = "gemini-acp" | "codex" | "claude" | "opencode" | "hermes" | "qwen" | "copilot";
 
 export interface NativeCliProjectSession {
   backendId: NativeCliBackendId;
@@ -302,6 +312,7 @@ export interface NativeCliProjectSession {
   messageCount: number;
   startTime: string;
   summary?: string;
+  profile?: string;
 }
 
 export interface NativeCliSession extends Omit<NativeCliProjectSession, "backendId"> {
@@ -318,15 +329,18 @@ export interface NativeCliSessionListResponse {
 }
 
 export interface OpenNativeCliSessionRequest {
-  launch?: import("./sessionCustomization.js").SessionLaunch;
-  saveDefault?: boolean;
-  mix?: import("./mix.js").MixSettings;
-  title?: string;
   backendId: NativeCliBackendId | "brainstorm-mix";
   sessionId?: string;
   taskId?: string;
   cwd?: string;
   createCwd?: boolean;
+  profile?: string;
+}
+
+export interface StudyNote {
+  path: string;
+  text: string;
+  revision: string | null;
 }
 
 export interface DeleteNativeCliSessionResponse {
@@ -599,12 +613,6 @@ export interface UpdateSessionRequest {
   title?: string;
 }
 
-export interface StudyNote {
-  path: string;
-  text: string;
-  revision: string | null;
-}
-
 export interface SessionFileContentResponse {
   content: string;
   encoding: "binary" | "utf8";
@@ -628,9 +636,9 @@ export interface DirectoryBrowserEntry {
 }
 
 export interface DirectoryBrowserResponse {
-  homePath?: string;
   entries: DirectoryBrowserEntry[];
   gitRepository: boolean;
+  homePath?: string;
   missing?: boolean;
   parentPath?: string;
   path: string;
@@ -877,7 +885,7 @@ export interface ApiError {
 export interface HealthResponse {
   ok: true;
   version: string;
-  storagePath: string;
+  storagePath?: string;
 }
 
 export interface SystemDoctorCheck {
@@ -950,7 +958,6 @@ export interface SessionQuestionListResponse {
 }
 
 export interface TerminalStatusMessage {
-  mirror?: boolean;
   cols?: number;
   command?: string;
   cwd?: string;
@@ -960,7 +967,7 @@ export interface TerminalStatusMessage {
 }
 
 export interface SessionActivity {
-  backendId: "codex" | "claude" | "opencode";
+  backendId: "codex" | "claude" | "opencode" | "hermes";
   sessionId: string;
   taskId: string;
 }
@@ -970,6 +977,7 @@ export interface ActivityEntry {
   id: string;
   backendId: SessionActivity["backendId"] | "brainstorm-mix";
   sessionId: string;
+  profile?: string;
   title: string;
   state: ActivityState;
   at: string;
@@ -992,7 +1000,19 @@ export interface ActivityUpdate {
 export interface ServerMessage {
   shellLayout?: import("./shellLayout.js").ShellLayout;
   paneId?: string;
-  type: "shell.layout" | "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "session.activity" | "activity.center" | "capture.ready" | "error";
+  type:
+    | "shell.layout"
+    | "event"
+    | "task.updated"
+    | "backend.updated"
+    | "terminal.output"
+    | "terminal.status"
+    | "shell.output"
+    | "shell.status"
+    | "session.activity"
+    | "activity.center"
+    | "capture.ready"
+    | "error";
   error?: string;
   event?: AgentEvent;
   task?: Task;
@@ -1034,5 +1054,3 @@ export interface ClientMessage {
   rows?: number;
 }
 export * from "./handoffs.js";
-
-export * from "./voiceApproval.js";

@@ -1,55 +1,90 @@
-# Access, approvals and private data
+# Security
 
-Agent Workbench is designed for one trusted operator. Anyone who can connect with the Workbench token can access sessions, open a Shell and perform actions as the account running the gateway. There are no per-person roles, per-session access grants or usage quotas. A link that opens one session is only a navigation aid.
+## Threat Model
 
-## Choose how to connect
+Agent Workbench is a local web app that can:
 
-| Path | What it provides | How to turn it off |
-| --- | --- | --- |
-| Local browser | A fresh foreground server or managed service defaults to `127.0.0.1:3030`. A managed service remembers its previous settings. | Stop the foreground process or use `aw stop` for the managed service. Both end their managed terminals. |
-| SSH forwarding | A private connection to the loopback listener using an existing SSH account. | Close the tunnel. AW keeps running. |
-| `aw https on` | A separate Linux user service for trusted LAN HTTPS on a private IPv4 address. Default port 3032. | `aw https off` stops this listener and retains the local certificate authority. |
-| `aw mobile on` | A separate Linux user service that forwards the site and WebSockets over private HTTPS using Tailscale. | `aw mobile off` leaves the original AW listener and running sessions in place. |
+- read local repositories,
+- write files,
+- spawn terminals,
+- run git,
+- attach agent CLIs,
+- create branches,
+- push code,
+- open PRs.
 
-For example, with AW on port 3030 on a remote host, forward it from the device running the browser.
+That makes it a local code-execution surface. Defaults must be conservative.
 
-```sh
-ssh -N -L 127.0.0.1:3030:127.0.0.1:3030 user@host
-```
+## Defaults
 
-Keep the tunnel open and use the private loopback URL printed on the host. Check the actual address with `aw status` for a managed service. Binding to `0.0.0.0` exposes the HTTP listener on all IPv4 interfaces. Enabling a separate HTTPS listener leaves that HTTP binding unchanged. Avoid public exposure.
-
-- **LAN HTTPS.** Transfer only the public CA certificate using a trusted channel. Compare its fingerprint with `aw https cert` on the host before trusting it. Keep the private key on the host and remove the client's trust when retiring the CA.
-- **Private mobile gateway.** `aw mobile url` prints the HTTPS address. The browser still needs the AW token. The gateway checks the connecting device identity. Choose a non-sensitive device name because certificate issuance can publish DNS names in public logs. See [Tailscale's HTTPS guidance](https://tailscale.com/docs/how-to/set-up-https-certificates).
-- **Phone layout.** Opening `/mobile/` changes the interface. It does not create a network path or an account. The mobile service worker supplies a connection-lost page and leaves authenticated content out of its cache.
+- Bind to `127.0.0.1` by default.
+- Require a local token in HTTP and WebSocket requests.
+- Check request origin.
+- Print the tokenized URL at startup.
+- Keep storage local.
+- Use isolated worktrees for agent work.
 
 ## Credentials and requests
 
-- `aw url` and `aw https url` print private links containing the token. Keep them out of screenshots, logs, issues and chat. `aw status` omits the token. The managed service saves its environment in `~/.agent-workbench/gateway-service.env`.
-- The initial sign-in request still includes the token. Avoid logging query strings on reverse proxies and use HTTPS for remote access. Workbench removes the token from the current address bar and history entry as the page starts. A successful authenticated request saves the login in local storage for this origin. Use a trusted browser profile. An installed phone app may use separate storage.
 - The web client sends `Authorization: Bearer` on protected same-origin HTTP requests. Each WebSocket gets a single-use ticket via `POST /api/ws-ticket`. Tickets expire after 15 seconds and match only the requested socket path and query. Proxies must forward the Authorization, Origin, Host and Sec-WebSocket-Protocol headers. Keep credentials and handshake headers out of proxy logs.
-- Existing clients can continue using query tokens for legacy API and WebSocket routes. An explicit Authorization header takes precedence. HTTP and WebSocket handlers check the Origin header when supplied. Static pages and `/api/health` are available before login. The health response includes feature flags and the storage path.
-- A backup request authenticates before accepting the browser library. The resulting single-use download requires both its temporary URL and the matching cookie.
-- The Vite development setup uses a predictable fallback token. Keep development listeners on loopback. Use the packaged application for regular access.
+- Legacy clients can continue using a query token for API and WebSocket routes when no Authorization header is supplied; an explicit Authorization header always takes precedence and a query token can never rescue an invalid one. HTTP and WebSocket handlers check the Origin header when supplied. Static pages and `/api/health` are available before login.
 
-## Actions that deserve review
+## Remote SSH Usage
 
-**Native CLIs and Shell** run in the selected directory with access governed by the host account and the tool's own controls. Separate panes can write to the same checkout. A Git worktree separates checked-out files but cannot restrict a process to those files.
+Users can bind to all interfaces:
 
-**Codex approvals** apply to eligible live command requests from a compatible shared daemon. Popup only is the default. Yes accepts once. A remembered rule can cover future commands. Skip leaves the native decision pending. Turning off AW alerts does not approve the request.
+```bash
+npm run serve -- --host 0.0.0.0 --port 3030
+```
 
-**Auto Yes** starts disabled. The choice is scoped to a session in a visible browser tab. It can select the single-use approval immediately or after three minutes. AW filters certain deletion commands, Git commits and pushes, and curl submissions. The text filter cannot determine all effects of a command or inspect the behavior of scripts. Other commands can still modify files or send data. Keep manual decisions for untrusted work.
+This is useful over SSH, but the token must remain private. Prefer SSH port forwarding where possible.
 
-**Voice Approval** requires a secure browser context, microphone permission and supported local English speech capabilities. Ambient or recorded speech could trigger approval. Use Popup only when other people or audio sources are nearby. See [MDN microphone access requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+## Browser Permissions
 
-**Deletion and sharing** have lasting effects. Native session deletion can remove original history. Skill deletion removes the confirmed directory including supporting files. Auto handoffs can send reports to a second CLI. Check the destination, the command or message, and the scope of any saved approval before proceeding.
+Voice input depends on browser microphone permissions. Some browsers block microphone access on plain HTTP remote IPs. Use localhost forwarding or HTTPS when voice input is required.
 
-## Data leaving the host
+Clipboard screenshot upload depends on browser clipboard support and user gesture permissions.
 
-Native CLIs use the providers and credentials configured on the host. Mix, Side Chat, Learn and handoffs can cause model usage. A saved prompt, pasted command or selected excerpt may contain private material. Remote browsers also receive terminal content.
+## Worktree Isolation
 
-The PR workspace sends anonymous read requests to GitHub for public repository data. Repository names, numbers and remote filter terms can appear in those requests. Local tags and session links stay in AW. Capture targets a loopback web preview in a fresh browser. Use test content and inspect the resulting images or video before sharing.
+Isolated worktrees protect the original repository from direct agent writes until the user applies or delivers changes.
 
-**Backups are unencrypted.** The archive can contain conversation text, file paths, notes, saved commands, media and browser preferences. Store it privately and restore only trusted archives. AW excludes dedicated login files, but user content can contain secrets. Git ignore rules cannot remove data from an existing commit.
+This is not a sandbox. A CLI process may still access other local paths unless the backend or runtime enforces restrictions.
 
-[Data map and recovery](data_model.md) · [Connection commands](../README.md#features) · [Runtime](architecture.md)
+## Git Safety
+
+Delivery actions affect the selected session worktree branch.
+
+Potentially risky operations:
+
+- apply patch,
+- add,
+- commit,
+- push,
+- draft PR.
+
+UI tooltips and confirmation dialogs should make direction explicit.
+
+## Secret Handling
+
+Do not store tokens in project repositories.
+
+Event logs may contain:
+
+- prompts,
+- file paths,
+- shell output,
+- diffs,
+- accidental secrets.
+
+Future work should add redaction and retention controls.
+
+## Public Exposure
+
+Do not expose Workbench directly to the public internet.
+
+Current version has no:
+
+- multi-user account system,
+- role-based access control,
+- hosted SaaS security boundary.

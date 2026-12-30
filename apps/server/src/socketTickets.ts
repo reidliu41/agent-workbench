@@ -7,7 +7,7 @@ export function socketTickets(clock = () => performance.now()) {
   return {
     issue(target: unknown): string | undefined {
       if (typeof target !== "string" || target.length > 1024 ||
-          !/^\/ws(?:\?(?:activity=1|mobile=1(?:&shellOnly=1)?|shellOnly=1)|\/voice|\/(?:mix|side-chat)\/[^/?#\s]+)?$/.test(target)) return;
+          !/^\/ws(?:\?(?:activity=1|shellOnly=1))?$/.test(target)) return;
       const now = clock();
       // Entries expire in insertion order. No timer on an idle gateway.
       for (const [id, item] of pending) {

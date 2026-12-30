@@ -1,0 +1,4 @@
+title = "mad-fleet-view secret scanning rules"
+
+[extend]
+useDefault = true

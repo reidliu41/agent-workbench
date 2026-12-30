@@ -1,28 +1,38 @@
-import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
-  parsePull,
-  pullUrl,
   type NativeCliSession,
   type PullLink,
   type PullOverview,
-  type PullRepository,
   type PullRef,
+  type PullRepository,
   type PullStart,
+  parsePull,
+  pullUrl,
 } from "@agent-workbench/protocol";
-import { agents } from "../AgentSelector";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChoiceSelect } from "../ChoiceSelect";
+import { agents } from "../components/AgentSelector";
 import { SessionPrompt } from "../SessionPrompt";
 import { type Api, linkPull, messageOf, query, refOf } from "./api";
 import "./pulls.css";
 
 const choices = agents.filter((a) => a.id !== "brainstorm-mix");
-export function Dialog({ title, close, children, anchor }: {
-  title: string; close: () => void; children: React.ReactNode; anchor?: DOMRect;
+export function Dialog({
+  title,
+  close,
+  children,
+  anchor,
+}: {
+  title: string;
+  close: () => void;
+  children: React.ReactNode;
+  anchor?: DOMRect;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const dialog = ref.current!;
+    const dialog = ref.current;
+    if (!dialog) return;
     dialog.showModal();
     if (!anchor) return () => dialog.close();
     const place = () => {
@@ -33,10 +43,11 @@ export function Dialog({ title, close, children, anchor }: {
       const left = Math.min(anchor.left, window.innerWidth - dialog.offsetWidth - 12);
       const bottomLimit = window.innerHeight - dialog.offsetHeight - 12;
       const above = anchor.top - dialog.offsetHeight - 5;
-      const top = anchor.bottom + 5 <= bottomLimit ? anchor.bottom + 5 : above >= 12 ? above : bottomLimit;
+      const top =
+        anchor.bottom + 5 <= bottomLimit ? anchor.bottom + 5 : above >= 12 ? above : bottomLimit;
       dialog.style.margin = "0";
-      dialog.style.left = Math.max(12, left) + "px";
-      dialog.style.top = Math.max(12, top) + "px";
+      dialog.style.left = `${Math.max(12, left)}px`;
+      dialog.style.top = `${Math.max(12, top)}px`;
     };
     place();
     const observer = new ResizeObserver(place);
@@ -60,6 +71,9 @@ export function Dialog({ title, close, children, anchor }: {
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") close();
+      }}
     >
       <div>
         <header>
@@ -71,7 +85,7 @@ export function Dialog({ title, close, children, anchor }: {
         {children}
       </div>
     </dialog>,
-    document.body
+    document.body,
   );
 }
 
@@ -107,11 +121,15 @@ export function PullInput({
     <Dialog title={session ? "Link PR" : "Find PR"} close={close}>
       {session && <p>{session.displayName}</p>}
       {repos.length > 0 && (
-        <label>
-          Repository
-          <ChoiceSelect label="Repository" value={target ?? ""} onChange={setTarget}
-            choices={repos.map(r => ({ id: r.repo, name: r.repo }))} />
-        </label>
+        <>
+          <small>Repository</small>
+          <ChoiceSelect
+            label="Repository"
+            value={target ?? ""}
+            onChange={setTarget}
+            choices={repos.map((r) => ({ id: r.repo, name: r.repo }))}
+          />
+        </>
       )}
       <form
         onSubmit={async (e) => {
@@ -140,14 +158,20 @@ export function PullInput({
           />
         </label>
         <small>
-          {ref ? ref.repo + " #" + ref.number : target ? "Numbers use " + target + "." : "Include a repository for the first PR."}
+          {ref
+            ? `${ref.repo} #${ref.number}`
+            : target
+              ? `Numbers use ${target}.`
+              : "Include a repository for the first PR."}
         </small>
         {error && <p role="alert">{error}</p>}
         <footer>
           <button className="secondary" type="button" onClick={close}>
             Cancel
           </button>
-          <button disabled={!ref || busy}>{busy ? "Loading…" : session ? "Link PR" : "Find PR"}</button>
+          <button type="submit" disabled={!ref || busy}>
+            {busy ? "Loading…" : session ? "Link PR" : "Find PR"}
+          </button>
         </footer>
       </form>
     </Dialog>
@@ -177,7 +201,9 @@ export function Labels({
     setBusy(true);
     setError("");
     try {
-      const data = await api<{ items: string[]; more: boolean }>(query("labels", { repo, page, live }));
+      const data = await api<{ items: string[]; more: boolean }>(
+        query("labels", { repo, page, live }),
+      );
       setNames((old) => [...new Set([...(page === 1 ? selected : old), ...data.items])]);
       setPage(data.more ? page + 1 : 0);
     } catch (e) {
@@ -186,11 +212,15 @@ export function Labels({
       setBusy(false);
     }
   }
+  // Load runs once on mount. `load` is redefined every render and closes over
+  // `selected`, so calling the mount-time instance through a ref avoids
+  // re-fetching whenever the user toggles labels.
+  const initialLoad = useRef(load);
   useEffect(() => {
-    void load(1);
+    void initialLoad.current(1);
   }, []);
   const matches = [...new Set([...selected, ...names])].filter((name) =>
-    name.toLowerCase().includes(search.trim().toLowerCase())
+    name.toLowerCase().includes(search.trim().toLowerCase()),
   );
   if (search.trim() && !matches.includes(search.trim())) matches.unshift(search.trim());
   return (
@@ -209,26 +239,30 @@ export function Labels({
             <input
               type="checkbox"
               checked={selected.includes(name)}
-              onChange={(e) => set(e.target.checked ? [...selected, name] : selected.filter((l) => l !== name))}
+              onChange={(e) =>
+                set(e.target.checked ? [...selected, name] : selected.filter((l) => l !== name))
+              }
             />
             {name}
           </label>
         ))}
         {!!page && (
-          <button className="secondary" disabled={busy} onClick={() => load(page)}>
+          <button type="button" className="secondary" disabled={busy} onClick={() => load(page)}>
             {busy ? "Loading…" : "More labels"}
           </button>
         )}
       </div>
       {error && <p role="alert">{error}</p>}
       <footer>
-        <button className="secondary" disabled={busy} onClick={() => load(1, 1)}>
+        <button type="button" className="secondary" disabled={busy} onClick={() => load(1, 1)}>
           Refresh labels
         </button>
-        <button className="secondary" onClick={() => set([])}>
+        <button type="button" className="secondary" onClick={() => set([])}>
           Clear
         </button>
-        <button onClick={() => apply(selected).catch((e) => setError(messageOf(e)))}>Apply</button>
+        <button type="button" onClick={() => apply(selected).catch((e) => setError(messageOf(e)))}>
+          Apply
+        </button>
       </footer>
     </Dialog>
   );
@@ -255,7 +289,10 @@ export function SessionPicker({
   const items = sessions.filter(
     (s) =>
       !links.some((l) => l.backendId === s.backendId && l.sessionId === s.id) &&
-      [s.displayName, s.id, s.cwd, s.backendName].join(" ").toLowerCase().includes(search.trim().toLowerCase())
+      [s.displayName, s.id, s.cwd, s.backendName]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
   );
   return (
     <Dialog title="Link existing session" close={close}>
@@ -272,6 +309,7 @@ export function SessionPicker({
       <div className="pr-choices pr-session-choices">
         {items.map((s) => (
           <button
+            type="button"
             className="secondary pr-session-choice"
             title={`${s.displayName}\n${s.cwd}\n${s.id}`}
             disabled={busy}
@@ -289,13 +327,14 @@ export function SessionPicker({
           >
             <strong>{s.displayName}</strong>
             <small>
-              {s.backendName} ·
-              <span>{s.cwd}</span>
+              {s.backendName} ·<span>{s.cwd}</span>
               <code>{s.id.slice(0, 8)}</code>
             </small>
           </button>
         ))}
-        {!items.length && <small>{loading ? "Loading sessions…" : "No matching unlinked sessions."}</small>}
+        {!items.length && (
+          <small>{loading ? "Loading sessions…" : "No matching unlinked sessions."}</small>
+        )}
       </div>
     </Dialog>
   );
@@ -316,21 +355,26 @@ export function StartDialog({
   close: () => void;
   start: (draft: PullStart) => void;
 }) {
-  const [agent, setAgent] = useState(choices.some((a) => a.id === initialAgent) ? initialAgent : "codex");
+  const [agent, setAgent] = useState(
+    choices.some((a) => a.id === initialAgent) ? initialAgent : "codex",
+  );
   const [content, setContent] = useState<string>();
   return (
     <Dialog title="New PR session" close={close}>
       <small>{pullUrl(pull)}</small>
-      <label>
-        Agent
-        <ChoiceSelect label="Agent" value={agent} choices={choices} onChange={setAgent} />
-      </label>
-      <SessionPrompt api={api} prefix={`PR: ${pullUrl(pull)}\nHead: ${pull.sha}\n\n`} onChange={setContent} />
+      <small>Agent</small>
+      <ChoiceSelect label="Agent" value={agent} choices={choices} onChange={setAgent} />
+      <SessionPrompt
+        api={api}
+        prefix={`PR: ${pullUrl(pull)}\nHead: ${pull.sha}\n\n`}
+        onChange={setContent}
+      />
       <footer>
-        <button className="secondary" onClick={close}>
+        <button type="button" className="secondary" onClick={close}>
           Cancel
         </button>
         <button
+          type="button"
           disabled={content !== undefined && !content.trim()}
           onClick={() => {
             close();

@@ -1,16 +1,32 @@
-import React, { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
 export type Choice = { id: string; name: string };
 
-export function OptionList({ anchor, id, label, choices, value, active, choose, close }: {
-  anchor: HTMLElement; id: string; label: string; choices: Choice[]; value: string; active: number;
-  choose: (index: number) => void; close: () => void;
+export function OptionList({
+  anchor,
+  id,
+  label,
+  choices,
+  value,
+  active,
+  choose,
+  close,
+}: {
+  anchor: HTMLElement;
+  id: string;
+  label: string;
+  choices: Choice[];
+  value: string;
+  active: number;
+  choose: (index: number) => void;
+  close: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   // Stay in the native dialog's top layer, outside the scrolling panel.
   useLayoutEffect(() => {
-    const list = menu.current!;
+    if (!menu.current) return;
+    const list = menu.current;
     function place() {
       const box = anchor.getBoundingClientRect();
       const viewport = window.visualViewport;
@@ -18,12 +34,12 @@ export function OptionList({ anchor, id, label, choices, value, active, choose, 
       const below = bottom - box.bottom - 16;
       const above = box.top - (viewport?.offsetTop ?? 0) - 16;
       const width = Math.min(Math.max(box.width, 185), window.innerWidth - 20);
-      list.style.width = width + "px";
+      list.style.width = `${width}px`;
       const height = Math.min(308, list.scrollHeight + 2);
       const down = below >= height || below >= above;
-      list.style.maxHeight = Math.max(0, Math.min(308, down ? below : above)) + "px";
-      list.style.top = (down ? box.bottom + 5 : box.top - 5 - list.offsetHeight) + "px";
-      list.style.left = Math.max(10, Math.min(box.left, window.innerWidth - width - 10)) + "px";
+      list.style.maxHeight = `${Math.max(0, Math.min(308, down ? below : above))}px`;
+      list.style.top = `${down ? box.bottom + 5 : box.top - 5 - list.offsetHeight}px`;
+      list.style.left = `${Math.max(10, Math.min(box.left, window.innerWidth - width - 10))}px`;
     }
     function outside(e: Event) {
       if (!list.contains(e.target as Node) && !anchor.contains(e.target as Node)) close();
@@ -49,9 +65,10 @@ export function OptionList({ anchor, id, label, choices, value, active, choose, 
       window.visualViewport?.removeEventListener("scroll", place);
       window.removeEventListener("blur", close);
     };
-  }, [anchor, choices.length, close]);
+  }, [anchor, close]);
   useLayoutEffect(() => {
-    const list = menu.current!;
+    const list = menu.current;
+    if (!list) return;
     const row = list.children[active] as HTMLElement | undefined;
     if (!row) list.scrollTop = 0;
     else if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
@@ -59,14 +76,31 @@ export function OptionList({ anchor, id, label, choices, value, active, choose, 
       list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
   }, [active]);
   return createPortal(
-    <div role="listbox" aria-label={label + " options"} id={id} className="agent-selector-options aw-option-list" ref={menu}>
+    <div
+      role="listbox"
+      aria-label={`${label} options`}
+      id={id}
+      className="agent-selector-options aw-option-list"
+      ref={menu}
+    >
       {choices.map((choice, index) => (
-        <button type="button" role="option" key={choice.id} id={id + "-" + index} tabIndex={-1}
-          aria-selected={choice.id === value} data-active={active === index} value={choice.id}
-          onMouseDown={e => e.preventDefault()} onClick={() => choose(index)}>
-          <span aria-hidden="true">{choice.id === value ? "✓" : ""}</span>{choice.name}
+        <button
+          type="button"
+          role="option"
+          key={choice.id}
+          id={`${id}-${index}`}
+          tabIndex={-1}
+          aria-selected={choice.id === value}
+          data-active={active === index}
+          value={choice.id}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => choose(index)}
+        >
+          <span aria-hidden="true">{choice.id === value ? "✓" : ""}</span>
+          {choice.name}
         </button>
       ))}
-    </div>, anchor.closest("dialog") ?? document.body
+    </div>,
+    anchor.closest("dialog") ?? document.body,
   );
 }

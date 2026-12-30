@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { AgentBackend } from "@agent-workbench/core";
+import { sanitizedChildEnv, type AgentBackend } from "@agent-workbench/core";
 import type { BackendStatus } from "@agent-workbench/protocol";
 
 export class GenericPtyBackend implements AgentBackend {
@@ -23,40 +23,53 @@ export class GenericPtyBackend implements AgentBackend {
     const command = process.env.AGENT_WORKBENCH_FALLBACK_COMMAND ?? "bash";
     const child = spawn(command, [], {
       cwd: input.worktreePath,
-      env: process.env,
+      env: sanitizedChildEnv(),
       stdio: ["pipe", "pipe", "pipe"],
     });
 
     this.processes.set(input.task.id, child);
 
+    let emitChain = Promise.resolve();
+    let emitError: unknown;
+    const queueEmit = (stream: "stdout" | "stderr", data: string) => {
+      emitChain = emitChain.then(() => input.emit({
+        type: "shell.output",
+        taskId: input.task.id,
+        stream,
+        data,
+        timestamp: new Date().toISOString(),
+      })).catch((error: unknown) => {
+        emitError ??= error;
+      });
+    };
+
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (data) => {
-      void input.emit({
-        type: "shell.output",
-        taskId: input.task.id,
-        stream: "stdout",
-        data,
-        timestamp: new Date().toISOString(),
-      });
+    child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE" && error.code !== "ERR_STREAM_DESTROYED") {
+        emitError ??= error;
+      }
     });
-    child.stderr.on("data", (data) => {
-      void input.emit({
-        type: "shell.output",
-        taskId: input.task.id,
-        stream: "stderr",
-        data,
-        timestamp: new Date().toISOString(),
-      });
-    });
+    child.stdout.on("data", (data) => queueEmit("stdout", data));
+    child.stderr.on("data", (data) => queueEmit("stderr", data));
 
     child.stdin.write(`${input.task.prompt}\n`);
     child.stdin.end();
 
-    await new Promise<void>((resolve, reject) => {
-      child.on("error", reject);
-      child.on("close", () => resolve());
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        child.on("error", reject);
+        child.on("close", () => resolve());
+      });
+      await emitChain;
+      if (emitError) {
+        throw emitError;
+      }
+    } finally {
+      if (this.processes.get(input.task.id) === child) {
+        this.processes.delete(input.task.id);
+      }
+    }
   }
 
   async stopTask(taskId: string): Promise<void> {

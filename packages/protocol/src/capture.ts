@@ -1,5 +1,6 @@
 import type { SkillBackendId } from "./skills.js";
 
+export const CAPTURE_FILE_LIMIT = 64 * 1024 * 1024;
 export const captureOptions = {
   limitGB: [1, 2, 5, 10, 20, 50],
   retentionDays: [0, 7, 15, 30, 90],
@@ -9,13 +10,24 @@ export const captureOptions = {
   seconds: [5, 10, 15, 30, 60, 120],
 } as const;
 
-export type CaptureSettings = { [K in keyof typeof captureOptions]: (typeof captureOptions)[K][number] } & { enabled: boolean };
+export type CaptureSettings = {
+  [K in keyof typeof captureOptions]: (typeof captureOptions)[K][number];
+} & { enabled: boolean };
 export const captureDefaults: CaptureSettings = {
-  limitGB: 5, retentionDays: 0, scale: 2, videoHeight: 1080, fps: 30, seconds: 30, enabled: true,
+  limitGB: 5,
+  retentionDays: 0,
+  scale: 2,
+  videoHeight: 1080,
+  fps: 30,
+  seconds: 30,
+  enabled: true,
 };
 export const captureKinds = ["screenshot", "recording", "comparison"] as const;
 export type CaptureKind = (typeof captureKinds)[number];
-export interface CaptureScope { backend: SkillBackendId | "local"; session: string }
+export interface CaptureScope {
+  backend: SkillBackendId | "local";
+  session: string;
+}
 export interface Capture extends CaptureScope {
   id: string;
   kind: CaptureKind;
@@ -41,5 +53,13 @@ export interface CaptureSkill {
   backend: SkillBackendId;
   state: "installed" | "custom" | "missing" | "disabled" | "unavailable" | "outdated";
 }
-export interface CaptureFilter { kind?: CaptureKind; before?: number; sort?: "size" | "date" }
-export interface CaptureCleanup { count: number; bytes: number; revision: string }
+export interface CaptureFilter {
+  kind?: CaptureKind;
+  before?: number;
+  sort?: "size" | "date";
+}
+export interface CaptureCleanup {
+  count: number;
+  bytes: number;
+  revision: string;
+}
