@@ -309,6 +309,8 @@ aw-answer-check.*/
 aw-answer-check-*/
 aw-lines-upgrade-*/
 aw-native-smoke-*/
+# Approval test profiles, mock session state and command logs when TMPDIR is in the checkout.
+aw-voice-smoke-*/
 /*.ansi
 aw-answer-lines*.png
 *.png-*.png

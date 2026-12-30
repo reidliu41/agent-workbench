@@ -401,7 +401,11 @@ Keep a Workbench tab visible. Both modes use the actions offered by the live Cod
 
 Press **Enter** to approve once while the matching Codex session is active and its terminal or the page background has focus. Hovering over another button does not select it. If you have started typing or navigating in Codex, the CLI handles Enter. You can also click the command text to focus a popup from another session, then press **Enter**. Use **Tab** to focus a specific button before pressing **Enter** to activate it.
 
-**Auto Yes** starts off. On an eligible request, choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. Selecting one clears the other. The choice applies to the current request and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. To stop, uncheck the option or use **••• → Turn off Auto Yes** on the session marked **Auto Yes**. Reloading the page also clears the choice.
+Open **Status → Approve** in a Codex session to set alerts or choose how to handle a request in advance. A pending request shows the same choices as its popup. Under **Next request**, **Yes** approves once if the command is eligible. A blocked command also consumes this choice. **Yes, remember** asks you to review the actual rule in the next popup. Only your explicit confirmation saves it.
+
+**Auto Yes** starts off. Choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. The choice applies to the current and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. Only one preset can be active. Select it again, use **••• → Turn off Auto Yes**, or reload the page to clear it.
+
+**Manual** replaces the sidebar badge when a command needs your decision. While the approval connection stays open, the badge also covers queued requests and remains after **Skip** or timeout until Codex resolves the request. Older session hosts show it only while the popup is open. Your ongoing Auto Yes setting resumes for eligible commands.
 
 The gateway checks the whole command for deletion commands such as `rm`, Git commits and pushes, and curl POST or upload options, including implicit POSTs such as `curl -d`. A match requires manual approval. Quoted text can also trigger a match. **Other commands can run automatically and can change files or send data.** The filter cannot see inside scripts, aliases or local configuration. It applies only to Workbench's automatic choices and does not change the CLI's own permissions.
 
@@ -564,7 +568,9 @@ After building the package and preparing the browser, run `npm run smoke:capture
 <details>
 <summary>CLI shortcuts, terminal links and independent zoom</summary>
 
-With an empty **Agent CLI** prompt, click **Status** to inspect the session. Codex supports this during a running turn, including while you read earlier messages. For other CLIs, wait for the current turn to finish. The button stays highlighted while the status view is open. Click it again or press **Esc** to close it. Fullscreen Codex normally keeps your reading position. If a history overlay obscures the prompt, a Find result is active or the terminal has local scrollback, Workbench returns to the live prompt and checks it before sending the command.
+Hover over **Status** on desktop or tap it on a phone. Choose **Token Usage** to open the native `/status` view with an empty **Agent CLI** prompt. Available usage details depend on the CLI. The same menu offers **Reconnect**, **Stop** and **Resume** after the CLI exits.
+
+Codex supports **Token Usage** during a running turn, including while you read earlier messages. For other CLIs, wait for the current turn to finish. The **Status** button stays highlighted while the status view is open. Choose **Token Usage** again or press **Esc** to close it. Fullscreen Codex normally keeps your reading position. If a history overlay obscures the prompt, a Find result is active or the terminal has local scrollback, Workbench returns to the live prompt and checks it before sending the command.
 
 Click **Model** to see the choices in the current CLI. **Current** marks the active model when the CLI identifies it. Clicking **Model** again acts like **Esc**. If the CLI displays an unrecognized menu or asks for additional confirmation, continue in the terminal.
 

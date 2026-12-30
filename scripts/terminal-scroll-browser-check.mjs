@@ -205,7 +205,10 @@ try {
 
     phase = "reconnect, resize and zoom";
     const connections = await page.evaluate(() => window.__scrollConnections);
-    await reset(); await page.evaluate(() => [...document.querySelectorAll('.native-agent-controls button')].find((button) => button.textContent === "Reconnect").click());
+    await reset();
+    await page.hover(".agent-shortcuts .view-trigger");
+    await page.waitForSelector(".session-control-menu");
+    await page.evaluate(() => [...document.querySelectorAll('.session-control-menu > button')].find((button) => button.textContent === "Reconnect").click());
     await page.waitForFunction((previous) => window.__scrollConnections > previous, {}, connections);
     await page.waitForFunction(() => document.querySelector('.native-agent-controls .terminal-status')?.textContent === "running");
     await page.waitForFunction(() => document.querySelector('.native-session-output .xterm-rows')?.textContent.includes("SCROLL_OFFSET=6000"));

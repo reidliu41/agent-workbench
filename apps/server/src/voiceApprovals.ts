@@ -23,6 +23,11 @@ interface Pending {
   armed?: boolean;
   elapsed?: boolean;
 }
+// A skipped or expired popup leaves the native RPC open. Keep only the
+// identifiers needed to clear its badge, never a command or an actionable ticket.
+type ManualRequest = Pick<Pending, "owner" | "source" | "request" | "turn" | "item"> & {
+  prompt: Pick<Pending["prompt"], "thread" | "mode">;
+};
 
 function validPrefix(value: unknown): value is string[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 1024 &&
@@ -69,18 +74,19 @@ function decisionFor(action: VoiceAction, options: ApprovalOptions) {
 // A ticket only refers to a live RPC on its original private connection.
 // With no listener, nothing is stored and no requests are replayed on enable.
 export class VoiceApprovals {
-  private readonly listeners = new Map<WebSocket, VoicePreferences>();
+  private readonly listeners = new Map<WebSocket, VoicePreferences & { watchManual: boolean }>();
   private readonly queue: Pending[] = [];
+  private readonly manual = new Set<ManualRequest>();
   private timer?: NodeJS.Timeout;
   private deadline = 0;
 
   get enabled(): boolean { return this.listeners.size > 0; }
-  get pending(): boolean { return this.queue.length > 0; }
+  get pending(): boolean { return this.queue.length > 0 || this.manual.size > 0; }
 
   connect(socket: WebSocket): void {
     socket.on("close", () => {
       this.listeners.delete(socket);
-      this.remove(p => p.owner === socket);
+      this.resolve(p => p.owner === socket);
     });
     socket.on("message", raw => {
       let action: VoiceAction;
@@ -88,8 +94,8 @@ export class VoiceApprovals {
       if (action?.type === "subscribe") {
         const prefs = parseVoicePreferences(action.modes ?? action.preferences);
         if (!prefs) return;
-        this.listeners.set(socket, prefs);
-        this.remove(p => p.owner === socket && approvalMode(prefs, p.prompt.thread) !== p.prompt.mode);
+        this.listeners.set(socket, { ...prefs, watchManual: action.watchManual === true });
+        this.resolve(p => p.owner === socket && approvalMode(prefs, p.prompt.thread) !== p.prompt.mode);
         this.send(socket, { type: "ready" });
         return;
       }
@@ -124,7 +130,7 @@ export class VoiceApprovals {
       if (current.source.readyState === current.source.OPEN && socket.readyState === socket.OPEN) {
         current.source.send(JSON.stringify({ id: current.request, result: { decision } }));
       }
-      this.remove(p => p === current);
+      this.answered(current.source, current.request);
     });
   }
 
@@ -157,7 +163,12 @@ export class VoiceApprovals {
       };
       // Reserve the full window for every request ahead of this one.
       const expires = performance.now() + (this.queue.length + 1) * (ANNOUNCEMENT_TIMEOUT_MS + VOICE_WINDOW_MS + CONFIRM_TIMEOUT_MS);
-      this.queue.push({ prompt, owner, source, request, turn: params.turnId, item: params.itemId, expires });
+      const ref = { owner, source, request, turn: params.turnId, item: params.itemId };
+      if (!prompt.supportsAutoYes && this.listeners.get(owner)?.watchManual && this.manual.size < 64) {
+        this.manual.add({ ...ref, prompt: { thread, mode } });
+        this.notifyManual(owner);
+      }
+      this.queue.push({ ...ref, prompt, expires });
       if (this.queue.length === 1) this.next();
       return;
     }
@@ -170,16 +181,35 @@ export class VoiceApprovals {
   }
 
   answered(source: WebSocket, id: RequestId): void {
-    this.remove(p => p.source === source && p.request === id);
+    this.resolve(p => p.source === source && p.request === id);
   }
 
   completed(source: WebSocket, thread: string, turn?: string, item?: string): void {
-    this.remove(p => p.source === source && p.prompt.thread === thread &&
+    this.resolve(p => p.source === source && p.prompt.thread === thread &&
       (!turn || p.turn === turn) && (!item || p.item === item));
   }
 
   disconnect(source: WebSocket): void {
-    this.remove(p => p.source === source);
+    this.resolve(p => p.source === source);
+  }
+
+  private notifyManual(owner: WebSocket) {
+    const threads = new Set<string>();
+    for (const entry of this.manual) if (entry.owner === owner) threads.add(entry.prompt.thread);
+    this.send(owner, { type: "manual", threads: [...threads] });
+  }
+
+  private resolve(matches: (p: ManualRequest) => boolean) {
+    if (this.manual.size) {
+      const changed = new Set<WebSocket>();
+      for (const entry of this.manual) {
+        if (!matches(entry)) continue;
+        this.manual.delete(entry);
+        changed.add(entry.owner);
+      }
+      for (const owner of changed) this.notifyManual(owner);
+    }
+    this.remove(matches);
   }
 
   private remove(matches: (p: Pending) => boolean): void {

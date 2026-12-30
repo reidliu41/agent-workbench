@@ -38,7 +38,9 @@ Keep the tunnel open and use the private loopback URL printed on the host. Check
 
 **Codex approvals** apply to eligible live command requests from a compatible shared daemon. Popup only is the default. Yes accepts once. A remembered rule can cover future commands. Skip leaves the native decision pending. Turning off AW alerts does not approve the request.
 
-**Auto Yes** starts disabled. The choice is scoped to a session in a visible browser tab. It can select the single-use approval immediately or after three minutes. AW filters certain deletion commands, Git commits and pushes, and curl submissions. The text filter cannot determine all effects of a command or inspect the behavior of scripts. Other commands can still modify files or send data. Keep manual decisions for untrusted work.
+**Auto Yes** starts disabled. The choice is scoped to a session in a visible browser tab. It can select the single-use approval immediately or after three minutes. The **Next request → Yes** preset uses the same checks once and expires even if the command is blocked. Presetting **Yes, remember** requires explicit confirmation of the rule offered by Codex. AW filters certain deletion commands, Git commits and pushes, and curl submissions. The text filter cannot determine all effects of a command or inspect the behavior of scripts. Other commands can still modify files or send data. Keep manual decisions for untrusted work.
+
+For blocked requests the session host keeps a bounded set of identifiers in memory so the owning browser can show **Manual** until the native request is resolved. After a popup expires or is skipped, the badge carries no command text or authority to act on that request.
 
 **Voice Approval** requires a secure browser context, microphone permission and supported local English speech capabilities. Ambient or recorded speech could trigger approval. Use Popup only when other people or audio sources are nearby. See [MDN microphone access requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
 

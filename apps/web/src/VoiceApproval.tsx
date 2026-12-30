@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { VOICE_WINDOW_MS, approvalMode, parseVoicePreferences, voiceWindowMs, type ApprovalMode, type AutoYes, type NativeCliSession, type VoicePreferences } from "@agent-workbench/protocol";
+import { VOICE_WINDOW_MS, approvalMode, parseVoicePreferences, voiceWindowMs, type ApprovalChoice, type ApprovalMode, type AutoYes, type NativeCliSession, type VoicePreferences, type VoicePrompt } from "@agent-workbench/protocol";
 import type { GatewayFeatures } from "./useGatewayFeatures";
 import "./voiceApproval.css";
 
@@ -20,27 +20,49 @@ function read(): VoicePreferences {
 type AlertMode = Exclude<ApprovalMode, "off">;
 const modes = ["popup", "voice"] as const;
 const labels = { popup: "Popup only", voice: "Voice Approval" };
+export type ApprovalPlan = AutoYes | "once" | "remember";
+export interface ApprovalTicket {
+  prompt: VoicePrompt;
+  choose: (choice?: ApprovalChoice) => void;
+}
 interface Controls {
   prefs: VoicePreferences;
-  automatic: ReadonlyMap<string, AutoYes>;
-  setAutomatic: (id: string, mode?: AutoYes) => void;
+  automatic: ReadonlyMap<string, ApprovalPlan>;
+  setAutomatic: (id: string, mode?: ApprovalPlan) => void;
   busy: boolean;
   toggle: (mode: AlertMode, id?: string) => void;
   stop: () => void;
 }
 
-const ApprovalThread = createContext<string | undefined>(undefined);
-export const useApprovalThread = () => useContext(ApprovalThread);
+const ManualThreads = createContext<ReadonlySet<string>>(new Set());
+const LiveApproval = createContext<ApprovalTicket | undefined>(undefined);
+export const useApprovalThread = () => useContext(LiveApproval)?.prompt.thread;
 const Voice = createContext<Controls | undefined>(undefined);
+
+export function useSessionApprovals(thread: string) {
+  const voice = useContext(Voice);
+  const ticket = useContext(LiveApproval);
+  const waiting = useContext(ManualThreads).has(thread);
+  return { voice, waiting, live: ticket?.prompt.thread === thread ? ticket : undefined };
+}
 
 export function VoiceProvider({ token, sessions, children }: {
   token: string; sessions: NativeCliSession[]; children: React.ReactNode;
 }) {
-  const [thread, setThread] = useState<string>();
+  const [ticket, setTicket] = useState<ApprovalTicket>();
+  const [manual, setManual] = useState<string[]>();
+  // Older gateways only report the foreground request.
+  const blocked = ticket && !ticket.prompt.supportsAutoYes && !manual?.includes(ticket.prompt.thread)
+    ? ticket.prompt.thread : undefined;
+  const manualThreads = useMemo(() => {
+    const threads = new Set(manual);
+    if (blocked) threads.add(blocked);
+    return threads;
+  }, [manual, blocked]);
   const [prefs, setPrefs] = useState(read);
   // Automatic approvals have no global default and never enter browser storage.
-  const [automatic, update] = useState(new Map<string, AutoYes>());
-  const setAutomatic = useCallback((id: string, mode?: AutoYes) => {
+  const [automatic, update] = useState(new Map<string, ApprovalPlan>());
+  const setAutomatic = useCallback((id: string, mode?: ApprovalPlan) => {
     update(previous => {
       if (previous.get(id) === mode) return previous;
       const next = new Map(previous);
@@ -115,9 +137,13 @@ export function VoiceProvider({ token, sessions, children }: {
   const controls = useMemo(() => ({ prefs, busy, toggle, automatic, setAutomatic, stop: () => save(off) }),
     [prefs, busy, toggle, save, automatic, setAutomatic]);
   return <Voice.Provider value={controls}>
-    <ApprovalThread.Provider value={thread}>{children}</ApprovalThread.Provider>
+    <LiveApproval.Provider value={ticket}>
+      <ManualThreads.Provider value={manualThreads}>
+        {children}
+      </ManualThreads.Provider>
+    </LiveApproval.Provider>
     {enabled(prefs) && <React.Suspense fallback={null}>
-      <Listener onThread={setThread} prefs={prefs} token={token} sessions={sessions} warn={setIssue} automatic={automatic} setAutomatic={setAutomatic} />
+      <Listener onTicket={setTicket} onManual={setManual} prefs={prefs} token={token} sessions={sessions} warn={setIssue} automatic={automatic} setAutomatic={setAutomatic} />
     </React.Suspense>}
     {(issue || busy) && <div role="status" className="voice-toast">
       {issue || "Checking local English speech and microphone access…"}
@@ -138,12 +164,23 @@ function PopupIcon() {
   </svg>;
 }
 
+export const planLabels = {
+  once: "Approve the next request once if eligible",
+  remember: "Review the next command rule before saving it",
+  timeout: "Auto Yes after 3 minutes",
+  immediate: "Auto Yes immediately",
+};
+
 export function VoiceIndicator({ session }: { session: NativeCliSession }) {
   const voice = useContext(Voice);
+  const manual = useContext(ManualThreads).has(session.id);
   if (!supportsVoice(session) || !voice) return null;
   const mode = voice.automatic.get(session.id);
   return <>
-    {mode && <span className="auto-yes-indicator" title={mode === "timeout" ? "Auto Yes after 3 minutes" : "Auto Yes immediately"}>Auto Yes</span>}
+    {manual ? <span className="auto-yes-indicator manual" title="Manual approval required. Auto Yes cannot approve this command.">Manual</span>
+      : mode && <span className="auto-yes-indicator" title={planLabels[mode]}>
+        {mode === "once" ? "Yes once" : mode === "remember" ? "Review rule" : "Auto Yes"}
+      </span>}
     {approvalMode(voice.prefs, session.id) === "voice" &&
       <span className="voice-mic" title="Voice Approval enabled" aria-label="Voice Approval enabled" role="img"><Mic /></span>}
   </>;
@@ -153,21 +190,28 @@ function supportsVoice(session: NativeCliSession) {
   return session.backendId === "codex" && (session.customization?.launch?.network ?? "auto") === "auto";
 }
 
-export function VoiceMenuItem({ session, close }: { session: NativeCliSession; close: () => void }) {
+export function ApprovalModes({ thread, supported = true, close }: { thread: string; supported?: boolean; close?: () => void }) {
   const voice = useContext(Voice);
-  if (!voice || session.backendId !== "codex") return null;
-  const supported = supportsVoice(session);
-  const current = supported ? approvalMode(voice.prefs, session.id) : "off";
-  return <>{modes.map(mode => <button key={mode} type="button" role="menuitemcheckbox" aria-checked={current === mode}
+  if (!voice) return null;
+  const current = supported ? approvalMode(voice.prefs, thread) : "off";
+  return <>{modes.map(mode => <button key={mode} type="button" role={close ? "menuitemcheckbox" : "switch"} aria-checked={current === mode}
     disabled={voice.busy || !supported}
     title={!supported ? "Approval alerts require Codex Auto with a shared daemon." : mode === "popup"
       ? "Show command approvals without speech or a microphone." : "A nearby Yes can approve the current command once. Requires local English speech."}
-    onClick={() => { voice.toggle(mode, session.id); close(); }}>
+    onClick={() => { voice.toggle(mode, thread); close?.(); }}>
     {mode === "popup" ? <PopupIcon /> : <Mic />}{labels[mode]}<span className="voice-track" />
   </button>)}
+  </>;
+}
+
+export function VoiceMenuItem({ session, close }: { session: NativeCliSession; close: () => void }) {
+  const voice = useContext(Voice);
+  if (!voice || session.backendId !== "codex") return null;
+  return <>
+    <ApprovalModes thread={session.id} supported={supportsVoice(session)} close={close} />
     {voice.automatic.has(session.id) && <button type="button" role="menuitem"
       onClick={() => { voice.setAutomatic(session.id); close(); }}>
-      <PopupIcon />Turn off Auto Yes
+      <PopupIcon />{voice.automatic.get(session.id) === "remember" ? "Cancel rule review" : "Turn off Auto Yes"}
     </button>}
   </>;
 }

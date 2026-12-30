@@ -4,6 +4,8 @@ import {
   approvalMode, voiceWindowMs, type ApprovalChoice, type AutoYes, type NativeCliSession, type VoiceAction,
   type VoiceEvent, type VoicePreferences, type VoicePrompt,
 } from "@agent-workbench/protocol";
+import { ApprovalButtons } from "./ApprovalControls";
+import type { ApprovalPlan, ApprovalTicket } from "./VoiceApproval";
 import type { askOnce } from "./voiceSpeech";
 
 function VoiceCountdown({ until }: { until: number }) {
@@ -23,36 +25,13 @@ function VoiceCountdown({ until }: { until: number }) {
   return <b role="timer">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")} left</b>;
 }
 
-function prefixLabel(prefix: string[]) {
-  return prefix.map(arg => /^[A-Za-z0-9_./:@%+=,-]+$/.test(arg) ? arg : "'" + arg.replaceAll("'", "'\\''") + "'").join(" ");
-}
-
-function ApprovalButtons({ options, choose }: { options: NonNullable<VoicePrompt["options"]>; choose: (choice: ApprovalChoice) => void }) {
-  const { remember, no } = options;
-  return <div className="approval-buttons">
-    <button type="button" title="Approve once (Enter)" aria-keyshortcuts="Enter" onClick={event => { if (event.detail <= 1) choose("once"); }}>
-      Yes
-    </button>
-    {remember && <button type="button" className="secondary"
-      title={remember.kind === "prefix" ? "Approve and don’t ask again for commands that start with " + prefixLabel(remember.prefix)
-        : "Approve this command for the rest of this session"}
-      onClick={event => { if (event.detail <= 1) choose("remember"); }}>
-      {remember.kind === "session" ? "Yes, this session" : "Yes, remember"}
-    </button>}
-    {no && <button type="button" className="danger"
-      title={no === "cancel" ? "Reject and interrupt the turn" : "Reject and continue without running it"}
-      onClick={event => { if (event.detail <= 1) choose("no"); }}>
-      No
-    </button>}
-  </div>;
-}
-
-export default function VoiceListener({ onThread, token, prefs, sessions, warn, automatic, setAutomatic }: {
-  onThread: (id?: string) => void;
+export default function VoiceListener({ onTicket, onManual, token, prefs, sessions, warn, automatic, setAutomatic }: {
+  onTicket: (ticket?: ApprovalTicket) => void;
+  onManual: (threads?: string[]) => void;
   token: string; prefs: VoicePreferences; sessions: NativeCliSession[]; warn: (message: string) => void;
-  automatic: ReadonlyMap<string, AutoYes>; setAutomatic: (id: string, mode?: AutoYes) => void;
+  automatic: ReadonlyMap<string, ApprovalPlan>; setAutomatic: (id: string, mode?: ApprovalPlan) => void;
 }) {
-  const [current, show] = useState<{ prompt: VoicePrompt; name: string; until?: number; silent?: boolean }>();
+  const [current, show] = useState<{ prompt: VoicePrompt; name: string; until?: number; silent?: boolean; review?: boolean }>();
   const cardRef = useRef<HTMLElement>(null);
   const controls = useRef<{ sync: () => void; syncAuto: () => void; choose: (id: string, choice?: ApprovalChoice) => void;
     toggle: (prompt: VoicePrompt, mode: AutoYes) => void } | undefined>(undefined);
@@ -115,7 +94,7 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
         all: modes.all === "voice",
         overrides: Object.fromEntries(Object.entries(modes.overrides).map(([id, mode]) => [id, mode === "voice"])),
       };
-      send({ type: "subscribe", preferences, modes });
+      send({ type: "subscribe", preferences, modes, watchManual: true });
     }
     async function begin(prompt: VoicePrompt) {
       if (active || document.hidden || approvalMode(latest.current.prefs, prompt.thread) !== (prompt.mode ?? "voice")) {
@@ -125,6 +104,19 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
       const session = latest.current.sessions.find(s => s.backendId === "codex" && s.id === prompt.thread);
       const name = session?.displayName || prompt.thread.slice(-8);
       active = prompt;
+      const plan = latest.current.automatic.get(prompt.thread);
+      if (plan === "once" || plan === "remember") {
+        // Consume the next request even when it is manual-only. A queued
+        // request can arrive before React commits the new preferences.
+        const remaining = new Map(latest.current.automatic);
+        remaining.delete(prompt.thread);
+        latest.current.automatic = remaining;
+        setAutomatic(prompt.thread);
+        if (plan === "once" && prompt.supportsAutoYes && prompt.mode) {
+          send({ type: "autoYes", id: prompt.id, thread: prompt.thread, when: "immediate" });
+          return reset();
+        }
+      }
       syncAuto();
       if (active !== prompt) return;
       const duration = voiceWindowMs(prompt.windowMs);
@@ -136,11 +128,11 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
         expiry = window.setTimeout(() => finish(prompt.id), 5000);
       }
       function popup() {
-        show({ prompt, name, until: performance.now() + duration, silent: true });
+        show({ prompt, name, until: performance.now() + duration, silent: true, review: plan === "remember" });
         send({ type: "displayed", id: prompt.id });
         expiry = window.setTimeout(expired, duration);
       }
-      if (prompt.mode === "popup") return popup();
+      if (prompt.mode === "popup" || (plan === "remember" && prompt.options)) return popup();
       // Stop local lesson narration before the approval microphone can open.
       window.dispatchEvent(new Event("aw:voice-approval"));
       show({ prompt, name });
@@ -169,6 +161,7 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
     }
     let connecting: AbortController | undefined;
     function disconnected(unauthorized: boolean) {
+      onManual(undefined);
       reset();
       for (const id of latest.current.automatic.keys()) setAutomatic(id);
       if (!document.hidden && !attempt) warn("Approval alerts disconnected. Review requests in Codex until the gateway reconnects.");
@@ -191,6 +184,7 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
         let message: VoiceEvent;
         try { message = JSON.parse(event.data); } catch { return; }
         if (message.type === "ready") attempt = 0;
+        if (message.type === "manual") onManual(message.threads);
         if (message.type === "prompt") begin(message.prompt);
         if (message.type === "elapsed" && armed && active?.id === message.id && active.thread === message.thread) {
           autoYes(active, "timeout");
@@ -204,6 +198,7 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
       };
     }
     function closeSocket() {
+      onManual(undefined);
       clearTimeout(retry);
       connecting?.abort();
       connecting = undefined;
@@ -235,12 +230,14 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
       window.removeEventListener("pageshow", visibility);
       leave();
     };
-  }, [token, warn, setAutomatic]);
+  }, [token, warn, setAutomatic, onManual]);
 
   useLayoutEffect(() => {
-    onThread(current?.prompt.thread);
-    return () => onThread(undefined);
-  }, [current?.prompt.thread, onThread]);
+    const prompt = current?.prompt;
+    if (!prompt) return;
+    onTicket({ prompt, choose: choice => controls.current?.choose(prompt.id, choice) });
+    return () => onTicket(undefined);
+  }, [current?.prompt, onTicket]);
 
   const ticket = current?.prompt;
   useLayoutEffect(() => {
@@ -298,7 +295,7 @@ export default function VoiceListener({ onThread, token, prefs, sessions, warn, 
       {prompt.reason && <p>{prompt.reason}</p>}
       <pre dir="ltr">{prompt.command}</pre>
     </div>
-    {prompt.options && <ApprovalButtons options={prompt.options} choose={choose} />}
+    {prompt.options && <ApprovalButtons options={prompt.options} choose={choose} review={current.review} />}
     {prompt.options && <div className="approval-auto" role="group" aria-label="Auto Yes for this session">
       <div>
         <b>Auto Yes · This session</b>

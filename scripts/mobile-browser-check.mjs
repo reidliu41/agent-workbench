@@ -584,7 +584,12 @@ try {
     await fits(".mobile-tools");
   }
   keys.length = 0;
-  await phone.tap(".agent-shortcuts button");
+  await phone.tap(".agent-shortcuts .view-trigger");
+  await fits(".session-control-menu");
+  await phone.tap(".approve-toggle");
+  await fits(".session-approvals");
+  assert.deepEqual(keys, [], "opening the menu must not type in the terminal");
+  await phone.tap(".session-control-menu > button:first-child");
   await visible(phone, ".agent-shortcut-notice");
   assert(await phone.$eval(".agent-shortcut-notice", el => {
     const notice = el.getBoundingClientRect();

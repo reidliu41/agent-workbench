@@ -46,6 +46,33 @@
   flex: none; border: 1px solid #8c724a; border-radius: 5px; color: #ffd796;
   background: #332b20; padding: 1px 4px; font-size: 11px; font-weight: 600;
 }
+.auto-yes-indicator.manual { color: #ffc8b9; background: #472824; border-color: #c77e6a; }
+.approval-rule {
+  margin-top: 8px; color: var(--aw-mint); font-size: 13px; overflow: auto; max-height: 16dvh;
+}
+.approval-rule code { display: block; color: var(--aw-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-buttons[data-review] button.secondary { border-color: var(--aw-accent); color: var(--aw-accent); }
+.session-approvals { padding: 0 4px 2px; font-size: 13px; }
+.session-approvals b { display: block; color: var(--aw-secondary); padding: 10px 2px 6px; }
+.session-approvals small { display: block; color: var(--aw-muted); margin: 6px 2px; font-size: 12px; line-height: 1.4; }
+.session-approvals button[type=button] { font-size: 13px; padding: 7px 4px; }
+.session-approvals button[role=switch] { font-weight: 600; min-height: 34px; }
+.session-approvals small + button { border-top: 1px solid var(--aw-divider); border-radius: 0; }
+.approval-pair, .approval-current > div:first-child { display: flex; gap: 5px; align-items: center; }
+.session-approvals .approval-pair button, .session-approvals .approval-current .approval-buttons button {
+  min-height: 33px; border-color: var(--aw-border); background: var(--aw-control);
+  padding: 5px; white-space: nowrap; justify-content: center; gap: 0; font-size: 12px;
+}
+.session-approvals .approval-pair button[aria-pressed=true] { color: var(--aw-accent); border-color: var(--aw-accent); }
+.session-approvals .approval-pair button[aria-pressed=true]::after { content: none; }
+.approval-current > div:first-child button { width: auto; margin-left: auto; color: var(--aw-secondary); }
+.approval-current pre {
+  margin: 0; padding: 6px; background: var(--aw-background); border-radius: 5px; white-space: pre-wrap;
+  max-height: 75px; overflow: auto; overflow-wrap: anywhere; font-size: 12px;
+}
+.approval-current .approval-buttons { gap: 4px; margin-top: 5px; }
+.approval-current .approval-buttons button:first-child { color: var(--aw-accent); }
+.approval-current .approval-buttons button.danger { color: #ffb8ab; }
 .approval-auto { flex: none; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--aw-divider); font-size: 13px; }
 .approval-auto > div, .approval-auto label { display: flex; align-items: center; gap: 6px; }
 .approval-auto > div { flex-wrap: wrap; gap: 2px 14px; }

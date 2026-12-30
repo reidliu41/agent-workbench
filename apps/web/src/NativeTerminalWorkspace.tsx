@@ -5,6 +5,8 @@ import { rememberShell } from "./shellFocus";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
 import { StudyMenu, type StudyView } from "./StudyMenu";
+import { ToolbarMenu } from "./ViewMenu";
+import { ApproveMenu } from "./ApprovalControls";
 import { CaptureButton } from "./CaptureButton";
 import type { GatewayFeatures } from "./useGatewayFeatures";
 import { SessionSummary } from "./SessionSummary";
@@ -117,9 +119,10 @@ function ModelPicker({ backend, menu, disabled, run, close }: {
   </div>;
 }
 
-function AgentShortcuts({ backend, disabled, run, menu, container }: {
+function AgentShortcuts({ backend, disabled, run, menu, container, status, reconnect, stop, children }: {
   backend: string; disabled: boolean; run: (command: MenuAction) => Promise<string | undefined> | undefined;
   menu?: AgentMenu; container: React.RefObject<HTMLDivElement | null>;
+  status: string; reconnect: () => void; stop: () => void; children: (done: () => void) => React.ReactNode;
 }) {
   const [pending, setPending] = useState<MenuAction>();
   const [notice, setNotice] = useState<string>();
@@ -181,8 +184,10 @@ function AgentShortcuts({ backend, disabled, run, menu, container }: {
     const timer = window.setTimeout(() => setNotice(undefined), 3200);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  const commands = agentCommands(backend);
-  if (!commands.length) return null;
+  const [statusCommand, modelCommand] = agentCommands(backend);
+  const showingStatus = menu?.kind === "status";
+  const showingModel = !!menu && !showingStatus;
+  const keepOpen = preview && showingModel;
   async function act(action: MenuAction) {
     setNotice(undefined);
     setPending(action);
@@ -193,37 +198,52 @@ function AgentShortcuts({ backend, disabled, run, menu, container }: {
     finally { setPending(undefined); }
   }
   return <div className="agent-shortcuts" role="group" aria-label="CLI shortcuts">
-    {commands.map(command => {
-      const status = command === "/status";
-      const active = !!menu && (menu.kind === "status") === status;
-      const keepOpen = !status && preview && active;
-      return <button className="secondary compact-button" type="button" key={command} ref={status ? undefined : trigger}
-        disabled={disabled || !!pending} aria-busy={pending === command} aria-pressed={active}
-        onPointerEnter={event => {
-          if (mobile || status || !supportsModelPreview(backend) || event.pointerType !== "mouse" || event.buttons || disabled || pending || menu) return;
-          cancelOpen();
-          openTimer.current = window.setTimeout(() => {
-            setPreview("inside");
-            void act("preview-models");
-          }, 320);
-        }}
-        onPointerLeave={cancelOpen}
-        title={keepOpen ? "Click to keep open" : active ? "Back or close (Esc)" : `${status ? "View status" : "Switch model"} (${command})`}
-        onMouseDown={event => event.preventDefault()} onClick={() => {
-          cancelOpen();
-          setPreview(undefined);
-          if (keepOpen) return;
-          void act(command);
-        }}>
-        {!mobile && <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-          {status ? <><circle cx="10" cy="10" r="7.5" /><path d="M10 9v5m0-8v.2" /></> : <path d="m10 2 8 4.5-8 4.5-8-4.5L10 2Zm-8 8 8 4.5 8-4.5M2 13.5l8 4.5 8-4.5" />}
-        </svg>}
-        {status ? "Status" : "Model"}
-      </button>;
-    })}
-    {menu && menu.kind !== "status" && menu.selected >= 0 && container.current?.parentElement && createPortal(
+    <ToolbarMenu label="Status" groupLabel="Session controls" active={showingStatus ? "usage" : undefined}
+      align="start" className="session-control-menu">
+      {done => <>
+        {statusCommand && <button type="button" aria-label="Token Usage" disabled={disabled || !!pending} aria-pressed={showingStatus}
+          title={showingStatus ? "Close status (Esc)" : "View CLI status and usage (/status)"}
+          onClick={() => { done(); cancelOpen(); setPreview(undefined); void act(statusCommand); }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19a10 10 0 1 1 16 0H4ZM12 14l4-5M5 12h1m6-6v1m6 5h1" /></svg>
+          Token Usage
+        </button>}
+        <button type="button" onClick={() => { done(); reconnect(); }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" /></svg>
+          {status === "exited" ? "Resume" : "Reconnect"}
+        </button>
+        <button type="button" className="session-stop" disabled={status !== "running"} onClick={() => { done(); stop(); }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" /></svg>
+          Stop
+        </button>
+        {children(done)}
+      </>}
+    </ToolbarMenu>
+    {modelCommand && <button className="secondary compact-button" type="button" ref={trigger}
+      disabled={disabled || !!pending} aria-busy={pending === modelCommand} aria-pressed={showingModel}
+      onPointerEnter={event => {
+        if (mobile || !supportsModelPreview(backend) || event.pointerType !== "mouse" || event.buttons || disabled || pending || menu) return;
+        cancelOpen();
+        openTimer.current = window.setTimeout(() => {
+          setPreview("inside");
+          void act("preview-models");
+        }, 320);
+      }}
+      onPointerLeave={cancelOpen}
+      title={keepOpen ? "Click to keep open" : showingModel ? "Back or close (Esc)" : `Switch model (${modelCommand})`}
+      onMouseDown={event => event.preventDefault()} onClick={() => {
+        cancelOpen();
+        setPreview(undefined);
+        if (keepOpen) return;
+        void act(modelCommand);
+      }}>
+      {!mobile && <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m10 2 8 4.5-8 4.5-8-4.5L10 2Zm-8 8 8 4.5 8-4.5M2 13.5l8 4.5 8-4.5" />
+      </svg>}
+      Model
+    </button>}
+    {modelCommand && menu && menu.kind !== "status" && menu.selected >= 0 && container.current?.parentElement && createPortal(
       <ModelPicker backend={backend} menu={menu} disabled={disabled || !!pending} run={act}
-        close={() => act(commands[1]!)} />, container.current.parentElement)}
+        close={() => act(modelCommand)} />, container.current.parentElement)}
     {notice && <span className="agent-shortcut-notice" role="status">{notice}</span>}
   </div>;
 }
@@ -391,8 +411,12 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
             Agent CLI
           </button>
           <AgentShortcuts key={task.id} backend={task.backendId} disabled={status !== "running" || selectingCommands}
-            menu={agentMenu} container={containerRef}
-            run={command => connectionRef.current?.runCommand(command)} />
+            menu={agentMenu} container={containerRef} status={status}
+            reconnect={() => connectionRef.current?.reconnect()} stop={() => connectionRef.current?.stop()}
+            run={command => connectionRef.current?.runCommand(command)}>
+            {done => task.backendId === "codex" && task.agentSessionId && <ApproveMenu thread={task.agentSessionId} done={done}
+              network={network} features={features} />}
+          </AgentShortcuts>
           <div className="native-agent-controls">
             <TerminalInputTrace read={() => connectionRef.current?.readInputTrace()} />
             {supportsSkills && features.capture === 1 && <CaptureButton task={task} token={token}
@@ -408,9 +432,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
               if (!connectionRef.current) throw new Error("The terminal is not connected yet.");
               connectionRef.current.insertPrompt(content, submit);
             }} />
-            {!mobile && <span className={`terminal-status ${status}`}>{status}</span>}
-            <button className="secondary compact-button" onClick={() => connectionRef.current?.reconnect()} type="button">{status === "exited" ? "Resume" : "Reconnect"}</button>
-            <button className="danger compact-button" disabled={status !== "running"} onClick={() => connectionRef.current?.stop()} type="button">Stop</button>
+            {!mobile && <span role="status" className={`terminal-status ${status}${status === "running" ? " sr-only" : ""}`}>{status}</span>}
             {supportsSkills && visible && <StudyMenu active={study} select={view => {
               setToolsOpen(false);
               setPanel(view === study ? undefined : view);

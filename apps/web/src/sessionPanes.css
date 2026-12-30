@@ -87,7 +87,7 @@
 }
 @container session-output (max-width: 600px) {
   .native-session-controls .agent-shortcuts::before { display: none; }
-  .native-session-controls .agent-shortcuts svg,
+  .native-session-controls .agent-shortcuts button:not(.view-trigger) svg,
   .native-session-controls .native-agent-controls > button > svg { display: none; }
 }
 /* A side-by-side shell would leave too few columns for either terminal. */

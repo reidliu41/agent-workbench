@@ -1641,6 +1641,7 @@ label.stack-session-choice { align-items: start; border-radius: 5px; cursor: poi
 .native-agent-controls {
   margin-left: auto;
 }
+.native-agent-controls .terminal-status.sr-only { padding: 0; border: 0; }
 
 .agent-shortcuts {
   display: flex;
@@ -1649,7 +1650,7 @@ label.stack-session-choice { align-items: start; border-radius: 5px; cursor: poi
   align-items: center;
 }
 .agent-shortcuts::before { content: ""; height: 18px; margin: 0 4px; border-left: 1px solid var(--aw-divider); }
-.agent-shortcuts svg { width: 15px; height: 15px; color: var(--aw-mint); }
+.agent-shortcuts button:where(:not(.view-trigger)) svg { width: 15px; height: 15px; color: var(--aw-mint); }
 .agent-shortcuts button, .model-picker button { -webkit-tap-highlight-color: transparent; }
 .agent-shortcuts button[aria-busy=true] { color: var(--aw-accent); opacity: 1; }
 .session-tabs .agent-shortcuts button[aria-pressed=true] {
@@ -7202,6 +7203,20 @@ small {
 .view-menu svg { color: var(--aw-mint); }
 .view-menu button:is(:hover,:focus-visible,[aria-pressed=true]) { background: var(--aw-control-hover); }
 .view-menu button[aria-pressed=true]::after { content: "✓"; margin-left: auto; color: var(--aw-accent); }
+
+.session-control-menu {
+  width: min(244px, calc(100vw - 16px));
+  overscroll-behavior: contain;
+}
+.session-control-menu > button > svg {
+  width: 17px; height: 17px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.session-control-menu .session-stop, .session-control-menu .session-stop svg { color: #ffb8ab; }
+.session-control-menu .session-stop:enabled:is(:hover,:focus-visible) { background: #643732; }
+.session-control-menu .approve-toggle svg:last-child { width: 14px; margin-left: auto; }
+.session-control-menu .approve-toggle[aria-expanded=true] { color: var(--aw-accent); background: var(--aw-hover); }
+.session-control-menu .approve-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 
 .native-session-heading > .pr-session-links {
   display: flex;

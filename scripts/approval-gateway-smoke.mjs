@@ -140,6 +140,26 @@ assert.equal(parseVoicePreferences({ all: "popup", overrides: { sample: true } }
       assert.equal(cli.received.length, 1, scenario);
       assert.equal(approvals.pending, false);
     }
+    owner.write({ type: "subscribe", modes: { all: "popup", overrides: {} }, watchManual: true });
+    const blocked = issue(20, { command: "git commit" });
+    assert.deepEqual(owner.received.at(-2), { type: "manual", threads: ["a"] });
+    owner.write({ type: "displayed", id: blocked });
+    advance(VOICE_WINDOW_MS);
+    assert.deepEqual(owner.received.at(-1), { type: "clear", id: blocked });
+    assert.equal(approvals.pending, true, "an expired manual request still needs a decision in Codex");
+    owner.write({ type: "choose", id: blocked, choice: "once" });
+    assert.equal(cli.received.length, 1, "a badge must never keep a ticket actionable");
+    const second = issue(21, { command: "git push", itemId: "other" });
+    approvals.answered(cli, 20);
+    assert.deepEqual(owner.received.at(-1), { type: "manual", threads: ["a"] });
+    owner.write({ type: "skip", id: second });
+    approvals.completed(cli, "a", "1", "other");
+    assert.deepEqual(owner.received.at(-1), { type: "manual", threads: [] });
+    assert.equal(approvals.pending, false);
+    issue(22, { command: "rm file" });
+    approvals.disconnect(cli);
+    assert.equal(approvals.pending, false);
+    assert.deepEqual(stranger.received, []);
   } finally {
     mock.timers.reset();
     mock.restoreAll();
