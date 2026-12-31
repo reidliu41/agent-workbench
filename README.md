@@ -393,11 +393,15 @@ When Codex, Claude Code or OpenCode is working, its icon pulses in the sidebar a
 <details>
 <summary>Codex command approvals · Popup only and Voice Approval</summary>
 
-**Popup only** is on by default and needs no microphone or speech support. The **Codex approvals** panel stays in the lower right across sessions. It shows the pending count and lists requests in arrival order. Four compact rows fit on a full-size screen. Scroll for more, or expand a session name to check the command, working directory and reason before choosing an action. You can handle any row first. The panel closes when the last row clears.
+**Popup only** is on by default and needs no microphone or speech support. The **Codex approvals** panel stays in the lower right across sessions. It shows the pending count and lists requests in arrival order. Four compact rows fit on a full-size screen. Scroll for more. Each row previews one line of the command. A ↵ marks a line break and an ellipsis indicates hidden text. Click the preview or session name to check the full command, working directory and reason. You can handle any row first. The panel closes when the last row clears.
 
 Change the default in **Settings → Codex approvals**, or use **•••** on a session in Sessions, Board, Graph or a split pane. Each session can use one mode or have alerts switched off. Individual choices take precedence in this browser. **Turn off all** clears the exceptions too.
 
-Keep a Workbench tab visible. Both modes use the actions offered by the live Codex request.
+Keep a Workbench tab visible. When several windows use the same alert mode, the focused window gets new requests first. An existing request stays in its original window. Voice Approval still takes priority over Popup only.
+
+If Codex is waiting for approval and this tab has no action buttons, the panel can show **Open session**. This also works after the countdown expires. Click it to review the request in the original terminal. **Dismiss** hides that reminder in this tab. Both actions leave the decision to you. These reminders follow the session's alert setting and Activity Center mute setting.
+
+Both alert modes use the actions offered by the live Codex request.
 
 1. **Yes** approves just this command.
 2. **Yes, remember** appears only when Codex offers a rule. Hover to review the command prefix, or check it in Codex on touch screens. Future commands beginning with that prefix may have different trailing arguments. **Yes, this session** limits the rule to the current session. Without a rule the popup shows just **Yes** and **No**.
@@ -407,7 +411,7 @@ Press **Enter** to approve once while the matching Codex session is active and i
 
 Open **Status → Approve** in a Codex session to set alerts or choose how to handle a request in advance. A pending request shows the same choices as its popup. Under **Next request**, **Yes** approves once if the command is eligible. A blocked command also consumes this choice. **Yes, remember** asks you to review the actual rule in the next popup. Only your explicit confirmation saves it.
 
-**Auto Yes** starts off. Its sidebar badge appears only while the session is working. Going idle hides the badge and keeps your choice for the next task. Choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. The choice applies to the current and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. Only one preset can be active. Select it again, use **••• → Turn off Auto Yes**, or reload the page to clear it.
+**Auto Yes** starts off. Its controls appear below the action buttons on the first request in the queue, even when collapsed. Its sidebar badge appears only while the session is working. Going idle hides the badge and keeps your choice for the next task. Choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. The choice applies to the current and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. Only one preset can be active. Select it again, use **••• → Turn off Auto Yes**, or reload the page to clear it.
 
 **Manual** replaces the sidebar badge when a command needs your decision. While the approval connection stays open, the badge also covers queued requests and remains after **Skip** or timeout until Codex resolves the request. Older session hosts show it only while the popup is open. Your ongoing Auto Yes setting resumes for eligible commands.
 

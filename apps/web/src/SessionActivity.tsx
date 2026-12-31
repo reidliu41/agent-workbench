@@ -6,12 +6,14 @@ import { SessionIcon } from "./SessionActions";
 import type { Catalogs } from "./useSessionCatalogs";
 
 const ActivityPanel = React.lazy(() => import("./ActivityPanel"));
+const noApprovals: NonNullable<ActivityUpdate["codexApprovals"]> = [];
 
 function centerStore() {
   let socket: WebSocket | undefined, expanded = false, backendId = "";
   let unread: number | undefined;
   let working = 0;
   let entries: ActivityEntry[] | undefined;
+  let approvals = noApprovals;
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach(listener => listener());
   function subscribe() {
@@ -24,6 +26,7 @@ function centerStore() {
     unread: () => unread,
     working: () => working,
     entries: () => entries,
+    approvals: () => approvals,
     scope(backend: string) {
       if (backendId === backend) return;
       backendId = backend;
@@ -32,7 +35,7 @@ function centerStore() {
     connect(current?: WebSocket) {
       socket = current;
       if (current) subscribe();
-      else { entries = undefined; unread = undefined; working = 0; notify(); }
+      else { entries = undefined; unread = undefined; working = 0; approvals = noApprovals; notify(); }
     },
     expand(value: boolean) {
       expanded = value;
@@ -42,6 +45,8 @@ function centerStore() {
     update(change: ActivityUpdate) {
       unread = change.unread;
       working = change.working ?? 0;
+      const pending = change.codexApprovals ?? noApprovals;
+      if (pending.length !== approvals.length || pending.some((item, i) => item.id !== approvals[i]?.id)) approvals = pending;
       if (expanded && change.entries) {
         if (change.reset) entries = change.entries;
         else if (entries) {
@@ -73,6 +78,11 @@ function activityStore() {
 }
 const inactive = activityStore();
 const ActivityContext = createContext(inactive);
+
+export function usePendingCodexApprovals() {
+  const { center } = useContext(ActivityContext);
+  return useSyncExternalStore(center.subscribe, center.approvals);
+}
 
 // Read the existing activity snapshot on demand without subscribing a terminal to repaints.
 export function useActivityLookup() {

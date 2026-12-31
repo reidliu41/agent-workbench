@@ -6,6 +6,7 @@ export function voiceWindowMs(advertised?: number): number {
 }
 
 export type ApprovalMode = "off" | "popup" | "voice";
+export type ApprovalPresence = "focused" | "visible" | "hidden";
 export type ApprovalChoice = "once" | "remember" | "no";
 export type AutoYes = "timeout" | "immediate";
 
@@ -62,7 +63,8 @@ export type VoiceEvent =
   | { type: "ready" };
 
 export type VoiceAction =
-  | { type: "subscribe"; preferences: VoicePreferences<boolean>; modes?: VoicePreferences; watchManual?: boolean; watchQueue?: boolean }
+  | { type: "subscribe"; preferences: VoicePreferences<boolean>; modes?: VoicePreferences; watchManual?: boolean; watchQueue?: boolean; presence?: ApprovalPresence }
+  | { type: "presence"; presence: ApprovalPresence }
   | { type: "choose"; id: string; choice: ApprovalChoice }
   | { type: "armTimeout"; id: string; thread: string; enabled: boolean }
   | { type: "autoYes"; id: string; thread: string; when: AutoYes }

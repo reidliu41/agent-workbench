@@ -16,7 +16,7 @@ export class ActivityCenter {
   private readonly live = new Map<string, ActivityEntry>();
   private readonly muted = new Set<string>();
   private history: ActivityEntry[] = [];
-  private counts = { unread: 0, working: 0 };
+  private counts: ActivityUpdate = { unread: 0, working: 0 };
   private timer?: NodeJS.Timeout;
   private saving = Promise.resolve();
   private closed = false;
@@ -132,23 +132,30 @@ export class ActivityCenter {
 
   private count() {
     let unread = 0, working = 0;
+    let codexApprovals: ActivityUpdate["codexApprovals"];
     for (const item of this.live.values()) {
       if (item.muted) continue;
       if (item.state === "working") working++;
       else if (!item.read) unread++;
+      if (item.backendId === "codex" && item.state === "approval") {
+        (codexApprovals ??= []).push({ id: item.id, sessionId: item.sessionId });
+      }
     }
     for (const item of this.history) if (!item.read && !item.muted) unread++;
-    return { unread, working };
+    return { unread, working, codexApprovals };
   }
 
   private publish(entries: ActivityEntry[], removed: string[]) {
     const previous = this.counts;
     const counts = this.counts = this.count();
+    const badgeChanged = previous.unread !== counts.unread || previous.working !== counts.working ||
+      previous.codexApprovals?.length !== counts.codexApprovals?.length ||
+      counts.codexApprovals?.some((item, index) => item.id !== previous.codexApprovals?.[index]?.id);
     let detail: string | undefined, badge: string | undefined;
     for (const [socket, mode] of this.viewers) {
       try {
         if (mode === "open") socket.send(detail ??= encode({ ...counts, entries, removed }));
-        else if (previous.unread !== counts.unread || previous.working !== counts.working) socket.send(badge ??= encode(counts));
+        else if (badgeChanged) socket.send(badge ??= encode(counts));
       } catch { this.detach(socket); }
     }
   }

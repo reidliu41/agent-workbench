@@ -184,12 +184,21 @@ try {
   center.transition(other, 'input');
   center.transition(mix, 'finished');
   const done = desktop.at(-1).entries[0];
-  assert.deepEqual(badge.at(-1), { unread: 3, working: 0 });
-  center.apply({action: 'read', id: decision.id});
+  assert.deepEqual(badge.at(-1), { unread: 3, working: 0,
+    codexApprovals: [{ id: decision.id, sessionId: source.sessionId }] });
+  assert.ok(!JSON.stringify(badge).includes("PRIVATE"));
+  center.transition(source, 'input');
+  assert.deepEqual(badge.at(-1), { unread: 3, working: 0 }, 'clear a reminder even when the unread count is unchanged');
+  center.transition(source, 'approval');
+  const retry = desktop.at(-1).entries[0];
+  assert.notEqual(retry.id, decision.id);
+  assert.equal(badge.at(-1).codexApprovals[0].id, retry.id);
+  center.apply({action: 'read', id: retry.id});
   center.apply({action: 'readAll'});
   assert.equal(badge.at(-1).unread, 2);
   center.apply({action: 'unread', id: done.id});
-  center.apply({action: 'mute', id: decision.id});
+  center.apply({action: 'mute', id: retry.id});
+  assert.equal(badge.at(-1).codexApprovals, undefined);
   assert.equal(badge.at(-1).unread, 2, 'same native id on a different agent remains audible');
   center.transition(source, 'working');
   assert.equal(badge.at(-1).working, 0, 'muted sessions do not pulse the global bell');

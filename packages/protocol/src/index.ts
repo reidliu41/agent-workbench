@@ -986,6 +986,8 @@ export type ActivityAction =
 export interface ActivityUpdate {
   unread: number;
   working?: number;
+  /** Live activity IDs only. These cannot be used as approval tickets. */
+  codexApprovals?: Pick<ActivityEntry, "id" | "sessionId">[];
   reset?: boolean;
   entries?: ActivityEntry[];
   removed?: string[];

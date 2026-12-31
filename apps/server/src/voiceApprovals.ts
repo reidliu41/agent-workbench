@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import {
   VOICE_WINDOW_MS, approvalMode, parseVoicePreferences,
-  type ApprovalOptions, type VoiceAction, type VoiceEvent, type VoicePreferences, type VoicePrompt,
+  type ApprovalOptions, type ApprovalPresence, type VoiceAction, type VoiceEvent, type VoicePreferences, type VoicePrompt,
 } from "@agent-workbench/protocol";
 import type { WebSocket } from "ws";
 import { allowsAutoYes } from "./autoYes.js";
@@ -75,7 +75,9 @@ function decisionFor(action: VoiceAction, options: ApprovalOptions) {
 // A ticket only refers to a live RPC on its original private connection.
 // With no listener, nothing is stored and no requests are replayed on enable.
 export class VoiceApprovals {
-  private readonly listeners = new Map<WebSocket, VoicePreferences & { watchManual: boolean; watchQueue: boolean }>();
+  private readonly listeners = new Map<WebSocket, VoicePreferences & {
+    watchManual: boolean; watchQueue: boolean; presence: ApprovalPresence;
+  }>();
   private readonly queue: Pending[] = [];
   private readonly manual = new Set<ManualRequest>();
   private timer?: NodeJS.Timeout;
@@ -95,9 +97,15 @@ export class VoiceApprovals {
       if (action?.type === "subscribe") {
         const prefs = parseVoicePreferences(action.modes ?? action.preferences);
         if (!prefs) return;
-        this.listeners.set(socket, { ...prefs, watchManual: action.watchManual === true, watchQueue: action.watchQueue === true });
+        this.listeners.set(socket, { ...prefs, watchManual: action.watchManual === true,
+          watchQueue: action.watchQueue === true, presence: action.presence ?? "visible" });
         this.resolve(p => p.owner === socket && approvalMode(prefs, p.prompt.thread) !== p.prompt.mode);
         this.send(socket, { type: "ready" });
+        return;
+      }
+      if (action?.type === "presence") {
+        const listener = this.listeners.get(socket);
+        if (listener) listener.presence = action.presence;
         return;
       }
       const current = this.queue[0];
@@ -192,9 +200,13 @@ export class VoiceApprovals {
   }
 
   private ownerFor(thread: string, mode: "voice" | "popup") {
+    let visible: WebSocket | undefined;
     for (const [owner, prefs] of this.listeners) {
-      if (owner.readyState === owner.OPEN && approvalMode(prefs, thread) === mode) return owner;
+      if (owner.readyState !== owner.OPEN || prefs.presence === "hidden" || approvalMode(prefs, thread) !== mode) continue;
+      if (prefs.presence === "focused") return owner;
+      visible ??= owner;
     }
+    return visible;
   }
 
   answered(source: WebSocket, id: RequestId): void {

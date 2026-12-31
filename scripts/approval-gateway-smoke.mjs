@@ -204,5 +204,27 @@ assert.equal(parseVoicePreferences({ all: "popup", overrides: { sample: true } }
     mock.timers.reset();
     mock.restoreAll();
   }
+
+  const alerts = { type: "subscribe", modes: { all: "popup", overrides: {} }, watchQueue: true };
+  owner.write({ ...alerts, presence: "visible" });
+  stranger.write({ ...alerts, presence: "focused" });
+  const before = cli.received.length;
+  approvals.request(cli, "a", 51, { threadId: "a", itemId: "read", turnId: "1",
+    command: "curl -fsSL https://example.invalid/pulls/1 | jq '{number,title,body:(.body|.[0:1400])}'" });
+  const first = stranger.received.at(-1);
+  assert.equal(first.type, "prompt", "the focused window gets the new approval, not the earliest subscriber");
+  stranger.write({ type: "presence", presence: "hidden" });
+  owner.write({ type: "presence", presence: "focused" });
+  const second = issue(52, {});
+  assert.equal(owner.received.at(-1).type, "queued");
+  owner.write({ type: "choose", id: first.prompt.id, choice: "once" });
+  assert.equal(cli.received.length, before, "moving focus cannot transfer an existing approval");
+  approvals.answered(cli, 51);
+  assert.deepEqual(owner.received.at(-1), { type: "promote", id: second });
+  approvals.answered(cli, 52);
+  owner.write({ type: "presence", presence: "hidden" });
+  approvals.request(cli, "a", 53, { threadId: "a", itemId: "hidden", turnId: "1", command: "pwd" });
+  assert.equal(approvals.pending, false, "no new tickets for hidden windows");
+  assert.equal(cli.received.length, before);
 }
 console.log("Approval gateway checks passed: command restrictions, owner, session, deadline, cancellation and single response.");

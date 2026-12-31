@@ -44,7 +44,8 @@ try {
   assert.equal((await once(unauthorized, "close"))[0], 1008);
 
   browser = await chromium.launch({ executablePath: process.env.AGENT_WORKBENCH_CHROME_PATH });
-  page = await browser.newPage({ viewport: { width: 1440, height: 840 } });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 840 } });
+  page = await context.newPage();
   page.on("pageerror", e => errors.push(e.message));
   page.setDefaultTimeout(7000);
   const messages = [];
@@ -400,30 +401,130 @@ try {
   await card.waitFor({ state: "hidden" });
   assert.equal(replies.length, 0, "Skip must leave the command pending in Codex");
   const pending = n => card.locator("header").getByText(n + " pending", { exact: true }).waitFor();
-  one.request(120, "first in queue", offered);
+  // Keep reading B while A waits at its native prompt. The terminal signal
+  // may arrive even if no browser received the original actionable request.
+  const activityControl = new WebSocket(base.replace("http:", "ws:") + "/ws?token=" + token);
+  terminals.push(activityControl);
+  await once(activityControl, "open");
+  const taskA = (await (await fetch(base + "/api/tasks?token=" + token)).json()).find(t => t.agentSessionId === a);
+  const activity = state => activityControl.send(JSON.stringify({ type: "terminal.input", taskId: taskA.id, data: "AW_ACTIVITY " + state + "\r" }));
+  await row(b).locator(".native-session-row-open").click();
+  const selected = id => page.locator('.native-session-row.selected[data-session-id="' + id + '"]');
+  await selected(b).waitFor();
+  const reminder = card.locator(".approval-reminder");
+  activity("permission");
+  await reminder.waitFor();
+  await pending(1);
+  assert.equal(await reminder.locator("strong").innerText(), "Sample 1");
+  assert.deepEqual(await reminder.locator("button").allTextContents(), ["Open session", "Dismiss"]);
+  if (process.env.AW_APPROVAL_PREVIEW) await card.screenshot({ path: process.env.AW_APPROVAL_PREVIEW + ".reminder.png" });
+  assert.ok(await selected(b).isVisible(), "a reminder does not interrupt reading");
+  await reminder.getByText("Dismiss").click();
+  await card.waitFor({ state: "hidden" });
+  activity("question");
+  await delay(550);
+  assert.equal(await card.count(), 0, "questions do not open the approval queue");
+  activity("permission");
+  await reminder.waitFor();
+  activity("done");
+  await card.waitFor({ state: "hidden" });
+
+  const readCommand = "curl -fsSL https://example.invalid/pulls/1 | jq '{number,title,body:(.body|.[0:1400])}'";
+  one.request(130, readCommand, offered);
+  activity("permission");
+  await front.locator(".approval-preview").waitFor();
+  await delay(550);
+  await pending(1);
+  assert.equal(await reminder.count(), 0, "the active ticket suppresses the fallback");
+  assert.equal(await front.locator(".approval-preview code").textContent(), readCommand);
+  const reader = await context.newPage();
+  reader.setDefaultTimeout(7000);
+  reader.on("pageerror", e => errors.push(e.message));
+  await reader.goto(base + "/?token=" + token + "&backend=codex&session=" + b);
+  await reader.locator('.native-session-row.selected[data-session-id="' + b + '"]').waitFor();
+  const otherReminder = reader.locator(".approval-reminder");
+  await otherReminder.waitFor();
+  assert.equal(await reader.locator(".approval-buttons").count(), 0, "another tab can navigate but cannot approve this ticket");
+  await otherReminder.getByText("Open session").click();
+  await reader.locator('.native-session-row.selected[data-session-id="' + a + '"]').waitFor();
+  await otherReminder.waitFor({ state: "hidden" });
+  // Headless browsers may report both windows as focused. Make the first
+  // one lose focus while it continues to own the previous request.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+    window.dispatchEvent(new Event("blur"));
+  });
+  await reader.bringToFront();
+  await reader.evaluate(() => {
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await delay(100);
+  two.request(131, "focused window");
+  await reader.locator(".approval-preview").getByText("focused window").waitFor();
+  await pending(1);
+  await reader.getByRole("button", { name: "Skip", exact: true }).click();
+  await reader.locator(".voice-popup").waitFor({ state: "hidden" });
+  await reader.close();
+  await page.bringToFront();
+  await page.evaluate(() => {
+    delete document.hasFocus;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await skip.click();
+  await delay(550);
+  assert.equal(await card.count(), 0, "Skip does not bring back the same prompt");
+  activity("done");
+  await row(a).locator(".native-session-row-open").click();
+  await selected(a).waitFor();
+  assert.equal(replies.length, 0, "reminders never answer the native CLI");
+  console.log("Cross-session approvals passed: notification, deduplication, dismissal, second tab, navigation and native resolution.");
+  const longCommand = "npm run test -- --reporter=verbose --filter=approval-queue --maxWorkers=2";
+  const multiCommand = "git status --short\ngit diff --stat";
+  one.request(120, longCommand, offered);
   await pending(1);
   const originalCard = await card.elementHandle();
-  two.request(120, "second in queue");
+  two.request(120, "rm sample.txt");
   await pending(2);
-  one.request(121, "third in queue", offered);
-  one.request(122, "fourth in queue");
-  one.request(123, "fifth in queue", offered);
+  one.request(121, multiCommand, offered);
+  one.request(122, "node --version");
+  one.request(123, "pwd", offered);
   await pending(5);
   assert.deepEqual(await rows.locator(".approval-name").allTextContents(), ["Sample 1", "Sample 2", "Sample 1", "Sample 1", "Sample 1"]);
   assert.equal(await card.locator("pre").count(), 0);
+  const preview = front.locator(".approval-preview");
+  assert.deepEqual(await rows.locator(".approval-preview code").allTextContents(),
+    [longCommand, "rm sample.txt", "git status --short ↵ git diff --stat", "node --version", "pwd"]);
+  assert.ok(await preview.locator("code").evaluate(el => el.scrollWidth > el.clientWidth &&
+    getComputedStyle(el).textOverflow === "ellipsis" && el.scrollHeight === el.clientHeight));
+  assert.equal(await rows.nth(1).locator(".manual").innerText(), "Manual");
+  assert.equal(await card.locator(".approval-auto").count(), 1);
+  assert.ok(await after.isVisible() && await immediately.isVisible());
+  await after.check();
+  assert.ok(!await immediately.isChecked());
+  await after.uncheck();
+  assert.equal(replies.length, 0);
   assert.equal(await countdown.count(), 1);
   assert.ok(await card.locator(".approval-list").evaluate(el =>
     el.scrollHeight > el.clientHeight && el.children[3].getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1));
   if (process.env.AW_APPROVAL_PREVIEW) await card.screenshot({ path: process.env.AW_APPROVAL_PREVIEW });
+  await preview.click();
+  assert.equal(await front.locator("pre").textContent(), longCommand);
+  await page.keyboard.press("Enter");
+  await preview.waitFor();
+  assert.equal(replies.length, 0, "toggling the preview cannot approve a command");
   for (const id of [b, a]) {
     await row(id).locator(".native-session-row-open").click();
     await page.locator('.native-session-row.selected[data-session-id="' + id + '"]').waitFor();
     await pending(5);
   }
   await openApprovals();
-  assert.equal(await controls.locator(".approval-current pre").textContent(), "first in queue");
+  assert.equal(await controls.locator(".approval-current pre").textContent(), longCommand);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 320, height: 568 });
+  assert.ok(await front.locator(".approval-auto").evaluate(el =>
+    el.querySelectorAll("label")[0].offsetTop === el.querySelectorAll("label")[1].offsetTop));
+  assert.ok(await preview.locator("code").evaluate(el => el.scrollWidth > el.clientWidth && el.scrollHeight === el.clientHeight));
   await rows.last().scrollIntoViewIfNeeded();
   assert.ok(await card.locator(".approval-list").evaluate(el =>
     el.scrollTop > 0 && el.scrollWidth <= el.clientWidth && el.parentElement.getBoundingClientRect().top >= 0));
@@ -432,8 +533,8 @@ try {
   await rows.nth(1).getByRole("button", { name: "No", exact: true }).click();
   await result(b, 120, "cancel");
   await pending(4);
-  await rows.nth(1).locator(".approval-name").click();
-  assert.equal(await rows.nth(1).locator("pre").textContent(), "third in queue");
+  await rows.nth(1).locator(".approval-preview").click();
+  assert.equal(await rows.nth(1).locator("pre").textContent(), multiCommand);
   await rows.nth(1).getByRole("button", { name: "Yes, remember" }).click();
   await result(a, 121, rule);
   await pending(3);
@@ -467,6 +568,8 @@ try {
   await card.waitFor({ state: "hidden" });
   one.request(110, "ls -la", offered);
   await popup("ls -la", "Yes, remember");
+  await front.locator(".approval-name").click();
+  await preview.waitFor();
   await after.check();
   assert.ok(!await immediately.isChecked());
   await after.uncheck();
@@ -484,6 +587,9 @@ try {
   assert.equal(await card.locator("pre").textContent(), "ls -la", "a queued manual request does not replace the foreground prompt");
   await skip.click();
   await popup("git push --tags");
+  await front.locator(".approval-name").click();
+  await preview.waitFor();
+  assert.ok(await after.isDisabled() && await immediately.isDisabled());
   await skip.click();
   await card.waitFor({ state: "hidden" });
   assert.equal(await badge.innerText(), "Manual", "Skip leaves the approval pending in Codex");
@@ -527,8 +633,10 @@ try {
   await delay(100);
   assert.equal(await row(a).locator(".auto-yes-indicator").count(), 0);
   one.request(1, "off");
-  await delay(150);
-  assert.equal(await card.count(), 0);
+  activity("permission");
+  await delay(550);
+  assert.equal(await card.count(), 0, "a session with alerts disabled gets neither an approval nor a reminder");
+  activity("done");
   await toggle(a);
   await page.getByText(/install a local English speaking voice/i).waitFor();
   await page.getByText("Dismiss", { exact: true }).click();

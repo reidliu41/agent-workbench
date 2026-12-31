@@ -367,14 +367,14 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
 .terminal-question-actions .answer-line-toggle { display: grid; place-items: center; }
 .answer-line-toggle svg { height: 16px; width: 16px; }
 .answer-line-toggle[aria-pressed="true"] { background: #304333; border-color: var(--aw-mint); color: var(--aw-accent); }
-/* Reuse the right padding and the space left after fitting whole columns.
-   The grid keeps its size. Leave a 6px scroll thumb with 2px on each side. */
+/* Use 4px of FitAddon's 14px scrollbar allowance for line numbers.
+   A narrower shared PTY must leave extra space on the right. */
 .native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) > .native-terminal-surface {
   position: relative;
   left: 8px;
   --answer-scroll-space: 10px;
 }
-.native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .xterm-screen { margin-inline: auto var(--answer-scroll-space); }
+.native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .xterm-screen { margin-inline: 4px var(--answer-scroll-space); }
 .native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .terminal-history-track { width: var(--answer-scroll-space); }
 .native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .terminal-history-track::before,
 .native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) .terminal-history-track > div { inset-inline: 2px; }

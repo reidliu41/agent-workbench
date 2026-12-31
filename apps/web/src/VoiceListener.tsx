@@ -1,10 +1,11 @@
 import { LoginError, openSocket } from "./gatewayAuth";
-import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  approvalMode, voiceWindowMs, type ApprovalChoice, type AutoYes, type NativeCliSession, type VoiceAction,
+  approvalMode, voiceWindowMs, type ApprovalChoice, type ApprovalPresence, type AutoYes, type NativeCliSession, type VoiceAction,
   type VoiceEvent, type VoicePreferences, type VoicePrompt,
 } from "@agent-workbench/protocol";
 import { ApprovalButtons } from "./ApprovalControls";
+import { usePendingCodexApprovals } from "./SessionActivity";
 import type { ApprovalPlan, ApprovalTicket } from "./VoiceApproval";
 import type { askOnce } from "./voiceSpeech";
 
@@ -25,7 +26,44 @@ function VoiceCountdown({ until }: { until: number }) {
   return <b role="timer">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")} left</b>;
 }
 
-export default function VoiceListener({ onTickets, onManual, token, prefs, sessions, warn, automatic, setAutomatic }: {
+function presence(): ApprovalPresence {
+  return document.hidden ? "hidden" : document.hasFocus() ? "focused" : "visible";
+}
+
+// The terminal may still be waiting after a popup expires or its owner
+// disconnects. Activity metadata can only navigate to Codex, never approve.
+function useReminders(prompts: VoicePrompt[], prefs: VoicePreferences) {
+  const pending = usePendingCodexApprovals();
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const [shown, setShown] = useState<string[]>([]);
+  const due = useRef(0);
+  const missing = useMemo(() => pending.filter(item =>
+    approvalMode(prefs, item.sessionId) !== "off" && !dismissed.includes(item.id) &&
+    !prompts.some(p => p.thread === item.sessionId)), [pending, prefs, dismissed, prompts]);
+  useEffect(() => {
+    setDismissed(prev => prev.length ? prev.filter(id => pending.some(item => item.id === id)) : prev);
+  }, [pending]);
+  useEffect(() => {
+    // Give the ticket socket a head start. Other queue traffic must not
+    // keep pushing the same reminder into the future.
+    if (missing.every(item => shown.includes(item.id))) {
+      due.current = 0;
+      if (shown.length > missing.length) setShown(missing.map(item => item.id));
+      return;
+    }
+    due.current ||= performance.now() + 450;
+    const timer = window.setTimeout(() => setShown(missing.map(item => item.id)), due.current - performance.now());
+    return () => clearTimeout(timer);
+  }, [missing, shown]);
+  const dismiss = useCallback((thread: string) => {
+    const item = pending.find(item => item.sessionId === thread);
+    if (item) setDismissed(prev => [...prev, item.id]);
+  }, [pending]);
+  return { reminders: missing.filter(item => shown.includes(item.id)), dismiss };
+}
+
+export default function VoiceListener({ onTickets, onManual, token, prefs, sessions, warn, automatic, setAutomatic, openSession }: {
+  openSession: (sessionId: string) => void;
   onTickets: (tickets?: ReadonlyMap<string, ApprovalTicket>) => void;
   onManual: (threads?: string[]) => void;
   token: string; prefs: VoicePreferences; sessions: NativeCliSession[]; warn: (message: string) => void;
@@ -33,11 +71,14 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
 }) {
   const [current, show] = useState<{ prompt: VoicePrompt; name: string; until?: number; silent?: boolean; review?: boolean }>();
   const [queued, setQueued] = useState<VoicePrompt[]>([]);
+  const head = current?.prompt;
+  const prompts = useMemo(() => head ? [head, ...queued] : queued, [head, queued]);
+  const { reminders, dismiss } = useReminders(prompts, prefs);
   const cardRef = useRef<HTMLElement>(null);
   const controls = useRef<{ sync: () => void; syncAuto: () => void; choose: (id: string, choice?: ApprovalChoice) => void;
     toggle: (prompt: VoicePrompt, mode: AutoYes) => void } | undefined>(undefined);
-  const latest = useRef({ prefs, sessions, automatic });
-  useLayoutEffect(() => { latest.current = { prefs, sessions, automatic }; }, [prefs, sessions, automatic]);
+  const latest = useRef({ prefs, sessions, automatic, dismiss });
+  useLayoutEffect(() => { latest.current = { prefs, sessions, automatic, dismiss }; }, [prefs, sessions, automatic, dismiss]);
   useLayoutEffect(() => controls.current?.sync(), [prefs]);
   useLayoutEffect(() => controls.current?.syncAuto(), [automatic]);
 
@@ -116,7 +157,7 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
         all: modes.all === "voice",
         overrides: Object.fromEntries(Object.entries(modes.overrides).map(([id, mode]) => [id, mode === "voice"])),
       };
-      send({ type: "subscribe", preferences, modes, watchManual: true, watchQueue: true });
+      send({ type: "subscribe", preferences, modes, watchManual: true, watchQueue: true, presence: presence() });
     }
     async function begin(prompt: VoicePrompt) {
       if (active || document.hidden || approvalMode(latest.current.prefs, prompt.thread) !== (prompt.mode ?? "voice")) {
@@ -249,15 +290,25 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
       closeSocket();
       for (const id of latest.current.automatic.keys()) setAutomatic(id);
     }
+    function reportPresence() {
+      send({ type: "presence", presence: presence() });
+    }
     function visibility() {
       // Keep an in-flight ticket on its original socket so a manual decision
       // or timeout can still clear it while the microphone is off.
       if (document.hidden && !active) return closeSocket();
       if (!document.hidden) connect();
+      reportPresence();
       speech?.visibilityChanged();
     }
-    controls.current = { sync, syncAuto, toggle, choose: finish };
+    controls.current = { sync, syncAuto, toggle, choose(id, choice) {
+      const prompt = active?.id === id ? active : waiting.get(id);
+      if (prompt && !choice) latest.current.dismiss(prompt.thread);
+      finish(id, choice);
+    } };
     document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("focus", reportPresence);
+    window.addEventListener("blur", reportPresence);
     window.addEventListener("pagehide", leave);
     window.addEventListener("pageshow", visibility);
     connect();
@@ -265,14 +316,14 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
       disposed = true;
       controls.current = undefined;
       document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("focus", reportPresence);
+      window.removeEventListener("blur", reportPresence);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("pageshow", visibility);
       leave();
     };
   }, [token, warn, setAutomatic, onManual]);
 
-  const head = current?.prompt;
-  const prompts = useMemo(() => head ? [head, ...queued] : queued, [head, queued]);
   useLayoutEffect(() => {
     if (!prompts.length) return onTickets(undefined);
     const tickets = new Map<string, ApprovalTicket>();
@@ -325,7 +376,9 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
     return () => window.removeEventListener("keydown", keyDown, true);
   }, [prompts, head]);
 
-  if (!prompts.length) return null;
+  const count = prompts.length + reminders.length;
+  if (!count) return null;
+  const sessionName = (id: string) => sessions.find(s => s.backendId === "codex" && s.id === id)?.displayName || id.slice(-8);
   return <aside ref={cardRef} className="voice-popup" aria-label="Codex approvals">
     <header>
       <strong>
@@ -335,17 +388,22 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
         </svg>
         Codex approvals
       </strong>
-      <span role="status">{prompts.length} pending</span>
+      <span role="status">{count} pending</span>
     </header>
     <div className="approval-list">
       {prompts.map(prompt => {
         const active = prompt === head ? current : undefined;
-        const name = active?.name || sessions.find(s => s.backendId === "codex" && s.id === prompt.thread)?.displayName || prompt.thread.slice(-8);
+        const name = active?.name || sessionName(prompt.thread);
         return <ApprovalRow key={prompt.id} prompt={prompt} name={name} until={active?.until}
           voice={!!active && !active.silent} review={active?.review} plan={automatic.get(prompt.thread)}
           choose={choice => controls.current?.choose(prompt.id, choice)}
           toggle={active && (mode => controls.current?.toggle(prompt, mode))} />;
       })}
+      {reminders.map(({ id, sessionId }) => <section key={id} className="approval-request approval-reminder">
+        <div><strong>{sessionName(sessionId)}</strong><small>Waiting for approval in Codex</small></div>
+        <button className="compact-button" type="button" onClick={() => { openSession(sessionId); dismiss(sessionId); }}>Open session</button>
+        <button className="compact-button secondary" type="button" onClick={() => dismiss(sessionId)}>Dismiss</button>
+      </section>)}
     </div>
   </aside>;
 }
@@ -355,10 +413,15 @@ function ApprovalRow({ prompt, name, until, voice, review, plan, choose, toggle 
   choose: (choice?: ApprovalChoice) => void; toggle?: (mode: AutoYes) => void;
 }) {
   const [expanded, setExpanded] = useState(!prompt.options || !!review);
+  const nameButton = useRef<HTMLButtonElement>(null);
+  const preview = useMemo(() => prompt.command.trimStart().replace(/\r\n?|\n/g, " ↵ "), [prompt.command]);
+  const autoHint = prompt.supportsAutoYes === undefined ? "Restart the Workbench gateway to enable Auto Yes."
+    : prompt.supportsAutoYes ? "Approves this and future commands in this session, including possible file changes. Reload or turn off to stop."
+    : "Manual approval required. Auto Yes is blocked for this command only.";
   useLayoutEffect(() => { if (review) setExpanded(true); }, [review]);
   return <section className="approval-request" tabIndex={-1} data-ticket={prompt.id} aria-label={name}>
     <div className="approval-summary">
-      <button className="approval-name" type="button" aria-expanded={expanded} title={name + " · Command details"}
+      <button ref={nameButton} className="approval-name" type="button" aria-expanded={expanded} title={name + " · Command details"}
         onClick={() => setExpanded(!expanded)}>
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"
           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
@@ -369,25 +432,29 @@ function ApprovalRow({ prompt, name, until, voice, review, plan, choose, toggle 
       <button className="secondary compact-button" type="button" title="Skip and leave the request in Codex"
         onClick={event => { if (event.detail <= 1) choose(); }}>Skip</button>
     </div>
+    {expanded ? <pre dir="ltr">{prompt.command}</pre> :
+      <button type="button" className="approval-preview" dir="ltr" title="Show full command"
+        onClick={() => {
+          // Keep Enter on the disclosure when the preview is replaced.
+          nameButton.current?.focus({ preventScroll: true });
+          setExpanded(true);
+        }}>
+        <span aria-hidden="true">$</span><code>{preview}</code>
+      </button>}
     {voice && <div className="voice-state" role="status"><span>{until ? "Listening" : "Announcing…"}</span> · Say Yes to approve once</div>}
     {prompt.options && <ApprovalButtons options={prompt.options} choose={choose} review={review} />}
+    {prompt.options && toggle && <div className="approval-auto" role="group" aria-label="Auto Yes for this session" title={autoHint}>
+      <b>Auto Yes<span> · This session</span></b>
+      {(["timeout", "immediate"] as const).map(mode => <label key={mode}>
+        <input type="checkbox" disabled={!prompt.supportsAutoYes} checked={plan === mode}
+          onChange={() => toggle(mode)} />
+        {mode === "timeout" ? "After 3 min" : "Immediately"}
+      </label>)}
+    </div>}
     {expanded && <div className="approval-content">
       {prompt.cwd && <small>{prompt.cwd}</small>}
       {prompt.reason && <p>{prompt.reason}</p>}
-      <pre dir="ltr">{prompt.command}</pre>
-      {prompt.options && toggle && <div className="approval-auto" role="group" aria-label="Auto Yes for this session">
-        <div>
-          <b>Auto Yes · This session</b>
-          {(["timeout", "immediate"] as const).map(mode => <label key={mode}>
-            <input type="checkbox" disabled={!prompt.supportsAutoYes} checked={plan === mode}
-              onChange={() => toggle(mode)} />
-            {mode === "timeout" ? "After 3 min" : "Immediately"}
-          </label>)}
-        </div>
-        <small>{prompt.supportsAutoYes === undefined ? "Restart the Workbench gateway to enable Auto Yes."
-          : prompt.supportsAutoYes ? "Approves this and future commands in this session, including possible file changes. Reload or turn off to stop."
-          : "Manual approval required. Auto Yes is blocked for this command only."}</small>
-      </div>}
+      {prompt.options && toggle && <small>{autoHint}</small>}
     </div>}
   </section>;
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
+  ActivityEntry,
   LaunchOptions,
   PullStart,
   MixMemberOptions,
@@ -297,18 +298,18 @@ function App(): React.JSX.Element {
     navigation.navigate({ backendId: value, sessionId: undefined, stackId: undefined, tags: [], view: view === "settings" ? "session" : view, returnView: undefined });
   }
 
+  function openActivity(item: Pick<ActivityEntry, "backendId" | "sessionId">) {
+    const session = { backendId: item.backendId, id: item.sessionId };
+    layout.selectSession(session);
+    requestAnimationFrame(() => {
+      const pane = document.querySelector<HTMLElement>(`.session-pane[data-agent="${session.backendId}"][data-session-id="${CSS.escape(session.id)}"]`);
+      if (!pane || pane.dataset.active !== "true") return;
+      pane.scrollIntoView({ inline: "nearest", block: "nearest" });
+      pane.querySelector(".native-session-output .native-terminal-surface")?.dispatchEvent(new Event("aw-show-activity"));
+    });
+  }
   const activity = <ActivityButton catalogs={catalogs} onChange={input =>
-    api<void>("/api/activity", { method: "PATCH", body: JSON.stringify(input) })}
-    onOpen={item => {
-      const session = { backendId: item.backendId, id: item.sessionId };
-      layout.selectSession(session);
-      requestAnimationFrame(() => {
-        const pane = document.querySelector<HTMLElement>(`.session-pane[data-agent="${session.backendId}"][data-session-id="${CSS.escape(session.id)}"]`);
-        if (!pane || pane.dataset.active !== "true") return;
-        pane.scrollIntoView({ inline: "nearest", block: "nearest" });
-        pane.querySelector(".native-session-output .native-terminal-surface")?.dispatchEvent(new Event("aw-show-activity"));
-      });
-    }} />;
+    api<void>("/api/activity", { method: "PATCH", body: JSON.stringify(input) })} onOpen={openActivity} />;
 
   function openSession(session: NativeCliSession, append = false): void {
     layout.select(session, append);
@@ -474,8 +475,9 @@ function App(): React.JSX.Element {
   }, [tabTitle]);
 
   return (
-    <VoiceProvider token={token} sessions={catalogs.codex?.sessions ?? sessions}>
     <SessionActivityProvider backendId={projects || mixed ? "all" : backendId} token={token}>
+    <VoiceProvider token={token} sessions={catalogs.codex?.sessions ?? sessions}
+      openSession={sessionId => openActivity({ backendId: "codex", sessionId })}>
     <main className="app-shell native-shell" data-mobile-view={mobile ? view === "session" && sessionId ? "detail" : view : undefined}>
       <WorkspaceSidebar>
         <div className="brand">
@@ -612,8 +614,8 @@ function App(): React.JSX.Element {
         canSplit={canSplit || (!!folderDialog.pull && !mobile && !!sessionId && !!panes.length)} onBrowse={browseSessionDirectories} onClose={() => setFolderDialog(false)} onCreate={createSession} /> : null}
       <HandoffCenter backendId={backendId} token={token} />
     </main>
-    </SessionActivityProvider>
     </VoiceProvider>
+    </SessionActivityProvider>
   );
 }
 
