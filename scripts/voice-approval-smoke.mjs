@@ -52,6 +52,12 @@ try {
     if (new URL(ws.url()).pathname === "/ws/voice") ws.on("framereceived", e => messages.push(JSON.parse(e.payload)));
   });
   await page.addInitScript(() => {
+    window.WebSocket = class extends WebSocket {
+      constructor(url, ...args) {
+        super(url, ...args);
+        if (new URL(url).searchParams.has("activity")) window.activitySocket = this;
+      }
+    };
     window.readers = [];
     window.announcements = [];
     window.devices = 0;
@@ -94,10 +100,24 @@ try {
   };
   const indicator = id => row(id).locator(".voice-mic");
   const card = page.locator(".voice-popup");
+  const rows = card.locator(".approval-request");
+  const front = rows.first();
+  let lastTicket;
+  const inspect = async command => {
+    await page.waitForFunction(previous => {
+      const first = document.querySelector(".approval-request");
+      return first && first.dataset.ticket !== previous && first.querySelector('[role="timer"]');
+    }, lastTicket);
+    lastTicket = await front.getAttribute("data-ticket");
+    await front.locator(".approval-name").evaluate(el => {
+      if (el.getAttribute("aria-expanded") === "false") el.click();
+    });
+    assert.equal(await front.locator("pre").textContent(), command);
+  };
   const countdown = card.getByRole("timer");
-  const skip = card.locator("header").getByRole("button", { name: "Skip", exact: true });
-  const after = card.getByRole("checkbox", { name: "After 3 min" });
-  const immediately = card.getByRole("checkbox", { name: "Immediately" });
+  const skip = front.getByRole("button", { name: "Skip", exact: true });
+  const after = front.getByRole("checkbox", { name: "After 3 min" });
+  const immediately = front.getByRole("checkbox", { name: "Immediately" });
   const checkHeader = async () => {
     assert.equal(await skip.innerText(), "Skip");
     assert.equal(await countdown.textContent(), "3:00 left");
@@ -107,7 +127,7 @@ try {
   const say = (text, index = -1, final = true) => page.evaluate(([text, index, final]) =>
     window.readers.at(index).onresult({ results: [Object.assign([{ transcript: text }], { isFinal: final })] }), [text, index, final]);
   const listen = async cmd => {
-    await card.getByText(cmd, { exact: true }).waitFor({ timeout: VOICE_WINDOW_MS + 3000 });
+    await inspect(cmd);
     await card.getByText("Listening", { exact: true }).waitFor();
     await checkHeader();
   };
@@ -161,7 +181,7 @@ try {
   await wait(() => messages.some(m => m.type === "ready"));
   assert.equal(await page.locator(".voice-mic").count(), 0);
   await page.evaluate(() => window.voiceAvailable = false);
-  const buttons = card.locator(".approval-buttons button");
+  const buttons = front.locator(".approval-buttons button");
   const prefix = ["sample", "--check", "https://example.invalid/path/" + "a".repeat(480)];
   const rule = { acceptWithExecpolicyAmendment: { execpolicy_amendment: prefix } };
   const offered = { availableDecisions: ["accept", rule, "cancel"], proposedExecpolicyAmendment: prefix };
@@ -170,7 +190,7 @@ try {
     assert.deepEqual(replies.shift(), { threadId, id, result: { decision } });
   };
   const popup = async (command, middle) => {
-    await card.locator("pre").getByText(command, { exact: true }).waitFor();
+    await inspect(command);
     assert.deepEqual(await buttons.allTextContents(), middle ? ["Yes", middle, "No"] : ["Yes", "No"]);
     assert.equal(await card.getByText("Listening").count(), 0);
     await checkHeader();
@@ -181,6 +201,9 @@ try {
   const approve = controls.getByRole("button", { name: "Approve", exact: true });
   const action = name => controls.getByRole("button", { name, exact: true });
   const badge = row(a).locator(".auto-yes-indicator");
+  const working = (...ids) => page.evaluate(ids => window.activitySocket.dispatchEvent(new MessageEvent("message", {
+    data: JSON.stringify({ type: "session.activity", activity: ids.map(sessionId => ({ sessionId, taskId: sessionId, backendId: "codex" })) }),
+  })), ids);
   const openApprovals = async () => {
     await status.hover();
     await approve.hover();
@@ -254,6 +277,12 @@ try {
   await openApprovals();
   await action("Immediately").click();
   await page.keyboard.press("Escape");
+  await working(a);
+  await badge.filter({ hasText: "Auto Yes" }).waitFor();
+  await working(b);
+  await badge.waitFor({ state: "hidden" });
+  await working(a);
+  await badge.filter({ hasText: "Auto Yes" }).waitFor();
   one.request(86, "git status", offered);
   await result(a, 86, "accept");
   one.request(87, "git commit -m sample");
@@ -370,6 +399,72 @@ try {
   await skip.click();
   await card.waitFor({ state: "hidden" });
   assert.equal(replies.length, 0, "Skip must leave the command pending in Codex");
+  const pending = n => card.locator("header").getByText(n + " pending", { exact: true }).waitFor();
+  one.request(120, "first in queue", offered);
+  await pending(1);
+  const originalCard = await card.elementHandle();
+  two.request(120, "second in queue");
+  await pending(2);
+  one.request(121, "third in queue", offered);
+  one.request(122, "fourth in queue");
+  one.request(123, "fifth in queue", offered);
+  await pending(5);
+  assert.deepEqual(await rows.locator(".approval-name").allTextContents(), ["Sample 1", "Sample 2", "Sample 1", "Sample 1", "Sample 1"]);
+  assert.equal(await card.locator("pre").count(), 0);
+  assert.equal(await countdown.count(), 1);
+  assert.ok(await card.locator(".approval-list").evaluate(el =>
+    el.scrollHeight > el.clientHeight && el.children[3].getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1));
+  if (process.env.AW_APPROVAL_PREVIEW) await card.screenshot({ path: process.env.AW_APPROVAL_PREVIEW });
+  for (const id of [b, a]) {
+    await row(id).locator(".native-session-row-open").click();
+    await page.locator('.native-session-row.selected[data-session-id="' + id + '"]').waitFor();
+    await pending(5);
+  }
+  await openApprovals();
+  assert.equal(await controls.locator(".approval-current pre").textContent(), "first in queue");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await rows.last().scrollIntoViewIfNeeded();
+  assert.ok(await card.locator(".approval-list").evaluate(el =>
+    el.scrollTop > 0 && el.scrollWidth <= el.clientWidth && el.parentElement.getBoundingClientRect().top >= 0));
+  await pending(5);
+  await page.setViewportSize({ width: 1440, height: 840 });
+  await rows.nth(1).getByRole("button", { name: "No", exact: true }).click();
+  await result(b, 120, "cancel");
+  await pending(4);
+  await rows.nth(1).locator(".approval-name").click();
+  assert.equal(await rows.nth(1).locator("pre").textContent(), "third in queue");
+  await rows.nth(1).getByRole("button", { name: "Yes, remember" }).click();
+  await result(a, 121, rule);
+  await pending(3);
+  one.send({ method: "serverRequest/resolved", params: { requestId: 122, threadId: a } });
+  await pending(2);
+  await rows.last().getByRole("button", { name: "Skip", exact: true }).click();
+  await pending(1);
+  assert.ok(await originalCard.evaluate(el => el.isConnected), "the popup stays mounted until the queue is empty");
+  await buttons.first().click();
+  await result(a, 120, "accept");
+  await card.waitFor({ state: "hidden" });
+  await openApprovals();
+  await action("Yes").click();
+  await page.keyboard.press("Escape");
+  two.request(124, "wait for B");
+  await pending(1);
+  one.request(125, "dismiss preset");
+  await pending(2);
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("Enter");
+  await delay(70);
+  assert.equal(replies.length, 0, "page Enter cannot approve a background or queued request");
+  await rows.last().getByRole("button", { name: "Skip", exact: true }).click();
+  await pending(1);
+  await skip.click();
+  await card.waitFor({ state: "hidden" });
+  one.request(126, "no preset remaining");
+  await popup("no preset remaining");
+  assert.equal(replies.length, 0, "a decision on a queued request consumes its one-shot plan");
+  await skip.click();
+  await card.waitFor({ state: "hidden" });
   one.request(110, "ls -la", offered);
   await popup("ls -la", "Yes, remember");
   await after.check();
@@ -490,6 +585,13 @@ try {
   one.request(25, "stay open", offered);
   await listen("stay open");
   const before = await page.evaluate(() => [window.readers.length, window.announcements.length]);
+  one.request(27, "waiting for a manual decision");
+  await pending(2);
+  await rows.last().locator(".approval-name").click();
+  await rows.last().locator("pre").click();
+  await page.keyboard.press("Enter");
+  await result(a, 27, "accept");
+  await pending(1);
   await page.mouse.move(650, 350);
   await page.locator(".agent-selector [role=option]").first().waitFor({ state: "hidden" });
   await page.getByRole("searchbox", { name: "Search sessions" }).click();
@@ -547,6 +649,7 @@ try {
   await paneA.locator(".agent-shortcuts .view-trigger").hover();
   await approve.hover();
   await action("After 3 min").click();
+  await working(a);
   await badge.waitFor();
   assert.equal(await row(b).locator(".auto-yes-indicator").count(), 0, "split approval settings target the hovered pane");
   await action("After 3 min").click();

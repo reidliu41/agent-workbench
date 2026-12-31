@@ -5,7 +5,7 @@ import { PinIcon, SessionActionButton, type SessionMenuHandler } from "./Session
 import { SessionActivityIcon, useWorkingCount } from "./SessionActivity";
 import { CardDetailsIcon } from "./SessionCardDetails";
 import { SessionTimestamp } from "./SessionTimestamp";
-import { useApprovalThread } from "./VoiceApproval";
+import { useApprovalThreads } from "./VoiceApproval";
 import type { Catalogs } from "./useSessionCatalogs";
 import { sessionKey } from "./useSessionPanes";
 import { useSessionSearch } from "./useSessionSearch";
@@ -70,7 +70,7 @@ export default function ProjectBrowser({ api, backends, catalogs, active, canSpl
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [adding, setAdding] = useState<string>();
-  const waiting = useApprovalThread();
+  const waiting = useApprovalThreads();
   const sources = filter === "all" ? agents : agents.filter(a => a.id === filter);
   const loading = sources.some(a => !catalogs[a.id] || catalogs[a.id]?.loading);
   const sessions = useMemo(() => agents.flatMap(a =>
@@ -134,7 +134,7 @@ export default function ProjectBrowser({ api, backends, catalogs, active, canSpl
           const index = group.sessions.findIndex(s => sessionKey(s) === active);
           if (index >= limit) visible.push(group.sessions[index]!);
         }
-        const hasApproval = !!waiting && group.sessions.some(s => s.backendId === "codex" && s.id === waiting);
+        const hasApproval = !!waiting && group.sessions.some(s => s.backendId === "codex" && waiting?.has(s.id));
         return <section className="project-group" key={path} data-project-path={path}>
           <div className="project-heading">
             <button type="button" className="project-toggle" aria-expanded={isOpen} title={path}
@@ -169,7 +169,7 @@ export default function ProjectBrowser({ api, backends, catalogs, active, canSpl
                 <button type="button" className="project-open" title={[s.displayName, path, s.id].join("\n")} onClick={() => onOpen(s)}>
                   <SessionActivityIcon session={s} /><span className="project-title">{s.displayName}</span>
                   {s.customization?.pinned && <PinIcon />}
-                  {s.backendId === "codex" && s.id === waiting && <span className="project-waiting" title="Awaiting approval">!</span>}
+                  {s.backendId === "codex" && waiting?.has(s.id) && <span className="project-waiting" title="Awaiting approval">!</span>}
                   <small>{labels[s.backendId]}</small>
                 </button>
                 <SessionActionButton session={s} onMenu={onMenu} surface="sidebar" />

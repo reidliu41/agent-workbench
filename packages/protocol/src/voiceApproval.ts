@@ -54,13 +54,15 @@ export interface VoicePrompt {
 
 export type VoiceEvent =
   | { type: "prompt"; prompt: VoicePrompt }
+  | { type: "queued"; prompt: VoicePrompt }
+  | { type: "promote"; id: string }
   | { type: "manual"; threads: string[] }
   | { type: "clear"; id: string }
   | { type: "elapsed"; id: string; thread: string }
   | { type: "ready" };
 
 export type VoiceAction =
-  | { type: "subscribe"; preferences: VoicePreferences<boolean>; modes?: VoicePreferences; watchManual?: boolean }
+  | { type: "subscribe"; preferences: VoicePreferences<boolean>; modes?: VoicePreferences; watchManual?: boolean; watchQueue?: boolean }
   | { type: "choose"; id: string; choice: ApprovalChoice }
   | { type: "armTimeout"; id: string; thread: string; enabled: boolean }
   | { type: "autoYes"; id: string; thread: string; when: AutoYes }

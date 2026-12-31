@@ -143,7 +143,7 @@ export function useWorkingCount(sessions: NativeCliSession[]) {
 
 export function SessionActivityIcon({ session }: { session: NativeCliSession }): React.JSX.Element {
   const working = useSessionWorking(session);
-  return <><SessionIcon icon={session.customization?.icon} working={working} /><VoiceIndicator session={session} /></>;
+  return <><SessionIcon icon={session.customization?.icon} working={working} /><VoiceIndicator session={session} working={working} /></>;
 }
 
 export function ActivityButton({ catalogs, onOpen, onChange }: {

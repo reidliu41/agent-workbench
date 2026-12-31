@@ -25,19 +25,43 @@
   box-shadow: 0 12px 42px #0008; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
 }
 .voice-toast { bottom: auto; top: max(16px, env(safe-area-inset-top)); color: #ffe0ac; }
-.voice-popup { display: flex; flex-direction: column; width: 468px; max-height: 82dvh; overflow: auto; overscroll-behavior: contain; }
-.approval-content { overflow: auto; overscroll-behavior: contain; }
-.voice-popup header { flex-wrap: wrap; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--aw-divider); }
-.voice-state { display: inline-flex; align-items: center; margin-left: auto; gap: 8px; color: #ffd796; font-size: 13px; white-space: nowrap; }
-.voice-state [role="timer"] { min-width: 4em; text-align: right; color: var(--aw-accent); font-size: 16px; font-variant-numeric: tabular-nums; }
+.voice-popup {
+  --summary-height: 26px;
+  --choice-height: 32px;
+  display: flex; flex-direction: column; width: 420px; padding: 0; max-height: 82dvh; overflow: hidden;
+}
+.voice-popup header { flex: none; padding: 10px 14px; border-bottom: 1px solid var(--aw-divider); }
+.voice-popup header strong { display: flex; align-items: center; gap: 7px; }
+.voice-popup header svg, .voice-popup header [role="status"] { color: var(--aw-accent); }
+.voice-popup header [role="status"] { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.approval-list {
+  /* Four compact rows, including padding, gap and divider. */
+  max-height: calc(4 * (var(--summary-height) + var(--choice-height) + 27px));
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+}
+.approval-request { padding: 10px 14px; border-bottom: 1px solid var(--aw-divider); }
+.approval-request:last-child { border-color: transparent; }
+.approval-summary { display: flex; align-items: center; gap: 8px; }
+.approval-summary button { min-height: var(--summary-height); }
+.approval-summary .approval-name {
+  display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; text-align: left;
+  border: none; padding: 0; background: transparent; color: var(--aw-text);
+}
+.approval-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.approval-name svg { flex: none; color: var(--aw-muted); }
+.approval-name[aria-expanded="true"] svg { transform: rotate(90deg); }
+.approval-summary .approval-name:hover, .approval-summary .approval-name:hover svg { color: var(--aw-accent); }
+.approval-summary [role="timer"] { flex: none; color: var(--aw-accent); font-size: 13px; font-variant-numeric: tabular-nums; }
+.approval-content { margin-top: 8px; }
+.voice-state { color: #ffd796; font-size: 13px; margin-top: 4px; }
 .voice-popup small { display: block; }
 .voice-popup p { margin: 8px 0; color: var(--aw-secondary); }
 .voice-popup pre {
   max-height: 26dvh; overflow: auto; padding: 10px; border: 1px solid var(--aw-divider); border-radius: 8px;
   white-space: pre-wrap; margin: 10px 0 0; background: var(--aw-background); color: var(--aw-text); font-size: 13px;
 }
-.voice-popup footer { margin-top: 10px; }
-.voice-popup footer b { color: var(--aw-accent); }
+.voice-popup .approval-buttons { margin-top: 6px; gap: 6px; }
+.voice-popup .approval-buttons button { min-height: var(--choice-height); padding: 3px 6px; font-size: 13px; }
 .voice-modes button { flex: none; white-space: nowrap; }
 .approval-buttons { flex: none; display: flex; gap: 8px; margin-top: 12px; }
 .approval-buttons button { flex: 1; white-space: nowrap; padding: 6px 10px; }
@@ -88,6 +112,7 @@
   .approval-auto label { min-height: 34px; }
 }
 @media (max-width: 540px) {
-  .voice-popup { padding: 12px; max-height: 88dvh; }
-  .approval-buttons button { min-height: 44px; padding-inline: 6px; }
+  .voice-popup { --summary-height: 32px; --choice-height: 44px; max-height: 88dvh; }
+  .approval-request { padding-inline: 10px; }
+  .approval-summary { gap: 5px; }
 }

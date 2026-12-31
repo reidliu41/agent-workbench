@@ -160,6 +160,46 @@ assert.equal(parseVoicePreferences({ all: "popup", overrides: { sample: true } }
     approvals.disconnect(cli);
     assert.equal(approvals.pending, false);
     assert.deepEqual(stranger.received, []);
+
+    // Legacy tabs get just the front ticket until they opt in to queue updates.
+    const legacy = issue(30, {});
+    issue(31, {});
+    assert.equal(owner.received.at(-1).prompt.id, legacy);
+    owner.write({ type: "skip", id: legacy });
+    assert.equal(owner.received.at(-1).type, "prompt");
+    assert.notEqual(owner.received.at(-1).prompt.id, legacy);
+    approvals.disconnect(cli);
+
+    owner.write({ type: "subscribe", modes: { all: "popup", overrides: {} }, watchQueue: true });
+    const other = new Peer();
+    const head = issue(40, {});
+    owner.write({ type: "displayed", id: head });
+    owner.write({ type: "armTimeout", id: head, thread: "a", enabled: true });
+    advance(10000);
+    approvals.request(other, "b", 40, { command: "pwd", threadId: "b", turnId: "2", itemId: "j",
+      availableDecisions: ["accept", "decline"] });
+    const { type, prompt: queued } = owner.received.at(-1);
+    assert.equal(type, "queued");
+    const queuedId = queued.id;
+    stranger.write({ type: "choose", id: queuedId, choice: "once" });
+    owner.write({ type: "choose", id: queuedId, choice: "remember" });
+    owner.write({ type: "yes", id: queuedId });
+    owner.write({ type: "autoYes", id: queuedId, thread: "b", when: "immediate" });
+    assert.deepEqual(other.received, []);
+    owner.write({ type: "choose", id: queuedId, choice: "no" });
+    owner.write({ type: "choose", id: queuedId, choice: "once" });
+    assert.deepEqual(other.received, [{ id: 40, result: { decision: "decline" } }]);
+    assert.deepEqual(owner.received.at(-1), { type: "clear", id: queuedId });
+    assert.equal(cli.received.length, 1, "identical RPC IDs on different connections stay independent");
+    const next = issue(41, {});
+    advance(VOICE_WINDOW_MS - 10000);
+    assert.deepEqual(owner.received.at(-1), { type: "elapsed", id: head, thread: "a" });
+    owner.write({ type: "skip", id: head });
+    assert.deepEqual(owner.received.at(-1), { type: "promote", id: next }, "promotion only sends the ticket ID");
+    const tail = issue(42, {});
+    approvals.disconnect(cli);
+    assert.deepEqual(owner.received.slice(-2), [{ type: "clear", id: tail }, { type: "clear", id: next }]);
+    assert.equal(approvals.pending, false);
   } finally {
     mock.timers.reset();
     mock.restoreAll();

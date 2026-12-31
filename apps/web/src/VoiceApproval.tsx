@@ -35,23 +35,24 @@ interface Controls {
 }
 
 const ManualThreads = createContext<ReadonlySet<string>>(new Set());
-const LiveApproval = createContext<ApprovalTicket | undefined>(undefined);
-export const useApprovalThread = () => useContext(LiveApproval)?.prompt.thread;
+const LiveApproval = createContext<ReadonlyMap<string, ApprovalTicket> | undefined>(undefined);
+export const useApprovalThreads = () => useContext(LiveApproval);
 const Voice = createContext<Controls | undefined>(undefined);
 
 export function useSessionApprovals(thread: string) {
   const voice = useContext(Voice);
-  const ticket = useContext(LiveApproval);
+  const live = useContext(LiveApproval)?.get(thread);
   const waiting = useContext(ManualThreads).has(thread);
-  return { voice, waiting, live: ticket?.prompt.thread === thread ? ticket : undefined };
+  return { voice, waiting, live };
 }
 
 export function VoiceProvider({ token, sessions, children }: {
   token: string; sessions: NativeCliSession[]; children: React.ReactNode;
 }) {
-  const [ticket, setTicket] = useState<ApprovalTicket>();
+  const [tickets, setTickets] = useState<ReadonlyMap<string, ApprovalTicket>>();
   const [manual, setManual] = useState<string[]>();
   // Older gateways only report the foreground request.
+  const ticket = tickets?.values().next().value;
   const blocked = ticket && !ticket.prompt.supportsAutoYes && !manual?.includes(ticket.prompt.thread)
     ? ticket.prompt.thread : undefined;
   const manualThreads = useMemo(() => {
@@ -137,13 +138,13 @@ export function VoiceProvider({ token, sessions, children }: {
   const controls = useMemo(() => ({ prefs, busy, toggle, automatic, setAutomatic, stop: () => save(off) }),
     [prefs, busy, toggle, save, automatic, setAutomatic]);
   return <Voice.Provider value={controls}>
-    <LiveApproval.Provider value={ticket}>
+    <LiveApproval.Provider value={tickets}>
       <ManualThreads.Provider value={manualThreads}>
         {children}
       </ManualThreads.Provider>
     </LiveApproval.Provider>
     {enabled(prefs) && <React.Suspense fallback={null}>
-      <Listener onTicket={setTicket} onManual={setManual} prefs={prefs} token={token} sessions={sessions} warn={setIssue} automatic={automatic} setAutomatic={setAutomatic} />
+      <Listener onTickets={setTickets} onManual={setManual} prefs={prefs} token={token} sessions={sessions} warn={setIssue} automatic={automatic} setAutomatic={setAutomatic} />
     </React.Suspense>}
     {(issue || busy) && <div role="status" className="voice-toast">
       {issue || "Checking local English speech and microphone access…"}
@@ -171,14 +172,14 @@ export const planLabels = {
   immediate: "Auto Yes immediately",
 };
 
-export function VoiceIndicator({ session }: { session: NativeCliSession }) {
+export function VoiceIndicator({ session, working }: { session: NativeCliSession; working: boolean }) {
   const voice = useContext(Voice);
   const manual = useContext(ManualThreads).has(session.id);
   if (!supportsVoice(session) || !voice) return null;
   const mode = voice.automatic.get(session.id);
   return <>
     {manual ? <span className="auto-yes-indicator manual" title="Manual approval required. Auto Yes cannot approve this command.">Manual</span>
-      : mode && <span className="auto-yes-indicator" title={planLabels[mode]}>
+      : mode && (working || mode === "once" || mode === "remember") && <span className="auto-yes-indicator" title={planLabels[mode]}>
         {mode === "once" ? "Yes once" : mode === "remember" ? "Review rule" : "Auto Yes"}
       </span>}
     {approvalMode(voice.prefs, session.id) === "voice" &&

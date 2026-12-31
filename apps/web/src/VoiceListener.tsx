@@ -1,5 +1,5 @@
 import { LoginError, openSocket } from "./gatewayAuth";
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   approvalMode, voiceWindowMs, type ApprovalChoice, type AutoYes, type NativeCliSession, type VoiceAction,
   type VoiceEvent, type VoicePreferences, type VoicePrompt,
@@ -25,13 +25,14 @@ function VoiceCountdown({ until }: { until: number }) {
   return <b role="timer">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")} left</b>;
 }
 
-export default function VoiceListener({ onTicket, onManual, token, prefs, sessions, warn, automatic, setAutomatic }: {
-  onTicket: (ticket?: ApprovalTicket) => void;
+export default function VoiceListener({ onTickets, onManual, token, prefs, sessions, warn, automatic, setAutomatic }: {
+  onTickets: (tickets?: ReadonlyMap<string, ApprovalTicket>) => void;
   onManual: (threads?: string[]) => void;
   token: string; prefs: VoicePreferences; sessions: NativeCliSession[]; warn: (message: string) => void;
   automatic: ReadonlyMap<string, ApprovalPlan>; setAutomatic: (id: string, mode?: ApprovalPlan) => void;
 }) {
   const [current, show] = useState<{ prompt: VoicePrompt; name: string; until?: number; silent?: boolean; review?: boolean }>();
+  const [queued, setQueued] = useState<VoicePrompt[]>([]);
   const cardRef = useRef<HTMLElement>(null);
   const controls = useRef<{ sync: () => void; syncAuto: () => void; choose: (id: string, choice?: ApprovalChoice) => void;
     toggle: (prompt: VoicePrompt, mode: AutoYes) => void } | undefined>(undefined);
@@ -43,11 +44,30 @@ export default function VoiceListener({ onTicket, onManual, token, prefs, sessio
   useLayoutEffect(() => {
     let disposed = false, socket: WebSocket | undefined, retry: number | undefined, attempt = 0;
     let active: VoicePrompt | undefined;
+    const waiting = new Map<string, VoicePrompt>();
+    const responding = new Set<string>();
     let armed = false;
     let speech: ReturnType<typeof askOnce> | undefined;
     let expiry: number | undefined;
     function send(message: VoiceAction) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+    }
+    function clearWaiting() {
+      responding.clear();
+      if (!waiting.size) return;
+      waiting.clear();
+      setQueued([]);
+    }
+    function consumePlan(thread: string) {
+      const plan = latest.current.automatic.get(thread);
+      if (plan !== "once" && plan !== "remember") return;
+      // Do not carry a one-shot plan over to the following request, even
+      // if this one was handled in Codex before it reached the front.
+      const remaining = new Map(latest.current.automatic);
+      remaining.delete(thread);
+      latest.current.automatic = remaining;
+      setAutomatic(thread);
+      return plan;
     }
     function reset() {
       clearTimeout(expiry);
@@ -59,12 +79,14 @@ export default function VoiceListener({ onTicket, onManual, token, prefs, sessio
       if (document.hidden) closeSocket();
     }
     function finish(id: string, choice?: ApprovalChoice | "yes") {
-      if (!active || active.id !== id) return;
-      const allowed = !document.hidden && approvalMode(latest.current.prefs, active.thread) === (active.mode ?? "voice");
+      const prompt = active?.id === id ? active : waiting.get(id);
+      if (!prompt || responding.has(id) || (choice === "yes" && prompt !== active)) return;
+      const allowed = !document.hidden && approvalMode(latest.current.prefs, prompt.thread) === (prompt.mode ?? "voice");
       if (!choice || !allowed) send({ type: "skip", id });
       else if (choice === "yes") send({ type: "yes", id });
       else send({ type: "choose", id, choice });
-      reset();
+      if (prompt === active) reset();
+      else responding.add(id);
     }
     function toggle(prompt: VoicePrompt, mode: AutoYes) {
       if (active !== prompt || document.hidden || !prompt.supportsAutoYes) return;
@@ -94,7 +116,7 @@ export default function VoiceListener({ onTicket, onManual, token, prefs, sessio
         all: modes.all === "voice",
         overrides: Object.fromEntries(Object.entries(modes.overrides).map(([id, mode]) => [id, mode === "voice"])),
       };
-      send({ type: "subscribe", preferences, modes, watchManual: true });
+      send({ type: "subscribe", preferences, modes, watchManual: true, watchQueue: true });
     }
     async function begin(prompt: VoicePrompt) {
       if (active || document.hidden || approvalMode(latest.current.prefs, prompt.thread) !== (prompt.mode ?? "voice")) {
@@ -104,18 +126,10 @@ export default function VoiceListener({ onTicket, onManual, token, prefs, sessio
       const session = latest.current.sessions.find(s => s.backendId === "codex" && s.id === prompt.thread);
       const name = session?.displayName || prompt.thread.slice(-8);
       active = prompt;
-      const plan = latest.current.automatic.get(prompt.thread);
-      if (plan === "once" || plan === "remember") {
-        // Consume the next request even when it is manual-only. A queued
-        // request can arrive before React commits the new preferences.
-        const remaining = new Map(latest.current.automatic);
-        remaining.delete(prompt.thread);
-        latest.current.automatic = remaining;
-        setAutomatic(prompt.thread);
-        if (plan === "once" && prompt.supportsAutoYes && prompt.mode) {
-          send({ type: "autoYes", id: prompt.id, thread: prompt.thread, when: "immediate" });
-          return reset();
-        }
+      const plan = consumePlan(prompt.thread);
+      if (plan === "once" && prompt.supportsAutoYes && prompt.mode) {
+        send({ type: "autoYes", id: prompt.id, thread: prompt.thread, when: "immediate" });
+        return reset();
       }
       syncAuto();
       if (active !== prompt) return;
@@ -161,6 +175,7 @@ export default function VoiceListener({ onTicket, onManual, token, prefs, sessio
     }
     let connecting: AbortController | undefined;
     function disconnected(unauthorized: boolean) {
+      clearWaiting();
       onManual(undefined);
       reset();
       for (const id of latest.current.automatic.keys()) setAutomatic(id);
@@ -185,11 +200,34 @@ export default function VoiceListener({ onTicket, onManual, token, prefs, sessio
         try { message = JSON.parse(event.data); } catch { return; }
         if (message.type === "ready") attempt = 0;
         if (message.type === "manual") onManual(message.threads);
+        if (message.type === "queued") {
+          waiting.set(message.prompt.id, message.prompt);
+          setQueued([...waiting.values()]);
+        }
         if (message.type === "prompt") begin(message.prompt);
+        if (message.type === "promote") {
+          const { id } = message;
+          // A click and promotion can cross in flight. Wait for clear
+          // instead of starting speech or an automatic action a second time.
+          const prompt = waiting.get(id);
+          if (!prompt || responding.has(id)) return;
+          waiting.delete(id);
+          setQueued([...waiting.values()]);
+          begin(prompt);
+        }
         if (message.type === "elapsed" && armed && active?.id === message.id && active.thread === message.thread) {
           autoYes(active, "timeout");
         }
-        if (message.type === "clear" && active?.id === message.id) reset();
+        if (message.type === "clear") {
+          const pending = waiting.get(message.id);
+          if (pending) {
+            if ([...waiting.values()].find(p => p.thread === pending.thread) === pending) consumePlan(pending.thread);
+            responding.delete(message.id);
+            waiting.delete(message.id);
+            setQueued([...waiting.values()]);
+          }
+          if (active?.id === message.id) reset();
+        }
       };
       ws.onclose = event => {
         if (socket !== ws) return;
@@ -198,6 +236,7 @@ export default function VoiceListener({ onTicket, onManual, token, prefs, sessio
       };
     }
     function closeSocket() {
+      clearWaiting();
       onManual(undefined);
       clearTimeout(retry);
       connecting?.abort();
@@ -232,83 +271,123 @@ export default function VoiceListener({ onTicket, onManual, token, prefs, sessio
     };
   }, [token, warn, setAutomatic, onManual]);
 
+  const head = current?.prompt;
+  const prompts = useMemo(() => head ? [head, ...queued] : queued, [head, queued]);
   useLayoutEffect(() => {
-    const prompt = current?.prompt;
-    if (!prompt) return;
-    onTicket({ prompt, choose: choice => controls.current?.choose(prompt.id, choice) });
-    return () => onTicket(undefined);
-  }, [current?.prompt, onTicket]);
+    if (!prompts.length) return onTickets(undefined);
+    const tickets = new Map<string, ApprovalTicket>();
+    for (const prompt of prompts) {
+      if (!tickets.has(prompt.thread)) {
+        tickets.set(prompt.thread, { prompt, choose: choice => controls.current?.choose(prompt.id, choice) });
+      }
+    }
+    onTickets(tickets);
+  }, [prompts, onTickets]);
+  useLayoutEffect(() => () => onTickets(undefined), [onTickets]);
 
-  const ticket = current?.prompt;
+  // Preserve native navigation even if another session joins the queue.
+  const nativeInput = useRef(new WeakSet<VoicePrompt>());
   useLayoutEffect(() => {
-    if (!ticket?.options) return;
-    const { id, thread } = ticket;
+    if (!prompts.length) return;
     const paneSelector = '.session-pane[data-active="true"][data-agent="codex"]';
-    // Leave focus in the terminal. After native navigation or typing, Enter
-    // must follow Codex's own selection, which may have moved away from Yes.
-    let nativeInput = false;
     function keyDown(event: KeyboardEvent) {
       const target = event.target;
       if (!(target instanceof HTMLElement) || event.defaultPrevented || !event.isTrusted || document.hidden) return;
-      const inPopup = cardRef.current?.contains(target);
       const plainEnter = event.key === "Enter" && !event.isComposing && event.keyCode !== 229 &&
         !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
-      // Focused buttons keep their standard activation (including Skip and
-      // No). Hover alone never selects a persistent approval.
-      if (inPopup) {
+      let ticket: VoicePrompt | undefined;
+      if (cardRef.current?.contains(target)) {
         if (target.closest("button, input, label")) {
           if (event.key === "Enter" && (!plainEnter || event.repeat)) event.preventDefault();
           return;
         }
+        const id = target.closest<HTMLElement>("[data-ticket]")?.dataset.ticket;
+        ticket = prompts.find(prompt => prompt.id === id);
       } else {
         const terminal = target.matches(".native-terminal-cli .xterm-helper-textarea");
         if (!terminal && (target !== document.body || !plainEnter)) return;
         const pane = terminal ? target.closest<HTMLElement>(paneSelector) : document.querySelector<HTMLElement>(paneSelector);
-        if (!pane || pane.dataset.sessionId !== thread || pane.closest("[hidden]") || nativeInput) return;
-        if (!plainEnter && !["Shift", "Control", "Alt", "Meta"].includes(event.key)) nativeInput = true;
+        if (!pane || pane.closest("[hidden]")) return;
+        // Do not send a page shortcut to a queued row, which may even be
+        // outside the visible list. Other terminals keep their native keys.
+        const matching = prompts.find(prompt => prompt.thread === pane.dataset.sessionId);
+        if (!matching || nativeInput.current.has(matching)) return;
+        if (!plainEnter && !["Shift", "Control", "Alt", "Meta"].includes(event.key)) nativeInput.current.add(matching);
+        if (matching !== head) return;
+        ticket = matching;
       }
-      if (!plainEnter || document.querySelector('dialog[open], [aria-modal="true"], .model-picker')) return;
+      if (!plainEnter || !ticket?.options || document.querySelector('dialog[open], [aria-modal="true"], .model-picker')) return;
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) controls.current?.choose(id, "once");
+      if (!event.repeat) controls.current?.choose(ticket.id, "once");
     }
     window.addEventListener("keydown", keyDown, true);
     return () => window.removeEventListener("keydown", keyDown, true);
-  }, [ticket]);
+  }, [prompts, head]);
 
-  if (!current) return null;
-  const { prompt, name, until, silent } = current;
-  const title = silent ? "Codex approval" : "Voice Approval";
-  const choose = (choice?: ApprovalChoice) => controls.current?.choose(prompt.id, choice);
-  return <aside key={prompt.id} ref={cardRef} tabIndex={-1} className="voice-popup" aria-label={title}>
+  if (!prompts.length) return null;
+  return <aside ref={cardRef} className="voice-popup" aria-label="Codex approvals">
     <header>
-      <strong>{title}</strong>
-      <span className="voice-state">
-        {!silent && <span role="status">{until ? "Listening" : "Announcing…"}</span>}
-        {until && <VoiceCountdown until={until} />}
-        <button className="secondary compact-button" type="button" title="Skip and leave the request in Codex" onClick={() => choose()}>Skip</button>
-      </span>
+      <strong>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3 4 6v5q0 6 8 10 8-4 8-10V6Zm-4 9 3 3 5-6" />
+        </svg>
+        Codex approvals
+      </strong>
+      <span role="status">{prompts.length} pending</span>
     </header>
-    <div className="approval-content">
-      <b>{name}</b>
+    <div className="approval-list">
+      {prompts.map(prompt => {
+        const active = prompt === head ? current : undefined;
+        const name = active?.name || sessions.find(s => s.backendId === "codex" && s.id === prompt.thread)?.displayName || prompt.thread.slice(-8);
+        return <ApprovalRow key={prompt.id} prompt={prompt} name={name} until={active?.until}
+          voice={!!active && !active.silent} review={active?.review} plan={automatic.get(prompt.thread)}
+          choose={choice => controls.current?.choose(prompt.id, choice)}
+          toggle={active && (mode => controls.current?.toggle(prompt, mode))} />;
+      })}
+    </div>
+  </aside>;
+}
+
+function ApprovalRow({ prompt, name, until, voice, review, plan, choose, toggle }: {
+  prompt: VoicePrompt; name: string; until?: number; voice: boolean; review?: boolean; plan?: ApprovalPlan;
+  choose: (choice?: ApprovalChoice) => void; toggle?: (mode: AutoYes) => void;
+}) {
+  const [expanded, setExpanded] = useState(!prompt.options || !!review);
+  useLayoutEffect(() => { if (review) setExpanded(true); }, [review]);
+  return <section className="approval-request" tabIndex={-1} data-ticket={prompt.id} aria-label={name}>
+    <div className="approval-summary">
+      <button className="approval-name" type="button" aria-expanded={expanded} title={name + " · Command details"}
+        onClick={() => setExpanded(!expanded)}>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
+        <span>{name}</span>
+      </button>
+      {prompt.supportsAutoYes === false && <span className="auto-yes-indicator manual">Manual</span>}
+      {until && <VoiceCountdown until={until} />}
+      <button className="secondary compact-button" type="button" title="Skip and leave the request in Codex"
+        onClick={event => { if (event.detail <= 1) choose(); }}>Skip</button>
+    </div>
+    {voice && <div className="voice-state" role="status"><span>{until ? "Listening" : "Announcing…"}</span> · Say Yes to approve once</div>}
+    {prompt.options && <ApprovalButtons options={prompt.options} choose={choose} review={review} />}
+    {expanded && <div className="approval-content">
       {prompt.cwd && <small>{prompt.cwd}</small>}
       {prompt.reason && <p>{prompt.reason}</p>}
       <pre dir="ltr">{prompt.command}</pre>
-    </div>
-    {prompt.options && <ApprovalButtons options={prompt.options} choose={choose} review={current.review} />}
-    {prompt.options && <div className="approval-auto" role="group" aria-label="Auto Yes for this session">
-      <div>
-        <b>Auto Yes · This session</b>
-        {(["timeout", "immediate"] as const).map(mode => <label key={mode}>
-          <input type="checkbox" disabled={!prompt.supportsAutoYes} checked={automatic.get(prompt.thread) === mode}
-            onChange={() => controls.current?.toggle(prompt, mode)} />
-          {mode === "timeout" ? "After 3 min" : "Immediately"}
-        </label>)}
-      </div>
-      <small>{prompt.supportsAutoYes === undefined ? "Restart the Workbench gateway to enable Auto Yes."
-        : prompt.supportsAutoYes ? "Approves this and future commands in this session, including possible file changes. Reload or turn off to stop."
-        : "Manual approval required. Auto Yes is blocked for this command only."}</small>
+      {prompt.options && toggle && <div className="approval-auto" role="group" aria-label="Auto Yes for this session">
+        <div>
+          <b>Auto Yes · This session</b>
+          {(["timeout", "immediate"] as const).map(mode => <label key={mode}>
+            <input type="checkbox" disabled={!prompt.supportsAutoYes} checked={plan === mode}
+              onChange={() => toggle(mode)} />
+            {mode === "timeout" ? "After 3 min" : "Immediately"}
+          </label>)}
+        </div>
+        <small>{prompt.supportsAutoYes === undefined ? "Restart the Workbench gateway to enable Auto Yes."
+          : prompt.supportsAutoYes ? "Approves this and future commands in this session, including possible file changes. Reload or turn off to stop."
+          : "Manual approval required. Auto Yes is blocked for this command only."}</small>
+      </div>}
     </div>}
-    {!silent && <footer><span>Say <b>Yes</b> to approve once</span></footer>}
-  </aside>;
+  </section>;
 }

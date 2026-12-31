@@ -393,7 +393,9 @@ When Codex, Claude Code or OpenCode is working, its icon pulses in the sidebar a
 <details>
 <summary>Codex command approvals · Popup only and Voice Approval</summary>
 
-**Popup only** is on by default. It shows the session, working directory, command, reason when supplied, and a three-minute countdown. It needs no microphone or speech support. Change the default in **Settings → Codex approvals**, or use **•••** on a session in Sessions, Board, Graph or a split pane. Each session can use one mode or have alerts switched off. Individual choices take precedence in this browser. **Turn off all** clears the exceptions too.
+**Popup only** is on by default and needs no microphone or speech support. The **Codex approvals** panel stays in the lower right across sessions. It shows the pending count and lists requests in arrival order. Four compact rows fit on a full-size screen. Scroll for more, or expand a session name to check the command, working directory and reason before choosing an action. You can handle any row first. The panel closes when the last row clears.
+
+Change the default in **Settings → Codex approvals**, or use **•••** on a session in Sessions, Board, Graph or a split pane. Each session can use one mode or have alerts switched off. Individual choices take precedence in this browser. **Turn off all** clears the exceptions too.
 
 Keep a Workbench tab visible. Both modes use the actions offered by the live Codex request.
 
@@ -405,7 +407,7 @@ Press **Enter** to approve once while the matching Codex session is active and i
 
 Open **Status → Approve** in a Codex session to set alerts or choose how to handle a request in advance. A pending request shows the same choices as its popup. Under **Next request**, **Yes** approves once if the command is eligible. A blocked command also consumes this choice. **Yes, remember** asks you to review the actual rule in the next popup. Only your explicit confirmation saves it.
 
-**Auto Yes** starts off. Choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. The choice applies to the current and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. Only one preset can be active. Select it again, use **••• → Turn off Auto Yes**, or reload the page to clear it.
+**Auto Yes** starts off. Its sidebar badge appears only while the session is working. Going idle hides the badge and keeps your choice for the next task. Choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. The choice applies to the current and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. Only one preset can be active. Select it again, use **••• → Turn off Auto Yes**, or reload the page to clear it.
 
 **Manual** replaces the sidebar badge when a command needs your decision. While the approval connection stays open, the badge also covers queued requests and remains after **Skip** or timeout until Codex resolves the request. Older session hosts show it only while the popup is open. Your ongoing Auto Yes setting resumes for eligible commands.
 
@@ -413,7 +415,7 @@ The gateway checks the whole command for deletion commands such as `rm`, Git com
 
 **Voice Approval** is opt-in. Workbench announces the session and starts the countdown when **Listening** appears. Review the command, say **Yes** and pause. A final transcript containing only “Yes”, even if repeated, approves once. Only activating the second button can save a rule. Anyone nearby or recorded audio could trigger one-time approval, so use voice only in a trusted space.
 
-Clicking elsewhere or switching sessions in Workbench keeps the current request open. Hiding the tab stops the microphone while the countdown continues. Return before the deadline to resume listening if the request is still pending and connected. Unrelated speech can be ignored. Clicking **Skip**, a spoken **No** or an ambiguous “Yes” leaves the command for manual review in Codex. A timeout does the same unless **After 3 min** is active for this request and the tab is visible and connected. Concurrent requests are presented one at a time, each with its own countdown.
+Clicking elsewhere or switching sessions in Workbench keeps the current request open. Hiding the tab stops the microphone while the countdown continues. Return before the deadline to resume listening if the request is still pending and connected. Unrelated speech can be ignored. Clicking **Skip**, a spoken **No** or an ambiguous “Yes” leaves the command for manual review in Codex. A timeout does the same unless **After 3 min** is active for this request and the tab is visible and connected. Only the first request in the queue starts its three-minute countdown, voice prompt or automatic approval. Handling another row manually leaves that countdown running.
 
 Voice requires HTTPS or localhost, a microphone, a local English speaking voice and on-device English speech recognition. First use may download a browser language pack. Workbench never sends audio to the gateway or falls back to cloud recognition. Both modes support Codex **Auto** sessions connected through the shared daemon. Private **Proxy** and **Direct** launches, file changes, extra permissions, and requests without a reliable command ID stay in the CLI.
 

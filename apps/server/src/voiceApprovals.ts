@@ -19,6 +19,7 @@ interface Pending {
   turn: string;
   item: string;
   expires: number;
+  previewed?: boolean;
   listening?: boolean;
   armed?: boolean;
   elapsed?: boolean;
@@ -74,7 +75,7 @@ function decisionFor(action: VoiceAction, options: ApprovalOptions) {
 // A ticket only refers to a live RPC on its original private connection.
 // With no listener, nothing is stored and no requests are replayed on enable.
 export class VoiceApprovals {
-  private readonly listeners = new Map<WebSocket, VoicePreferences & { watchManual: boolean }>();
+  private readonly listeners = new Map<WebSocket, VoicePreferences & { watchManual: boolean; watchQueue: boolean }>();
   private readonly queue: Pending[] = [];
   private readonly manual = new Set<ManualRequest>();
   private timer?: NodeJS.Timeout;
@@ -94,13 +95,23 @@ export class VoiceApprovals {
       if (action?.type === "subscribe") {
         const prefs = parseVoicePreferences(action.modes ?? action.preferences);
         if (!prefs) return;
-        this.listeners.set(socket, { ...prefs, watchManual: action.watchManual === true });
+        this.listeners.set(socket, { ...prefs, watchManual: action.watchManual === true, watchQueue: action.watchQueue === true });
         this.resolve(p => p.owner === socket && approvalMode(prefs, p.prompt.thread) !== p.prompt.mode);
         this.send(socket, { type: "ready" });
         return;
       }
       const current = this.queue[0];
-      if (!current || current.owner !== socket || current.prompt.id !== action?.id) return;
+      if (!current) return;
+      // Only explicit clicks on a delivered ticket may bypass FIFO. Timers,
+      // one-shot plans and the microphone always belong to the queue head.
+      if (action?.id !== current.prompt.id) {
+        if (action?.type !== "choose" && action?.type !== "skip") return;
+        const queued = this.queue.find(p => p.previewed && p.owner === socket && p.prompt.id === action.id);
+        if (!queued) return;
+        if (action.type === "skip" || performance.now() >= queued.expires) return this.remove(p => p === queued);
+        return this.respond(queued, action);
+      }
+      if (current.owner !== socket) return;
       const now = performance.now();
       if (action.type === "skip" || now >= current.expires) return this.remove(p => p === current);
       if (action.type === "armTimeout") {
@@ -124,14 +135,18 @@ export class VoiceApprovals {
       } else if (this.deadline && now >= this.deadline && !(current.elapsed && action.type === "choose" && action.choice === "no")) {
         return this.remove(p => p === current);
       }
-      // Only the original RPC supplies the arguments, never the browser.
-      const decision = action.type === "autoYes" ? "accept" : decisionFor(action, current.prompt.options);
-      if (!decision) return;
-      if (current.source.readyState === current.source.OPEN && socket.readyState === socket.OPEN) {
-        current.source.send(JSON.stringify({ id: current.request, result: { decision } }));
-      }
-      this.answered(current.source, current.request);
+      this.respond(current, action);
     });
+  }
+
+  private respond(current: Pending, action: VoiceAction) {
+    // Only the original RPC supplies the arguments, never the browser.
+    const decision = action.type === "autoYes" ? "accept" : decisionFor(action, current.prompt.options);
+    if (!decision) return;
+    if (current.source.readyState === current.source.OPEN && current.owner.readyState === current.owner.OPEN) {
+      current.source.send(JSON.stringify({ id: current.request, result: { decision } }));
+    }
+    this.answered(current.source, current.request);
   }
 
   request(source: WebSocket, thread: string, request: RequestId, params: Record<string, unknown>): void {
@@ -168,8 +183,10 @@ export class VoiceApprovals {
         this.manual.add({ ...ref, prompt: { thread, mode } });
         this.notifyManual(owner);
       }
-      this.queue.push({ ...ref, prompt, expires });
+      const previewed = this.queue.length > 0 && this.listeners.get(owner)?.watchQueue;
+      this.queue.push({ ...ref, prompt, expires, previewed });
       if (this.queue.length === 1) this.next();
+      else if (previewed) this.send(owner, { type: "queued", prompt });
       return;
     }
   }
@@ -216,12 +233,14 @@ export class VoiceApprovals {
     const first = this.queue[0];
     if (!first) return;
     for (let i = this.queue.length - 1; i >= 0; --i) {
-      if (matches(this.queue[i]!)) this.queue.splice(i, 1);
+      const entry = this.queue[i]!;
+      if (!matches(entry)) continue;
+      this.queue.splice(i, 1);
+      if (entry === first || entry.previewed) this.send(entry.owner, { type: "clear", id: entry.prompt.id });
     }
     if (this.queue[0] === first) return;
     clearTimeout(this.timer);
     this.deadline = 0;
-    this.send(first.owner, { type: "clear", id: first.prompt.id });
     this.next();
   }
 
@@ -231,11 +250,13 @@ export class VoiceApprovals {
       if (first.owner.readyState === first.owner.OPEN && first.source.readyState === first.source.OPEN &&
           first.expires > performance.now()) {
         first.expires = Math.min(first.expires, performance.now() + ANNOUNCEMENT_TIMEOUT_MS + VOICE_WINDOW_MS + CONFIRM_TIMEOUT_MS);
-        this.send(first.owner, { type: "prompt", prompt: first.prompt });
+        // The owner already has the command and rule. Only send its ID again.
+        this.send(first.owner, first.previewed ? { type: "promote", id: first.prompt.id } : { type: "prompt", prompt: first.prompt });
         this.timeout(first, Math.min(ANNOUNCEMENT_TIMEOUT_MS, first.expires - performance.now()));
         return;
       }
       this.queue.shift();
+      if (first.previewed) this.send(first.owner, { type: "clear", id: first.prompt.id });
     }
   }
 
