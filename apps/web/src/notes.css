@@ -127,3 +127,15 @@
   color: var(--aw-secondary);
   font-size: 11px;
 }
+
+@container notes (max-width: 520px) {
+  /* Keep the editor in place when the first save adds the timestamp. */
+  .study-notes > header .notes-modes {
+    order: 1;
+    flex: 1 0 100%;
+  }
+
+  .study-notes > header .notes-modes button {
+    flex: 1;
+  }
+}

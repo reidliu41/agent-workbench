@@ -183,8 +183,20 @@ try {
     await page.waitForFunction(() => !document.querySelector(".shell-workspace"));
     await page.click(toggle); await waitCount(3);
   }
-  await page.reload({ waitUntil: "networkidle" });
-  await page.click(toggle); await waitCount(3);
+  // Open shells are remembered per session. Hold the capability response to prove
+  // that a restored Shell waits for it instead of attaching a fallback terminal.
+  const opens = async () => (await sentShell()).filter((m) => m.type === "shell.open").length;
+  let release;
+  const health = new Promise((resolve) => { release = resolve; });
+  await page.route("**/api/health", async (route) => { await health; await route.continue(); });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector('aside[aria-label="Shell"]');
+  assert.equal(await opens(), 0, "no fallback shell before capabilities arrive");
+  release();
+  await waitCount(3);
+  await page.unroute("**/api/health");
+  assert.equal(await opens(), 3, "one attachment per visible shell");
+  assert.equal(await page.$eval(toggle, (el) => el.getAttribute("aria-expanded")), "true");
   const savedRatio = (await api(endpoint + "layout")).tabs[0].ratio;
   assert.ok(savedRatio > .53);
   assert.ok(Math.abs((await boxHeight("main")) - ((await page.$eval(".shell-canvas", (node) => node.getBoundingClientRect().height)) - 9) * savedRatio) <= 1);

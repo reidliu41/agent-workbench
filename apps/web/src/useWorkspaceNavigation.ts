@@ -1,4 +1,4 @@
-import type { SessionBoardColumn } from "@agent-workbench/protocol";
+import type { PullRef, SessionBoardColumn } from "@agent-workbench/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stripTokenFromUrl } from "./auth";
 
@@ -16,9 +16,15 @@ export interface BoardViewport {
   left: number;
   columns: Partial<Record<SessionBoardColumn, number>>;
 }
+export type SessionPanel = "shell" | "notes" | PullRef;
+export interface PanelMemory {
+  initial?: SessionPanel;
+  save: (panel?: SessionPanel) => void;
+}
 interface WorkspaceUI {
   search: string;
   boards: Record<string, BoardViewport>;
+  panels?: Record<string, SessionPanel>;
 }
 interface HistoryEntry {
   id: string;
@@ -39,6 +45,45 @@ const backendIds = [
 let sequence = 0;
 const newId = () => `${Date.now().toString(36)}-${++sequence}`;
 const NAVIGATION_SNAPSHOT_LIMIT = 100;
+const PANEL_MEMORY_LIMIT = 32;
+const PANEL_KEY_LIMIT = 256;
+const PULL_REPO_LIMIT = 200;
+
+function readPanel(value: unknown): SessionPanel | undefined {
+  if (value === "shell" || value === "notes") {
+    return value;
+  }
+  if (!value || typeof value !== "object" || !("repo" in value) || !("number" in value)) {
+    return undefined;
+  }
+  const { repo, number } = value;
+  if (
+    typeof repo !== "string" ||
+    repo.length === 0 ||
+    repo.length > PULL_REPO_LIMIT ||
+    typeof number !== "number" ||
+    !Number.isInteger(number) ||
+    number <= 0
+  ) {
+    return undefined;
+  }
+  return { repo, number };
+}
+
+// Browser history is script-writable, so remembered panels are untrusted input.
+function readPanels(value: unknown): Record<string, SessionPanel> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const panels: Record<string, SessionPanel> = {};
+  for (const [key, panel] of Object.entries(value).slice(0, PANEL_MEMORY_LIMIT)) {
+    const valid = readPanel(panel);
+    if (valid && key.length <= PANEL_KEY_LIMIT) {
+      panels[key] = valid;
+    }
+  }
+  return panels;
+}
 
 export function rememberNavigationSnapshot<T>(
   snapshots: Map<string, T>,
@@ -114,9 +159,11 @@ function routeUrl(route: WorkspaceRoute): URL {
 }
 function initialEntry(): HistoryEntry {
   const saved = window.history.state?.[stateKey] as HistoryEntry | undefined;
-  return saved?.id && saved.ui && typeof saved.ui.search === "string" && saved.ui.boards
-    ? saved
-    : { id: newId(), ui: { search: "", boards: {} } };
+  if (!(saved?.id && saved.ui && typeof saved.ui.search === "string" && saved.ui.boards)) {
+    return { id: newId(), ui: { search: "", boards: {} } };
+  }
+  const panels = readPanels(saved.ui.panels);
+  return panels ? { ...saved, ui: { ...saved.ui, panels } } : saved;
 }
 function saveEntry(entry: HistoryEntry, url = window.location.href): void {
   window.history.replaceState(
@@ -194,6 +241,33 @@ export function useWorkspaceNavigation() {
   }, []);
   const getRoute = useCallback(() => current.current.route, []);
   const getEntryId = useCallback(() => current.current.entry.id, []);
+  // Remember only the panel identity beside the existing per-tab layout. The pane
+  // owns rendering, so a change never re-renders the app or writes a history entry.
+  const panelMemory = useCallback(
+    (key: string): PanelMemory => ({
+      initial: current.current.entry.ui.panels?.[key],
+      save(panel) {
+        const target = current.current.entry;
+        if (target.ui.panels?.[key] === panel) {
+          return;
+        }
+        const panels = { ...target.ui.panels };
+        if (panel) {
+          panels[key] = panel;
+        } else {
+          delete panels[key];
+        }
+        // Keep the persisted entry small; the oldest sessions are forgotten first.
+        const excess = Object.keys(panels).length - PANEL_MEMORY_LIMIT;
+        for (const stale of Object.keys(panels).slice(0, excess)) delete panels[stale];
+        target.ui = { ...target.ui, panels };
+        rememberNavigationSnapshot(snapshots.current, target.id, target.ui);
+        // The browser can snapshot this entry before pagehide, so persist it now.
+        saveEntry(target);
+      },
+    }),
+    [],
+  );
   return {
     route,
     navigate,
@@ -203,5 +277,6 @@ export function useWorkspaceNavigation() {
     entryId: current.current.entry.id,
     setSearch,
     saveBoardViewport,
+    panelMemory,
   };
 }

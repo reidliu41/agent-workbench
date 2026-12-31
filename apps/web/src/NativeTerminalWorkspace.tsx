@@ -1,9 +1,4 @@
-import type {
-  LinkedPull,
-  SessionQuestion,
-  SessionQuestionListResponse,
-  Task,
-} from "@agent-workbench/protocol";
+import type { SessionQuestion, SessionQuestionListResponse, Task } from "@agent-workbench/protocol";
 import { Alert, Badge, Button } from "@madronis/react";
 import React, { useEffect, useRef, useState } from "react";
 import { AnswerLineToggle } from "./AnswerLineToggle";
@@ -25,6 +20,7 @@ import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
 import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
 import { useTerminalSession } from "./useTerminalSession";
+import type { PanelMemory, SessionPanel } from "./useWorkspaceNavigation";
 
 const PullDetail = React.lazy(() => import("./pulls/Detail").then((m) => ({ default: m.Detail })));
 const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
@@ -46,6 +42,7 @@ export default function NativeTerminalWorkspace({
   onSaveSummary,
   onTaskUpdated,
   onToggleSplit,
+  panelMemory,
   splitActive = false,
 }: {
   task: Task;
@@ -54,15 +51,13 @@ export default function NativeTerminalWorkspace({
   onSaveSummary: (summary: string) => Promise<Task>;
   onTaskUpdated: (task: Task) => void;
   onToggleSplit?: () => void;
+  panelMemory: PanelMemory;
   splitActive?: boolean;
 }): React.JSX.Element {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(terminalZoomKey);
-  const [shellOpen, setShellOpen] = useState(false);
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [prOpen, setPrOpen] = useState(false);
-  const sideOpen = shellOpen || notesOpen || prOpen;
+  const [selected, selectPanel] = useState<SessionPanel | undefined>(panelMemory.initial);
   const [revealShell, setRevealShell] = useState<{ id: string }>();
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
@@ -79,7 +74,19 @@ export default function NativeTerminalWorkspace({
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const [links, updatePull] = useLinkedPulls(task);
-  const [pull, setPull] = useState<LinkedPull>();
+  // Resolve a remembered pull against today's links before opening its detail view.
+  const pull =
+    typeof selected === "object"
+      ? links.find((link) => link.repo === selected.repo && link.number === selected.number)
+      : undefined;
+  const notesOpen = selected === "notes";
+  const shellOpen = selected === "shell";
+  const prOpen = pull !== undefined;
+  const sideOpen = shellOpen || notesOpen || prOpen;
+  function setPanel(next?: SessionPanel): void {
+    selectPanel(next);
+    panelMemory.save(next);
+  }
   const [initial, setInitial] = useState<string>();
   const [manual, setManual] = useState(false);
   const [pullError, setPullError] = useState("");
@@ -145,15 +152,19 @@ export default function NativeTerminalWorkspace({
   };
   const maxShellWidth = Math.max(160, workspaceWidth - Math.min(320, workspaceWidth * 0.4) - 12);
   const visibleShellWidth = Math.min(shellWidth, maxShellWidth);
+  // Stays undefined until the capability is known, so a restored Shell never
+  // attaches a fallback terminal before the layout capability arrives.
   const [shellPanes, setShellPanes] = useState<number>();
   useEffect(() => {
     const controller = new AbortController();
     void fetch("/api/health", { signal: controller.signal, cache: "no-store" })
       .then((response) => response.json())
       .then((health: { features?: { shellPanes?: number } }) => {
-        if (!controller.signal.aborted) setShellPanes(health.features?.shellPanes);
+        if (!controller.signal.aborted) setShellPanes(health.features?.shellPanes === 1 ? 1 : 0);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!controller.signal.aborted) setShellPanes(0);
+      });
     return () => controller.abort();
   }, []);
 
@@ -232,31 +243,28 @@ export default function NativeTerminalWorkspace({
       rememberShell(task.id, id);
       setRevealShell({ id });
     }
-    setNotesOpen(false);
-    setShellOpen(true);
+    setPanel("shell");
   }
 
   function toggleShell(): void {
-    setNotesOpen(false);
-    setShellOpen((open) => !open);
+    setPanel(shellOpen ? undefined : "shell");
   }
 
   function toggleNotes(): void {
-    setShellOpen(false);
-    setNotesOpen((open) => !open);
+    setPanel(notesOpen ? undefined : "notes");
   }
 
   function toggleSide(): void {
-    setNotesOpen(false);
-    setShellOpen((open) => notesOpen || !open);
+    setPanel(notesOpen || !shellOpen ? "shell" : undefined);
   }
 
   function resizeShell(clientX: number): void {
     const bounds = workspaceRef.current?.getBoundingClientRect();
     if (!bounds) return;
     const width = bounds.right - clientX;
-    if (width < 64) setNotesOpen(false);
-    setShellOpen(width >= 64 && !notesOpen);
+    // Notes and PR keep their place while the divider moves; the shell opens with the width.
+    if (width < 64) setPanel(undefined);
+    else if (!notesOpen && !prOpen) setPanel("shell");
     if (width >= 64) setShellWidth(Math.max(160, Math.min(width, maxShellWidth)));
   }
 
@@ -292,11 +300,10 @@ export default function NativeTerminalWorkspace({
                   type="button"
                   className="secondary compact-button"
                   title={`${link.repo} · ${link.title}`}
-                  aria-pressed={prOpen && pull?.repo === link.repo && pull.number === link.number}
+                  aria-pressed={pull === link}
                   onClick={() => {
-                    setPull(link);
                     setPullError("");
-                    setPrOpen(!(prOpen && pull?.repo === link.repo && pull.number === link.number));
+                    setPanel(pull === link ? undefined : { number: link.number, repo: link.repo });
                   }}
                 >
                   <span aria-hidden="true">⑂</span> #{link.number} {link.state}
@@ -522,7 +529,7 @@ export default function NativeTerminalWorkspace({
       </section>
       {/* biome-ignore lint/a11y/useSemanticElements: WAI-ARIA focusable window splitter separator wraps the collapse button; <hr> is a void element */}
       <div
-        aria-label={`Resize ${notesOpen ? "notes" : "shell"}`}
+        aria-label={`Resize ${notesOpen ? "notes" : prOpen ? "PR" : "shell"}`}
         aria-orientation="vertical"
         aria-valuemax={Math.round(maxShellWidth)}
         aria-valuemin={0}
@@ -535,15 +542,17 @@ export default function NativeTerminalWorkspace({
           if (event.target !== event.currentTarget) return;
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            const next =
-              (sideOpen ? visibleShellWidth : 0) + (event.key === "ArrowLeft" ? 32 : -32);
-            if (notesOpen && next < 160) setNotesOpen(false);
-            else setShellOpen(next >= 160 || (!sideOpen && event.key === "ArrowLeft"));
+            const grow = event.key === "ArrowLeft";
+            const next = (sideOpen ? visibleShellWidth : 0) + (grow ? 32 : -32);
+            const open = next >= 160 || (!sideOpen && grow);
+            // Notes and PR only collapse below the minimum width; the shell also follows the width.
+            const pinned = notesOpen || prOpen;
+            if (pinned ? next < 160 : !open) setPanel(undefined);
+            else if (!pinned) setPanel("shell");
             setShellWidth(Math.min(maxShellWidth, Math.max(160, next)));
           } else if (event.key === "Home") {
             event.preventDefault();
-            setNotesOpen(false);
-            setShellOpen(false);
+            setPanel(undefined);
           } else if (event.key === "Enter") {
             event.preventDefault();
             toggleSide();
@@ -585,7 +594,7 @@ export default function NativeTerminalWorkspace({
           <div className="pr-side-tools">
             <button
               className="secondary compact-button"
-              onClick={() => setPrOpen(false)}
+              onClick={() => setPanel(undefined)}
               type="button"
             >
               ‹ Agent CLI
@@ -602,7 +611,7 @@ export default function NativeTerminalWorkspace({
                     sessionId: task.agentSessionId ?? task.id,
                     unlink: true,
                   });
-                  setPrOpen(false);
+                  setPanel(undefined);
                 } catch (e) {
                   setPullError(String(e));
                 }
@@ -616,7 +625,7 @@ export default function NativeTerminalWorkspace({
           <React.Suspense fallback={<p className="empty">Opening PR…</p>}>
             <PullDetail
               api={api}
-              close={() => setPrOpen(false)}
+              close={() => setPanel(undefined)}
               key={`${pull.repo}#${pull.number}`}
               onRead={({ overview }) => updatePull(overview)}
               target={pull}
@@ -627,16 +636,19 @@ export default function NativeTerminalWorkspace({
       {shellOpen ? (
         <aside aria-label="Shell" className="native-project-terminal">
           <React.Suspense fallback={null}>
-            <ProjectShellPanel
-              enabled={shellPanes === 1}
-              key={task.id}
-              maxWidth={maxShellWidth}
-              onClose={() => setShellOpen(false)}
-              onExpand={(width) => setShellWidth(Math.min(maxShellWidth, width))}
-              reveal={revealShell}
-              task={task}
-              token={token}
-            />
+            {/* Wait for the capability so a restored Shell never attaches a fallback terminal first. */}
+            {shellPanes !== undefined ? (
+              <ProjectShellPanel
+                enabled={shellPanes === 1}
+                key={task.id}
+                maxWidth={maxShellWidth}
+                onClose={() => setPanel(undefined)}
+                onExpand={(width) => setShellWidth(Math.min(maxShellWidth, width))}
+                reveal={revealShell}
+                task={task}
+                token={token}
+              />
+            ) : null}
           </React.Suspense>
         </aside>
       ) : null}

@@ -1,4 +1,4 @@
-import type React from "react";
+import React from "react";
 
 const compact = new Intl.DateTimeFormat(undefined, {
   day: "2-digit",
@@ -30,3 +30,25 @@ export function SessionTimestamp({
     </time>
   );
 }
+
+/** Shows when a note file was last written, in the device's local time. */
+export const NoteUpdated = React.memo(function NoteUpdated({
+  value,
+}: {
+  value?: string;
+}): React.JSX.Element | null {
+  if (!value) {
+    return null;
+  }
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    return null;
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join("-");
+  return (
+    <time dateTime={value}>
+      Updated: {day} {pad(date.getHours())}:{pad(date.getMinutes())}
+    </time>
+  );
+});

@@ -67,6 +67,11 @@ const LinkDialog = React.lazy(() =>
   import("./pulls/Dialogs").then((m) => ({ default: m.PullInput })),
 );
 
+// Open panels are remembered per native session, which survives task re-creation.
+function panelKey(task: Task): string {
+  return nativeSessionKey(task.backendId, task.agentSessionId ?? task.id, task.agentSessionProfile);
+}
+
 const token = getToken();
 
 function sessionPageUrl(session: NativeCliSession): string {
@@ -1258,6 +1263,7 @@ export function App(): React.JSX.Element {
                       if (splitTask) closeSplit();
                       else setSplitChooser(true);
                     }}
+                    panelMemory={navigation.panelMemory(panelKey(activeTask))}
                     splitActive={Boolean(splitTask)}
                     task={
                       selectedSession
@@ -1295,6 +1301,7 @@ export function App(): React.JSX.Element {
                         )
                       }
                       onToggleSplit={closeSplit}
+                      panelMemory={navigation.panelMemory(panelKey(splitTask))}
                       splitActive
                       task={splitTask}
                       token={token}

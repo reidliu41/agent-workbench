@@ -188,6 +188,7 @@ export interface Task {
   brainstorm?: BrainstormSessionConfig;
   modeId?: string;
   notes?: string;
+  notesUpdatedAt?: string;
   worktreePath?: string;
   workspaceKind?: "worktree" | "native";
   worktreeBranch?: string;
@@ -341,6 +342,7 @@ export interface StudyNote {
   path: string;
   text: string;
   revision: string | null;
+  updatedAt?: string;
 }
 
 export interface DeleteNativeCliSessionResponse {

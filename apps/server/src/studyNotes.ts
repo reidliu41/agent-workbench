@@ -54,7 +54,7 @@ async function read(path: string, label: string): Promise<StudyNote> {
     }
     const text = await file.readFile("utf8");
     if (Buffer.byteLength(text) > STUDY_NOTE_LIMIT) fail(413, "This note exceeds 8 MiB.");
-    return { path: label, text, revision: revision(text) };
+    return { path: label, text, revision: revision(text), updatedAt: info.mtime.toISOString() };
   } finally {
     await file.close();
   }
@@ -67,10 +67,13 @@ async function save(path: string, label: string, text: string, previous: string 
   const temporary = join(dirname(path), `.${randomUUID()}.tmp`);
   const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
     (constants.O_NOFOLLOW ?? 0), 0o600);
+  let updatedAt: string;
   try {
     try {
       await file.writeFile(text, "utf8");
       await file.sync();
+      // Read the time before the rename so the response matches the file the browser reads next.
+      updatedAt = (await file.stat()).mtime.toISOString();
     } finally {
       await file.close();
     }
@@ -79,7 +82,7 @@ async function save(path: string, label: string, text: string, previous: string 
     await unlink(temporary).catch(() => undefined);
     throw error;
   }
-  return { path: label, text, revision: revision(text) };
+  return { path: label, text, revision: revision(text), updatedAt };
 }
 
 export async function readStudyNote(root: string, task: Task): Promise<StudyNote> {

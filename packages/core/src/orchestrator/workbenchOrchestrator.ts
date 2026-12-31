@@ -1626,7 +1626,12 @@ export class WorkbenchOrchestrator {
     if (notes.length > 20000) {
       throw new Error("Session notes must be 20000 characters or fewer.");
     }
-    return this.updateTask({ ...task, notes, updatedAt: new Date().toISOString() });
+    // updateTask stamps updatedAt for every change, so notes keep their own stamp.
+    const updated = { ...task, notes };
+    if (notes !== (task.notes ?? "")) {
+      updated.notesUpdatedAt = new Date().toISOString();
+    }
+    return this.updateTask(updated);
   }
 
   async nativeSessionName(backendId: string, sessionId: string): Promise<string | undefined> {

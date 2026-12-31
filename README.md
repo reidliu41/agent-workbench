@@ -330,6 +330,16 @@ Open **Shell** in a session. Choose **Split down** or **Split right** to run ano
 - **Run in Shell** selects the last terminal you focused in this browser tab. Check the name and directory or choose another terminal before running. A busy terminal never redirects your command to a different one.
 - Collapse **Shell** to leave tasks running. **×** ends that terminal for everyone viewing the session. Workbench asks before closing a busy terminal or discarding unfinished input.
 - Layouts and names stay with the running session host across page reloads and managed gateway restarts. A full shutdown ends all terminals and clears their layouts.
+- Reloading a session in the same tab restores its open **Shell**, **Notes** or linked PR panel. A collapsed panel stays closed.
+
+</details>
+
+<details>
+<summary>Notes</summary>
+
+Open **Notes** in a Codex, Claude Code, OpenCode or Mad Hermes session to keep Markdown notes beside the terminal. **Preview** renders the note, **Edit** saves changes to the Workbench host, and **Raw** shows the source to read and copy. **Updated** shows the last save time in your device's local time (`YYYY-MM-DD HH:mm`). Wait for **Saved on the Workbench host** before closing the browser.
+
+Each session has one private file of up to 8 MiB under the gateway's notes directory. A save is rejected when the file changed on disk since it was loaded, so copy your draft before reloading it. A Brainstorm session's **Notes** tab shows the same **Updated** time after you save its discussion notes.
 
 </details>
 

@@ -2,6 +2,7 @@ import type { StudyNote } from "@agent-workbench/protocol";
 import { Button } from "@madronis/react";
 import React, { useEffect, useState } from "react";
 import { apiFetch } from "./auth";
+import { NoteUpdated } from "./SessionTimestamp";
 import "./notes.css";
 
 type Mode = "Preview" | "Edit" | "Raw";
@@ -143,7 +144,9 @@ export default function NotesPanel({
         );
       }
       const saved = (await response.json()) as StudyNote;
-      setNote((current) => (current ? { ...current, revision: saved.revision } : current));
+      setNote((current) =>
+        current ? { ...current, revision: saved.revision, updatedAt: saved.updatedAt } : current,
+      );
       setPhase(note.text === saved.text ? "saved" : "pending");
       setError("");
     } catch (failure) {
@@ -155,7 +158,10 @@ export default function NotesPanel({
   return (
     <div className="study-notes">
       <header>
-        <strong>Notes</strong>
+        <div className="note-heading">
+          <strong>Notes</strong>
+          <NoteUpdated value={note?.updatedAt} />
+        </div>
         <fieldset aria-label="Note view" className="notes-modes m-0 border-0 p-0">
           {(["Preview", "Edit", "Raw"] as const).map((view) => (
             <Button

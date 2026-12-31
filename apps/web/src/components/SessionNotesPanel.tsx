@@ -2,6 +2,7 @@ import type { Task } from "@agent-workbench/protocol";
 import { Pencil, Save, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
+import { NoteUpdated } from "../SessionTimestamp";
 import { RichMessage } from "./RichMessage";
 
 export interface SessionNotesPanelProps {
@@ -45,7 +46,10 @@ export function SessionNotesPanel({ onSave, task }: SessionNotesPanelProps): Rea
     <section className="session-notes-panel">
       <header>
         <div>
-          <h3>Session Notes</h3>
+          <div className="note-heading">
+            <h3>Session Notes</h3>
+            <NoteUpdated value={task?.notesUpdatedAt} />
+          </div>
           <p>Keep discussion notes, plans, and follow-up context with this session.</p>
         </div>
         <div className="session-notes-actions">

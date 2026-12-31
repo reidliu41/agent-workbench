@@ -996,6 +996,9 @@
     border-radius: var(--radius-lg);
     background: var(--aw-panel);
   }
+  .notes-panel {
+    container: notes / inline-size;
+  }
   .native-session-heading {
     display: flex;
     flex: 0 0 auto;
@@ -3564,6 +3567,20 @@
     display: grid;
     gap: 4px;
     min-width: 0;
+  }
+  .note-heading {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    align-items: baseline;
+    min-width: 0;
+  }
+
+  .note-heading time {
+    color: var(--aw-muted);
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
   }
   .session-notes-panel h3,
   .session-notes-panel p {
