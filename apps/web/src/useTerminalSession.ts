@@ -392,7 +392,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       fit.fit();
       if (keepBottom && buffer.viewportY < buffer.baseY) terminal.scrollToBottom();
       if (terminal.cols !== cols || terminal.rows !== rows) cancelNavigation(true);
-      send("resize", { cols: terminal.cols, rows: terminal.rows });
+      send("resize", { cols: terminal.cols, rows: terminal.rows, fitViewport: !mobile });
       questionRetries = 4;
       scheduleQuestionIndex();
     }
@@ -445,15 +445,15 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
         return;
       }
       socket = current;
-      let passiveOpen = false;
+      let openingSize: { cols: number; rows: number; preserveSize?: boolean } | undefined;
       current.addEventListener("open", () => {
         if (disposed || socket !== current) return;
         hasConnected = true;
         reconnectDelay = 500;
-        passiveOpen = !mobile && (passiveDesktop() || !hasViewport());
+        const passiveOpen = !mobile && (passiveDesktop() || !hasViewport());
         if (!mobile && !passiveOpen) fit.fit();
-        send("open", { cols: terminal.cols, rows: terminal.rows, preserveSize: passiveOpen || undefined,
-          startExited: paneId ? startExited : undefined });
+        openingSize = { cols: terminal.cols, rows: terminal.rows, preserveSize: passiveOpen || undefined };
+        send("open", { ...openingSize, fitViewport: !mobile && !passiveOpen, startExited: paneId ? startExited : undefined });
         startExited = false;
         if (restoreComposerOnConnect) {
           restoreComposerOnConnect = false;
@@ -497,19 +497,21 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
             // this pane. Keep it inside this viewport and resize the shared
             // process too, so native input wraps at the visible right edge.
             const capacity = !passiveDesktop() && hasViewport() ? fit.proposeDimensions() : undefined;
-            const nextCols = Math.min(cols, capacity?.cols ?? cols);
-            const nextRows = Math.min(rows, capacity?.rows ?? rows);
+            // A resize during launch can arrive before the PTY exists. Reconcile
+            // once on attach, including tabs that regained focus while opening.
+            const refit = !mobile && capacity && openingSize && (openingSize.preserveSize ||
+              openingSize.cols !== capacity.cols || openingSize.rows !== capacity.rows);
+            const nextCols = refit ? capacity.cols : Math.min(cols, capacity?.cols ?? cols);
+            const nextRows = refit ? capacity.rows : Math.min(rows, capacity?.rows ?? rows);
             if (terminal.cols !== nextCols || terminal.rows !== nextRows) cancelNavigation(true);
             terminal.resize(nextCols, nextRows);
             // Phones only request dimensions on local resize or desktop detach.
             // Another viewer may be in the process of attaching to this PTY.
-            if (!mobile && (nextCols !== cols || nextRows !== rows)) send("resize", { cols: nextCols, rows: nextRows });
+            if (!mobile && (nextCols !== cols || nextRows !== rows)) {
+              send("resize", { cols: nextCols, rows: nextRows, fitViewport: !!refit });
+            }
           }
-          // Focus may have returned while the initial snapshot was in flight.
-          if (passiveOpen) {
-            passiveOpen = false;
-            refitOnReturn();
-          }
+          openingSize = undefined;
           setCwd(message.terminal.cwd);
           if (message.terminal.status !== "running") menus?.reset();
           setStatus(message.terminal.status);

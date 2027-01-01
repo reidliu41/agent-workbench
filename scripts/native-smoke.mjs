@@ -229,7 +229,19 @@ try {
   await waitFor(() => restoredShell.output.includes("SHELL_RESTORED=kept"), "shell process survives detaching");
   const backgroundShell = await attach(task, "shell", 12, 3, undefined, "main", true);
   assert.deepEqual([backgroundShell.terminal.cols, backgroundShell.terminal.rows], [110, 35], "a background shell keeps the existing grid");
+  const resizeShell = (state, cols, fitViewport) =>
+    state.socket.send(JSON.stringify({ type: "shell.resize", taskId: task.id, cols, rows: 35, fitViewport }));
+  resizeShell(restoredShell, 150, true);
+  await waitFor(() => backgroundShell.terminal.cols === 150, "a focused Shell can widen the grid");
+  resizeShell(backgroundShell, 90);
+  const older = await attach(task, "shell", 90, 31);
+  assert.equal(older.terminal.cols, 150, "a legacy resize or attach must not shrink the focused Shell");
+  resizeShell(backgroundShell, 80, true);
+  await waitFor(() => older.terminal.cols === 80, "a newly focused pane can take over and shrink the grid");
+  older.socket.close();
   backgroundShell.socket.close();
+  restoredShell.socket.close();
+  await waitFor(() => backgroundShell.socket.readyState === WebSocket.CLOSED && restoredShell.socket.readyState === WebSocket.CLOSED, "release Shell sizing");
   const compactShell = await attach(task, "shell", 12, 3);
   assert.equal(compactShell.terminal.cols, 12, "a zoomed or narrow viewport must keep its actual column count");
   assert.equal(compactShell.terminal.rows, 3, "a zoomed or short viewport must not be expanded beyond its visible rows");

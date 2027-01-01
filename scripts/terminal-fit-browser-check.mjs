@@ -99,6 +99,53 @@ try {
   await footer(small).filter({ hasText: gridSize }).waitFor();
   assert.equal(await footer(small).innerText(), full, "a background reload must use the existing PTY dimensions");
   assert.equal(await widthOf(wide), wideWidth, "a background reload must not take control");
+
+  // Simulate a slow CLI launch. Resizes before the PTY exists have no target.
+  await wide.setViewportSize({ width: 1240, height: 960 });
+  await footer(wide).filter({ hasText: narrow }).waitFor();
+  await wide.addInitScript(() => {
+    if (sessionStorage.didDelayLaunch) return;
+    sessionStorage.didDelayLaunch = "1";
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      const { type } = JSON.parse(data);
+      if (type === "terminal.open") {
+        window.finishLaunch = () => {
+          WebSocket.prototype.send = send;
+          send.call(this, data);
+        };
+      } else if (type !== "terminal.resize") send.call(this, data);
+    };
+  });
+  await wide.reload();
+  await wide.waitForFunction(() => !!window.finishLaunch);
+  await wide.setViewportSize({ width: 2020, height: 960 });
+  await wide.waitForFunction(width => Math.round(document.querySelector(".native-terminal-cli .xterm-screen").getBoundingClientRect().width) === width, wideWidth);
+  await wide.evaluate(() => window.finishLaunch());
+  await footer(wide).filter({ hasText: full }).waitFor();
+  assert.equal(await widthOf(wide), wideWidth, "a stale initial size must not leave the active pane narrow");
+
+  // A tab loaded before foreground sizing echoes a narrow resize even when
+  // hidden. Check the shared PTY after that message, not just the local CSS.
+  const stale = { taskId: task.id, cols: 90, rows: 31 };
+  sender.send(JSON.stringify({ ...stale, type: "terminal.resize" }));
+  const snapshot = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Missing terminal snapshot")), 5000);
+    function readStatus(data) {
+      const message = JSON.parse(data);
+      if (message.type !== "terminal.status" || message.taskId !== task.id) return;
+      clearTimeout(timer);
+      sender.off("message", readStatus);
+      resolve(message.terminal);
+    }
+    sender.on("message", readStatus);
+  });
+  sender.send(JSON.stringify({ ...stale, type: "terminal.open", preserveSize: true }));
+  const grid = await snapshot;
+  assert.equal(grid.cols, Number(full.match(gridSize)[1]), "an old tab cannot shrink a focused terminal");
+  await wide.reload();
+  await footer(wide).filter({ hasText: full }).waitFor();
+  assert.equal(await widthOf(wide), wideWidth);
 } finally {
   sender.close();
   await browser.close();

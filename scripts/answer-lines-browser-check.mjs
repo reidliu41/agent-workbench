@@ -256,13 +256,13 @@ try {
   await toggle.click();
   await command("AW_LINES_DIGITS");
   await layer.locator('[data-line="3808"]').waitFor();
-  // A second viewer can shrink the shared PTY without resizing this pane.
+  // A second focused viewer can shrink the shared PTY without resizing this pane.
   // The unused columns must stay to the right of the text.
   const footer = surface.locator(".xterm-rows > :last-child");
   const [, cols, rows] = (await footer.innerText()).match(/esc latest (\d+)x(\d+)/).map(Number);
   const initial = await screen();
   for (const columns of [cols - 5, cols]) {
-    socket.send(JSON.stringify({ type: "terminal.resize", taskId: task.id, cols: columns, rows }));
+    socket.send(JSON.stringify({ type: "terminal.resize", taskId: task.id, cols: columns, rows, fitViewport: true }));
     await footer.filter({ hasText: `esc latest ${columns}x${rows}` }).waitFor();
     const grid = await screen();
     const number = await layer.locator('[data-line="3808"]').boundingBox();

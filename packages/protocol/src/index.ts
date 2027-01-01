@@ -1026,6 +1026,8 @@ export interface ClientMessage {
   startExited?: boolean;
   /** A background viewer attaching to an existing PTY keeps its current grid. */
   preserveSize?: boolean;
+  /** Desktop open/resize from a focused viewport, not a reply to a size broadcast. */
+  fitViewport?: boolean;
   type:
     | "subscribe.task"
     | "subscribe.activity"

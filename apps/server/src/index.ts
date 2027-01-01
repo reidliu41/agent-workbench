@@ -1354,6 +1354,11 @@ export async function prepareGateway(
           return;
         }
         if (query.activity === "1") return;
+        if (query.mobile !== "1" && (message.type === "terminal.open" || message.type === "shell.open" ||
+            message.type === "terminal.resize" || message.type === "shell.resize")) {
+          const viewer: TerminalSocket = connection;
+          viewer.fitViewport = message.fitViewport === true && !message.preserveSize;
+        }
         if (message.type === "subscribe.task") {
           connection.send(JSON.stringify({ type: "subscribed", taskId: message.taskId }));
         }
@@ -1428,13 +1433,17 @@ export async function prepareGateway(
     });
   });
 
-  return { app, activate() { terminals.captures = captures; } };
+  return { app, activate() {
+    terminals.captures = captures;
+    if (managed) TerminalManager.upgradeSizing(terminals);
+  } };
 }
 
 type TerminalSize = Pick<ClientMessage, "cols" | "rows" | "preserveSize">;
 
 interface TerminalSocket {
   readonly readyState: number;
+  fitViewport?: boolean;
   send(data: string): void;
 }
 
@@ -1555,11 +1564,40 @@ interface TerminalHandle {
   process: pty.IPty;
   rows: number;
   subscribers: Set<TerminalSocket>;
+  fittingViewer?: WeakRef<TerminalSocket>;
   task: Task;
+}
+
+// Older tabs echo every wider size back at their local width, even when hidden.
+// The first echo can arrive before attachSocket finishes flushing the snapshot.
+function allowTerminalResize(handle: TerminalHandle, socket?: TerminalSocket): boolean {
+  if (!socket) return true;
+  if (socket.readyState !== 1) return false;
+  const current = handle.fittingViewer?.deref();
+  if (socket.fitViewport) {
+    if (current !== socket) handle.fittingViewer = new WeakRef(socket);
+    return true;
+  }
+  if (current?.readyState === 1) return false;
+  // Opening at exactly the existing size does not call resize.
+  for (const viewer of handle.subscribers) {
+    if (viewer.fitViewport && viewer.readyState === 1) return false;
+  }
+  return true;
 }
 
 class TerminalManager {
   captures?: Awaited<ReturnType<typeof registerCaptures>>;
+
+  // A warm reload retains both the manager and existing socket handlers.
+  // Adopt only the two sizing entry points on pre-upgrade session hosts.
+  static upgradeSizing(host: TerminalManager): void {
+    if (host.viewportSizing) return;
+    host.resize = TerminalManager.prototype.resize;
+    host.resizeProjectShell = TerminalManager.prototype.resizeProjectShell;
+    host.viewportSizing = true;
+  }
+  private viewportSizing = true;
 
   captureReady(backend: string, session: string) {
     for (const [key, handle] of this.sessions) {
@@ -1805,7 +1843,7 @@ class TerminalManager {
 
   resize(taskId: string, cols?: number, rows?: number, socket?: TerminalSocket): void {
     const handle = this.sessions.get(terminalKey(taskId, "agent"));
-    if (!handle || handle.exited || this.mirrorsDesktop(handle, socket)) {
+    if (!handle || handle.exited || this.mirrorsDesktop(handle, socket) || !allowTerminalResize(handle, socket)) {
       return;
     }
     handle.cols = clampTerminalSize(cols, 2, 240, handle.cols);
@@ -2072,7 +2110,7 @@ class TerminalManager {
 
   resizeProjectShell(taskId: string, cols?: number, rows?: number, socket?: TerminalSocket, paneId = "main"): void {
     const handle = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
-    if (!handle || handle.exited || this.mirrorsDesktop(handle, socket)) {
+    if (!handle || handle.exited || this.mirrorsDesktop(handle, socket) || !allowTerminalResize(handle, socket)) {
       return;
     }
     handle.cols = clampTerminalSize(cols, 2, 240, handle.cols);
