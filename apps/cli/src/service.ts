@@ -5,7 +5,7 @@ import { chmod, lstat, mkdir, open, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { createLocalToken, mixProxyKeys } from "@agent-workbench/core";
+import { childEnvironment, createLocalToken, mixProxyKeys } from "@agent-workbench/core";
 import { createAccessUrls } from "@agent-workbench/server";
 
 const exec = promisify(execFile);
@@ -283,7 +283,7 @@ export function quoteUnit(value: string, expandEnvironment = false): string {
 
 export async function userSystemctl(args: string[], allowMissing = false): Promise<string> {
   if (process.platform !== "linux") throw new Error("Background management currently requires Linux with systemd --user. Use aw serve for a foreground server on this platform.");
-  try { return (await exec("systemctl", ["--user", ...args], { timeout: 30000, maxBuffer: 1024 * 1024 })).stdout; }
+  try { return (await exec("systemctl", ["--user", ...args], { env: childEnvironment(), timeout: 30000, maxBuffer: 1024 * 1024 })).stdout; }
   catch (error) {
     const result = error as { stdout?: string };
     if (allowMissing && result.stdout?.includes("LoadState=not-found")) return result.stdout;

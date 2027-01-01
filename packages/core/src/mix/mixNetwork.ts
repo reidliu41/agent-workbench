@@ -1,3 +1,4 @@
+import { childEnvironment } from "../security/process.js";
 import type { MixNetwork } from "@agent-workbench/protocol";
 
 const proxyNames = ["http_proxy", "https_proxy", "all_proxy", "no_proxy"] as const;
@@ -10,8 +11,7 @@ export function hasProxy(env: NodeJS.ProcessEnv): boolean {
 // Only the child receives the network settings. No proxy values go in room
 // state, CLI arguments, prompts or diagnostics.
 export function mixEnvironment(network: MixNetwork = "auto", saved?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  delete env.AGENT_WORKBENCH_TOKEN;
+  const env = childEnvironment();
   delete env.CODEX_THREAD_ID;
   if (network === "direct") {
     for (const key of mixProxyKeys) delete env[key];

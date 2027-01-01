@@ -1,3 +1,4 @@
+import { childEnvironment } from "@agent-workbench/core";
 import { execFile } from "node:child_process";
 import { createPrivateKey, randomBytes, X509Certificate } from "node:crypto";
 import { lstat, mkdtemp, rename, rm, unlink, writeFile } from "node:fs/promises";
@@ -40,7 +41,7 @@ export async function privateDirectory(path = directory) {
 
 async function openssl(cwd: string, args: string[]) {
   try {
-    return (await exec("openssl", args, { cwd, timeout: 15_000 })).stdout;
+    return (await exec("openssl", args, { env: childEnvironment(), cwd, timeout: 15_000 })).stdout;
   } catch {
     throw new Error("Could not issue a local certificate. Check that OpenSSL 1.1.1 or newer is installed and the HTTPS state directory is writable.");
   }

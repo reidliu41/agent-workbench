@@ -1,3 +1,5 @@
+import { assertSessionId, SESSION_UUID } from "../security/sessionId.js";
+import { childEnvironment } from "../security/process.js";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -20,7 +22,7 @@ class CodexRpc {
 
   constructor(env?: NodeJS.ProcessEnv) {
     this.child = spawn(process.env.CODEX_CLI_COMMAND ?? "codex", ["app-server", "--listen", "stdio://"], {
-      stdio: ["pipe", "pipe", "pipe"], env,
+      stdio: ["pipe", "pipe", "pipe"], env: childEnvironment(env),
     });
     const lines = createInterface({ input: this.child.stdout });
     this.child.stderr.on("data", (chunk: Buffer) => { this.stderr = (this.stderr + chunk.toString()).slice(-2000); });
@@ -142,17 +144,18 @@ export function listNativeCodexThreads(refresh = false, extraIds: string[] = [])
 }
 
 export function readNativeCodexThread(id: string): Promise<CodexThread> {
+  assertSessionId(id, "codex");
   return withCodexRpc(async (rpc) => (await rpc.request<{ thread: CodexThread }>("thread/read", {
     threadId: id, includeTurns: false,
   })).thread);
 }
 
 export async function deleteNativeCodexThread(id: string): Promise<void> {
-  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error("A native Codex session UUID is required.");
+  if (!SESSION_UUID.test(id)) throw new Error("A native Codex session UUID is required.");
   try {
     // The UI already confirmed this exact UUID. Use Codex's own deletion and
     // normal shared-daemon selection; never unlink history or project files.
-    await promisify(execFile)(process.env.CODEX_CLI_COMMAND ?? "codex", ["delete", id, "--force"], { timeout: 30_000, maxBuffer: 1024 * 1024 });
+    await promisify(execFile)(process.env.CODEX_CLI_COMMAND ?? "codex", ["delete", id, "--force"], { env: childEnvironment(), timeout: 30_000, maxBuffer: 1024 * 1024 });
   } catch (error) {
     const failure = error as Error & { stderr?: string };
     const message = failure.stderr?.trim() || failure.message;

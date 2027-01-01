@@ -1,3 +1,4 @@
+import { childEnvironment } from "@agent-workbench/core";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
@@ -131,7 +132,7 @@ async function schedule(seconds: number) {
   try {
     await exec("systemd-run", ["--user", "--collect", "--unit=" + id, "--on-active=" + seconds + "s",
       "--timer-property=AccuracySec=1s", "--timer-property=PartOf=" + name,
-      "systemctl", "--user", "stop", name], { timeout: 15000 });
+      "systemctl", "--user", "stop", name], { env: childEnvironment(), timeout: 15000 });
   } catch {
     throw new Error("Could not schedule automatic disconnection. Check systemd-run --user.");
   }

@@ -34,6 +34,12 @@ Keep the tunnel open and use the private loopback URL printed on the host. Check
 
 ## Actions that deserve review
 
+**Child processes.** AW removes `AGENT_WORKBENCH_TOKEN` and its internal saved proxy variables from the environments it passes to agents, project shells, Git and helper commands. The chosen network mode still controls ordinary proxy variables for agent launches. Provider credentials and CLI profiles remain available to the relevant tools. A process running as your account can still read your files and shell startup scripts.
+
+**Diagnostics.** AW masks the gateway token, URL credentials and common authorization and credential fields in its error messages. Request logging omits query strings. Inspect diagnostic text before sharing it. Terminal output, file contents, patches and private links shown by URL commands can still contain sensitive information.
+
+**Session files.** AW checks managed worktree paths and verifies that file operations resolve inside the selected workspace, including through symbolic links. File metadata uses at most 8 KiB of file content. Text previews above 10 MiB stream as JSON with the same fields as small previews. The browser can still allocate memory for the full response. Raw downloads stream from the checked file handle.
+
 **Native CLIs and Shell** run in the selected directory with access governed by the host account and the tool's own controls. Separate panes can write to the same checkout. A Git worktree separates checked-out files but cannot restrict a process to those files.
 
 **Codex approvals** apply to eligible live command requests from a compatible shared daemon. Popup only is the default. Yes accepts once. A remembered rule can cover future commands. Skip leaves the native decision pending. Turning off AW alerts does not approve the request.
