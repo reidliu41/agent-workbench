@@ -143,6 +143,7 @@ export async function createBackup(directory: string, store: string, browser: st
     // A gateway reload can keep an older session host without a snapshot callback.
     if (activity === undefined) await file(store + ".activity.json", activityPath, false, true);
     await database(store + ".mix.sqlite", "workbench/store.json.mix.sqlite");
+    await database(store + ".note-board.sqlite", "workbench/store.json.note-board.sqlite");
     await database(store + ".pr.sqlite", "workbench/store.json.pr.sqlite");
     await tree(join(dirname(store), "notes"), "workbench/notes", /^(codex|claude|opencode)\/[\w-]+\.md$/, 1);
     if (await folder(captures, "workbench/captures")) {

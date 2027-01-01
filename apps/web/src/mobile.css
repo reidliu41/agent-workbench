@@ -54,7 +54,7 @@
 .aw-mobile :is(.native-session-row,.session-board-card) .session-actions-button { top: 3px; right: 3px; width: 40px; height: 40px; }
 .aw-mobile .mobile-nav {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   padding: 6px 10px;
   border-top: 1px solid var(--aw-divider);
   background: var(--aw-sidebar);
@@ -62,6 +62,10 @@
 .aw-mobile .mobile-nav button {
   display: grid; justify-items: center; gap: 4px; padding: 6px 2px;
   font-size: 12px; font-weight: 600; background: transparent; color: var(--aw-secondary); border: 0;
+}
+@media (max-width: 380px) {
+  .aw-mobile .mobile-nav { padding-inline: 4px; }
+  .aw-mobile .mobile-nav button { font-size: 11px; }
 }
 .aw-mobile .mobile-nav svg { width: 21px; height: 21px; }
 .aw-mobile .mobile-nav button[aria-current] { color: var(--aw-accent); background: #253427; border-radius: 10px; }

@@ -93,8 +93,8 @@ try {
   }
   await views.hover();
   await menu.waitFor();
-  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["Settings", "Graph", "Board", "PR"]);
-  await menu.getByRole("button", { name: "Board" }).hover();
+  assert.deepEqual(await menu.getByRole("button").allTextContents(), ["Settings", "Graph", "Board", "Note Board", "PR"]);
+  await menu.getByRole("button", { name: "Board", exact: true }).hover();
   await delay(220);
   assert.ok(await menu.isVisible());
   await page.mouse.move(400, 300);
@@ -251,7 +251,7 @@ try {
   await phone.goto(base + "/mobile/?token=" + token);
   await phone.locator(".session-browser-tabs button").last().tap();
   assert.equal(await phone.getByRole("button", { name: "Views", exact: true }).count(), 0);
-  assert.deepEqual(await phone.locator(".mobile-nav button").allTextContents(), ["Sessions", "Board", "Graph", "PR", "Settings"]);
+  assert.deepEqual(await phone.locator(".mobile-nav button").allTextContents(), ["Sessions", "Board", "Notes", "Graph", "PR", "Settings"]);
   await phone.locator('.project-list[aria-busy="false"]').waitFor();
   await phone.getByRole("button", { name: "Expand all projects" }).tap();
   for (const width of [320, 375, 430]) {
@@ -288,5 +288,6 @@ try {
     await delay(150);
     await server.app.close();
   }
-  await rm(root, { recursive: true, force: true });
+  // A final fixture store write can race the temporary directory cleanup.
+  await rm(root, { recursive: true, force: true, maxRetries: 3 });
 }

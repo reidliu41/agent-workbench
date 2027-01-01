@@ -224,6 +224,11 @@ mix-rooms.json
 mix-rooms.json.*
 *.mix.sqlite.*
 
+# Dated copies and local previews of personal Note Board data.
+*.note-board.sqlite.*
+aw-note-board-*/
+aw-note-board-*.png
+
 # Local pull request cache, review history, session links and dated copies.
 *.pr.sqlite.*
 # PR browser checks can use a temporary directory inside the checkout.

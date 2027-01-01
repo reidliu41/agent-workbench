@@ -46,6 +46,7 @@ The table lists representative routes implemented in `apps/server/src`. The shar
 | --- | --- | --- |
 | Browser and capabilities | `/`, `/mobile/`, `/api/health`, `/api/runtime/config` | Serve the web build and report feature availability and configuration. |
 | Sessions and organization | `/api/native-sessions`, `/api/session-board`, `/api/session-graph`, `/api/handoffs` | Discover sessions, apply metadata changes and track handoff delivery. |
+| Note Board | `/api/note-board`, `/api/note-board/:id` | Return summaries on entry, load details on demand and persist changes in SQLite. Linking a session does not start a CLI. |
 | Agent CLI and Shell | `/ws`, `/api/sessions/:id/shell/layout`, `/api/sessions/:id/shell/selection` | Stream terminal data, manage the layout and check a command's destination. |
 | Activity and approvals | `/ws?activity=1`, `/api/activity`, `/ws/voice` | Send activity metadata, update read and mute state, and handle eligible Codex decisions. |
 | Mix | `/api/mix/:id`, `/ws/mix/:id` | Read and update rooms, then follow replies. |

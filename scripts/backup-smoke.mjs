@@ -89,6 +89,11 @@ try {
     assert.equal(res.statusCode,200);
     return res.json();
   };
+  const { note } = await patch("/api/note-board", { type:"note.add", note:{
+    title:"Personal item", body:"Review the plan", columnId:1, due:"", priority:"High",
+    checklist:[{text:"Draft",done:true}], links:[{backendId:"codex",sessionId:"test",title:"Example"}],
+  }});
+  await patch("/api/note-board", {type:"comment.add", id:note.id, text:"Reviewed"});
   const tag = await patch("/api/pr/tags", { name:"Read later", icon:"book" });
   fixture("state/aw.json.pr.sqlite", `
     INSERT INTO pulls(repo,number,title,state,review) VALUES('demo/project',123,'Example','open','approved');
@@ -146,7 +151,7 @@ try {
   const saved = name => readFile(join(folder,name),"utf8");
   const guide = await saved("RESTORE.md");
   assert.doesNotMatch(guide, /\p{Script=Han}|Prepare link|Save Link As/iu);
-  for (const instruction of ["Download backup", "Save As", "Restore browser data", "store.json.activity.json", "store.json.pr.sqlite", "codex/restore.sql", "opencode/restore.sql"]) {
+  for (const instruction of ["Download backup", "Save As", "Restore browser data", "store.json.activity.json", "store.json.note-board.sqlite", "store.json.pr.sqlite", "codex/restore.sql", "opencode/restore.sql"]) {
     assert.ok(guide.includes(instruction), instruction);
   }
   const store = JSON.parse(await saved("workbench/store.json"));
@@ -172,6 +177,8 @@ try {
     assert.equal((await readFile(join(folder, item.path))).length, item.bytes);
   }
   for (const [name, query, expected] of [["store.json.mix.sqlite","SELECT data FROM messages","mix reply"],
+    ["store.json.note-board.sqlite", `SELECT name || '/' || title || '/' || priority || '/' || checkedCount || '/' || linkCount || '/' || text
+      FROM columns c JOIN notes n ON n.columnId=c.id JOIN comments u ON u.noteId=n.id`, "To do/Personal item/High/1/1/Reviewed"],
     ["store.json.pr.sqlite",`SELECT name || '/' || icon || '/' || review || '/' || sessionId
       FROM pr_tags t JOIN pr_tag_links l ON l.tag=t.id JOIN pulls USING(repo,number) JOIN links USING(repo,number)
       WHERE number=123`, "Read later/book/approved/test"],

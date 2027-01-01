@@ -54,6 +54,7 @@ import { passPrompt } from "./pulls/session";
 const PullWorkspace = React.lazy(() => import("./pulls/Workspace"));
 const LinkDialog = React.lazy(() => import("./pulls/Dialogs").then(m => ({ default: m.PullInput })));
 const ProjectBrowser = React.lazy(() => import("./ProjectBrowser"));
+const NoteBoard = React.lazy(() => import("./noteBoard/NoteBoard"));
 const SessionGraph = React.lazy(() => import("./SessionGraph"));
 const CapturePanel = React.lazy(() => import("./CapturePanel"));
 const BackupSettings = React.lazy(() => import("./BackupSettings"));
@@ -252,8 +253,8 @@ function App(): React.JSX.Element {
   const [folderDialog, setFolderDialog] = useState<false | { agent: string; path?: string; pull?:PullStart }>(false);
   const creationBackend = folderDialog ? folderDialog.agent : backendId;
   const returnView = navigation.route.returnView;
-  const viewBeforeBoard = useRef<"session" | "settings" | "graph" | "prs">(returnView === "prs" || returnView === "settings" || returnView === "graph" ? returnView : "session");
-  const viewBeforeGraph = useRef<"session" | "settings" | "board" | "prs">(returnView === "prs" || returnView === "settings" || returnView === "board" ? returnView : "session");
+  const viewBeforeBoard = useRef<WorkspaceView>("session");
+  const viewBeforeGraph = useRef<WorkspaceView>("session");
   const [graphSessionToAdd, setGraphSessionToAdd] = useState<string>();
   const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfigResponse>();
   const [doctor, setDoctor] = useState<SystemDoctorResponse>();
@@ -283,8 +284,9 @@ function App(): React.JSX.Element {
   }, [organization.loaded, organization.graph.tags, selectedTags]);
 
   useEffect(() => {
-    if (view === "board") viewBeforeBoard.current = returnView === "prs" || returnView === "settings" || returnView === "graph" ? returnView : "session";
-    if (view === "graph") viewBeforeGraph.current = returnView === "prs" || returnView === "settings" || returnView === "board" ? returnView : "session";
+    const previous = returnView && returnView !== view ? returnView : "session";
+    if (view === "board") viewBeforeBoard.current = previous;
+    if (view === "graph") viewBeforeGraph.current = previous;
     if (view === "settings") void refreshSettings();
   }, [view, returnView]);
 
@@ -468,7 +470,7 @@ function App(): React.JSX.Element {
   const routeSession = catalogLoaded && sessionId ? sessions.find((session) => session.id === sessionId || session.taskId === sessionId) : undefined;
   const tabTitle = view === "session"
     ? routeSession?.displayName ?? activePane?.session.displayName
-    : { settings: "Settings", graph: "Graph", board: "Board", prs: "Pull requests" }[view];
+    : { settings: "Settings", graph: "Graph", board: "Board", notes: "Note Board", prs: "Pull requests" }[view];
 
   useEffect(() => {
     document.title = tabTitle?.trim() ? `${tabTitle.trim()} · Agent Workbench` : "Agent Workbench";
@@ -549,6 +551,10 @@ function App(): React.JSX.Element {
         {view === "settings" ? (
           <SettingsWorkspace agent={backendId} backends={backends} config={runtimeConfig} doctor={doctor} doctorRunning={doctorRunning} onRefresh={() => void refreshSettings()} />
         ) : null}
+        {view === "notes" && <React.Suspense fallback={<p className="empty">Loading Note Board…</p>}>
+          <NoteBoard api={api} backendId={backendId} catalogs={catalogs} loadCatalog={loadCatalog}
+            onOpen={link => layout.selectSession({ backendId: link.backendId, id: link.sessionId })} />
+        </React.Suspense>}
         {view === "board" ? <SessionBoard backendId={backendId} backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId}
           key={backendId} loading={loading || !catalogLoaded} onLoad={loadSessionBoard} onMove={moveSessionBoard} onOpen={(session) => void openSession(session)} onSessionMenu={showSessionMenu} sessions={boardSessions} cardDetails={boardCards}
           viewport={navigation.ui.boards[backendId]} restoreKey={navigation.entryId} onViewportChange={(viewport) => navigation.saveBoardViewport(backendId, viewport)}

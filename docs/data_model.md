@@ -13,6 +13,7 @@ The active store factory creates a `LocalStore`. The default catalog path is `~/
 | `S.activity.json` | Up to 100 finished or failed activity records, read state and muted session keys | `workbench/store.json.activity.json` |
 | `S.mix.sqlite` | Rooms, members, member defaults, tasks, conversation history and queue state | `workbench/store.json.mix.sqlite` |
 | `S.pr.sqlite` | Repositories, cached PRs, saved labels, tags and session links | `workbench/store.json.pr.sqlite` |
+| `S.note-board.sqlite` | Personal notes, custom columns, checklists, updates and session references | `workbench/store.json.note-board.sqlite` |
 | `D/notes/<backend>/<session-id>.md` | Saved Study notes | `workbench/notes/` |
 | `D/captures/` or `AGENT_WORKBENCH_CAPTURE_DIR` | Capture settings, index, pins, previews, images and recordings | `workbench/captures/` |
 | `~/.agent-workbench/{uploads,patches,snapshots,reports}/` | Clipboard images and artifacts from earlier workflows | Matching image, patch and Markdown files only |
@@ -38,7 +39,9 @@ Writes to the catalog are queued in the process. AW writes a temporary file and 
 
 **PR.** `repos` holds folder and label selections. `pulls` holds list metadata, GitHub review status and viewing history. `cache` holds response data, validators and timestamps. `links` pairs a repository and PR number with a backend and session ID. `pr_tags` defines names and icons. `pr_tag_links` assigns them to PRs. Deleting the database also loses personal tags and links.
 
-**Notes.** The gateway derives each path from the task. Saves include the previous content revision. A conflicting write returns HTTP 409 so the user can preserve a draft. The limit is 8 MiB per file. Open an old browser note at its original address to migrate it.
+**Note Board** uses one database per Workbench store, created on first use. The `columns` and `notes` tables preserve display order. Each note stores its Markdown, priority, due date, checklist and optional session references. The `comments` table stores dated updates. Deleting a note removes its updates and links. Session history and Study notes have independent lifetimes.
+
+**Study notes.** The gateway derives each path from the task. Saves include the previous content revision. A conflicting write returns HTTP 409 so the user can preserve a draft. The limit is 8 MiB per file. Open an old browser note at its original address to migrate it.
 
 ## Native profiles
 

@@ -12,7 +12,7 @@ Coding agents often run directly on a development machine or a test server, wher
 
 Desktop tools can also tie a workflow to a particular operating system or local setup. A browser-based interface lets you access the workspace across operating systems and devices, without depending on a specific desktop app or terminal. The coding agents and test tools still run in the environment where they are installed.
 
-On desktop, hover over or click **Views** beside **Projects** to open **Settings**, **Graph**, **Board** or **PR**. On mobile, use the bottom bar.
+On desktop, hover over or click **Views** beside **Projects** to open **Settings**, **Graph**, **Board**, **Note Board** or **PR**. On mobile, use the bottom bar.
 
 Use **Projects** to find conversations across agents, **Activity** to see who needs input, **Board** to track progress and **Graph** to connect related tasks. Open a Shell to test in the same environment. Sessions in one checkout share file changes. Choose separate working directories or Git worktrees when you need independent edits.
 
@@ -337,6 +337,20 @@ Choose **Projects** beside **Sessions** to group Codex CLI, Claude Code, OpenCod
 - On desktop, drag a session into the workspace or use **Open to the right** to compare sessions across agents. Each pane keeps its own terminal. Board and Graph follow the active agent.
 
 Opening Projects reads local session listings on demand. Browsing folders never resumes conversations or sends prompts. Large groups show 50 rows at a time, and search covers the full catalog.
+
+</details>
+
+<details>
+<summary>Note Board · track personal tasks and progress</summary>
+
+Open **Views → Note Board** on desktop or **Notes** on mobile. Choose **+ Note** to start with a title. You can use this board without opening any agent session.
+
+- Start with **To do**, **Doing** and **Done**. Add columns with **+ Column**. Use **•••** to rename a column, set its color or decide whether its notes count as done. Empty a column before deleting it.
+- Drag cards or column headers to reorder them. On touchscreens, drag the dotted grip. You can also change a card's column under **Edit note**.
+- Combine workflow and priority. For example, put a **High** priority note in **Doing** and give it a due date. Filter by priority or search by title.
+- Write Markdown, check off individual steps and record dated **Updates**. Use **+ Link session** to add context from one or more conversations. Linking saves the agent, session ID and display name. Only opening the link resumes a session. Removing a link or deleting a note leaves session history intact.
+
+Everyone with access to this Workbench store sees the same Note Board. Use **Refresh notes** to see changes from another device. **Settings → Backup** includes the board. The original **Board** organizes agent sessions, and **Study → Notes** keeps a separate Markdown file for each session.
 
 </details>
 
@@ -743,7 +757,7 @@ The [architecture and code map](docs/architecture.md) explains how the React des
 
 ## Storage and backup
 
-The default AW catalog is `~/.agent-workbench/store.json`. Activity, PRs, Mix, Notes and Capture have separate files. Native histories live in CLI profiles. Learn lessons and selected preferences live in the browser. See the [storage and recovery map](docs/data_model.md) for paths, custom locations and backup coverage.
+The default AW catalog is `~/.agent-workbench/store.json`. Activity, PRs, Mix, Note Board, Study notes and Capture have separate files. Native histories live in CLI profiles. Learn lessons and selected preferences live in the browser. See the [storage and recovery map](docs/data_model.md) for paths, custom locations and backup coverage.
 
 <details>
 <summary>Download and restore a private backup</summary>

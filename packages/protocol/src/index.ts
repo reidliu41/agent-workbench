@@ -1,3 +1,4 @@
+export * from "./noteBoard.js";
 export * from "./pulls.js";
 export * from "./mix.js";
 export * from "./shellLayout.js";

@@ -7204,6 +7204,7 @@ small {
   border-radius: 10px;
   box-shadow: 0 12px 36px #0008;
 }
+.view-menu[aria-label="Workspace views"] { width: 178px; }
 .view-menu button {
   display: flex;
   align-items: center;

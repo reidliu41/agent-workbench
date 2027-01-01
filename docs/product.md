@@ -9,7 +9,8 @@ Agent Workbench (AW) is a browser workspace for conversations running on a machi
 | Resume a conversation | **Sessions** → choose an agent → search | Open the CLI by its original ID and working directory. |
 | Find work across agents | **Projects** → **All agents** | Group catalog entries by full directory. Expand a folder to see matching sessions. |
 | See which tasks need attention | **Activity** bell | View pending input, working turns, finished results and failures. |
-| Organize progress | **Board** | Move cards between **To do**, **Doing** and **Done**. |
+| Organize agent sessions | **Board** | Move session cards between **To do**, **Doing** and **Done**. |
+| Track personal tasks | **Note Board** | Customize columns, set priorities and due dates, and record updates. Link sessions when useful. |
 | Coordinate dependent sessions | **Graph** | Arrange Stacks and dependencies. Configure a handoff on an eligible connection. |
 | Investigate a public pull request | **PR** → **+ Repo** or **Find PR** | Read the PR and link a session that works in a local folder. |
 | Ask several agents to discuss a problem | **Mix** → **+** | Choose a folder, name members and send a topic or mention. |

@@ -25,6 +25,7 @@ import { SHELL_SELECTION_LIMIT, VOICE_WINDOW_MS, type ShellSelectionTarget, type
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { readLessonReply } from "./learnReplies.js";
 import { registerPullRequests } from "./pullRequests.js";
+import { registerNoteBoard } from "./noteBoard.js";
 import { registerStudyNotes } from "./studyNotes.js";
 import { registerBackups, type BackupState } from "./backups.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
@@ -541,6 +542,7 @@ export async function prepareGateway(
     if (!task) throw new Error("Session not found.");
     return task;
   };
+  registerNoteBoard(app, store.path);
   registerStudyNotes(app, store.path, sessionTask);
   const pulls = registerPullRequests(app, store.path);
   const captures = await registerCaptures(app, store.path, skills, sessionTask, item => terminals.captureReady(item.backend, item.session));
@@ -1431,7 +1433,7 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
-  if ((code === "PULL_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
+  if ((code === "PULL_ERROR" || code === "NOTE_BOARD_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
   if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
   if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
   if (rawMessage.startsWith("Missing required field:")) {
