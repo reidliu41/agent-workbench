@@ -86,17 +86,6 @@
     grid-template-columns: clamp(304px, var(--pr-list-width, min(34%, 450px)), 100% - 404px) 14px minmax(0, 1fr);
   }
 }
-.pr-divider {
-  display: grid;
-  place-items: center;
-  cursor: col-resize;
-  touch-action: none;
-  user-select: none;
-  border-radius: 6px;
-}
-.pr-divider span { width: 4px; height: 44px; border-radius: 4px; background: var(--aw-divider); }
-.pr-divider:is(:hover,:active,:focus-visible) { background: var(--aw-hover); }
-.pr-divider:is(:hover,:active,:focus-visible) span { background: var(--aw-accent); }
 .pr-body:has(.pr-divider:active) { user-select: none; }
 .pr-index,.pr-detail {
   font-size: calc(16px * var(--pr-scale));

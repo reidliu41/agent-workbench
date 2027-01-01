@@ -1,9 +1,10 @@
 import React, { useRef } from "react";
+import "./divider.css";
 
-// Keep the split on the grid so dragging never rerenders the PR or the list.
-export function Divider({ session = false }: { session?: boolean }) {
+// Resize the grid without rerendering either panel.
+export function Divider({ session = false }: { session?: boolean | "notes" }) {
   const offset = useRef(0);
-  const property = session ? "--pr-session-width" : "--pr-list-width";
+  const property = session === "notes" ? "--note-session-width" : session ? "--pr-session-width" : "--pr-list-width";
   function resize(handle: HTMLDivElement, x?: number) {
     const parent = handle.parentElement!;
     if (x === undefined) parent.style.removeProperty(property);
@@ -20,7 +21,7 @@ export function Divider({ session = false }: { session?: boolean }) {
       className="pr-divider"
       role="separator"
       aria-orientation="vertical"
-      aria-label={session ? "Resize PR session" : "Resize PR list"}
+      aria-label={session === "notes" ? "Resize note session" : session ? "Resize PR session" : "Resize PR list"}
       tabIndex={0}
       title="Drag to resize · Double-click to reset"
       onPointerDown={(e) => {

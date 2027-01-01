@@ -237,10 +237,11 @@ function App(): React.JSX.Element {
   const catalogLoaded = Boolean(catalogs[backendId]?.sessions);
   const layout = useSessionPanes(navigation, catalogs, loadSessionTask);
   const panes = layout.panes;
-  const review = layout.review;
-  const split = !!review || panes.length > 1;
+  const sidePane = layout.sidePane;
+  const split = !!sidePane || panes.length > 1;
+  const sideClass = view === "notes" ? "with-note-session" : "with-pr-session";
   const mixed = split && panes.some(p => p.session.backendId !== backendId);
-  const activeKey = review ? sessionKey(review.session) : sessionId && backendId + ":" + sessionId;
+  const activeKey = sidePane ? sessionKey(sidePane.session) : sessionId && backendId + ":" + sessionId;
   const canSplit = !mobile && view === "session" && Boolean(sessionId && panes.length);
   const drag = usePaneDrag(canSplit, panes.map(p => sessionKey(p.session)), session => openSession(session, true));
   const activePane = panes.find(p => sessionKey(p.session) === activeKey);
@@ -318,10 +319,10 @@ function App(): React.JSX.Element {
     if (split && view === "session") revealOpenPane(session);
   }
 
-  function openPullSession(session: NativeCliSession, task?: Task) {
-    if (view === "prs" && !mobile) {
-      if (review && sessionKey(session) === activeKey) revealOpenPane(session);
-      else layout.showReview(session, task);
+  function openSideSession(session: NativeCliSession, task?: Task) {
+    if ((view === "prs" && !mobile) || view === "notes") {
+      if (sidePane && sessionKey(session) === activeKey) revealOpenPane(session);
+      else layout.showSidePane(session, task);
     } else layout.select(session, false, task);
   }
 
@@ -390,7 +391,7 @@ function App(): React.JSX.Element {
       if (!openInNewTab || openToRight) {
         setCreationWarning(warnings.length ? { backendId: task.backendId, sessionId: session.id, message: warnings.join(" ") } : undefined);
         if (prompt && !tab) passPrompt(task.id,prompt);
-        if (pull && !openToRight) openPullSession(session, task);
+        if (pull && !openToRight) openSideSession(session, task);
         else layout.select(session, openToRight, task);
       }
       if (tab) {
@@ -441,7 +442,7 @@ function App(): React.JSX.Element {
     });
     // Invalidate older catalog requests so they cannot overwrite a just-saved preference.
     if (patch.name !== undefined) setCreationWarning((current) => current?.backendId === session.backendId && current.sessionId === session.id ? undefined : current);
-    if (!catalogs[session.backendId]?.sessions && review?.session === session) {
+    if (!catalogs[session.backendId]?.sessions && sidePane?.session === session) {
       await refresh(session.backendId, true, true);
       return;
     }
@@ -464,7 +465,7 @@ function App(): React.JSX.Element {
   const visibleSessions = [...sessionSearch].sort((left, right) => Number(Boolean(right.customization?.pinned)) - Number(Boolean(left.customization?.pinned)));
   const boardSessions = visibleSessions.filter((session) => matchesSessionTags(session.id, organization.graph.sessionTags, selectedTags));
   const menuSession = sessionMenu ? catalogs[sessionMenu.backendId]?.sessions?.find(s => s.id === sessionMenu.sessionId)
-    ?? (review && sessionKey(review.session) === sessionMenu.backendId + ":" + sessionMenu.sessionId ? review.session : undefined) : undefined;
+    ?? (sidePane && sessionKey(sidePane.session) === sessionMenu.backendId + ":" + sessionMenu.sessionId ? sidePane.session : undefined) : undefined;
   const detailsSurface = projects && sessionMenu?.surface === "sidebar" ? undefined : sessionMenu?.surface;
   const restoringSession = Boolean(view === "session" && sessionId && !activePane && !error);
   const routeSession = catalogLoaded && sessionId ? sessions.find((session) => session.id === sessionId || session.taskId === sessionId) : undefined;
@@ -519,7 +520,7 @@ function App(): React.JSX.Element {
           {mobile && error && view === "session" && !sessionId && <div className="error" role="alert">{error}</div>}
           <div className="native-session-list">
             {visibleSessions.map((session) => {
-              const selected = review ? sessionKey(session) === activeKey : Boolean(sessionId && (session.id === sessionId || session.taskId === sessionId));
+              const selected = sidePane ? sessionKey(session) === activeKey : Boolean(sessionId && (session.id === sessionId || session.taskId === sessionId));
               return (
                 <SessionRow key={sessionKey(session)} session={session} selected={selected} expanded={sidebarCards.isExpanded(session.id)}
                   opening={openingId === session.id} drag={canSplit ? drag : undefined}
@@ -533,7 +534,7 @@ function App(): React.JSX.Element {
           </>}
         </section>
       </WorkspaceSidebar>
-      <section className={review ? "native-main-panel with-pr-session" : "native-main-panel"}>
+      <section className={sidePane ? "native-main-panel " + sideClass : "native-main-panel"}>
         {mobile && view === "session" && sessionId && <header className="mobile-session-bar">
           <div className="mobile-back"><button type="button" className="secondary" onClick={() => navigation.navigate({ view: "session", sessionId: undefined, returnView: undefined })}>
             <span aria-hidden="true">‹</span> {projects ? "Projects" : "Sessions"}
@@ -542,18 +543,18 @@ function App(): React.JSX.Element {
           {activity}
         </header>}
         {error ? <div className="error" role="alert">{error}</div> : null}
-        {(view === "session" || review) && creationWarning && creationWarning.backendId + ":" + creationWarning.sessionId === activeKey ? <div className="error" role="alert">{creationWarning.message}</div> : null}
+        {(view === "session" || sidePane) && creationWarning && creationWarning.backendId + ":" + creationWarning.sessionId === activeKey ? <div className="error" role="alert">{creationWarning.message}</div> : null}
         {view === "prs" && <React.Suspense fallback={<p className="empty">Loading pull requests…</p>}>
           <PullWorkspace api={api} sessions={Object.values(catalogs).flatMap(c=>c.sessions ?? [])} agent={backendId}
-            review={review?.session} closeReview={() => layout.showReview()}
-            open={session=>openPullSession(session)} start={pull=>setFolderDialog({agent:pull.agent,path:pull.path,pull})}/>
+            review={sidePane?.session} closeReview={() => layout.showSidePane()}
+            open={session=>openSideSession(session)} start={pull=>setFolderDialog({agent:pull.agent,path:pull.path,pull})}/>
         </React.Suspense>}
         {view === "settings" ? (
           <SettingsWorkspace agent={backendId} backends={backends} config={runtimeConfig} doctor={doctor} doctorRunning={doctorRunning} onRefresh={() => void refreshSettings()} />
         ) : null}
         {view === "notes" && <React.Suspense fallback={<p className="empty">Loading Note Board…</p>}>
           <NoteBoard api={api} backendId={backendId} catalogs={catalogs} loadCatalog={loadCatalog}
-            onOpen={link => layout.selectSession({ backendId: link.backendId, id: link.sessionId })} />
+            activeSession={sidePane?.session} onOpen={openSideSession} />
         </React.Suspense>}
         {view === "board" ? <SessionBoard backendId={backendId} backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId}
           key={backendId} loading={loading || !catalogLoaded} onLoad={loadSessionBoard} onMove={moveSessionBoard} onOpen={(session) => void openSession(session)} onSessionMenu={showSessionMenu} sessions={boardSessions} cardDetails={boardCards}
@@ -564,22 +565,22 @@ function App(): React.JSX.Element {
           backendName={backends.find((backend) => backend.id === backendId)?.name ?? backendId} key={backendId} onIntentHandled={() => setGraphSessionToAdd(undefined)}
           onOpen={(session) => void openSession(session)} onSessionMenu={showSessionMenu} sessions={sessions} token={token} organization={organization} selectedTags={selectedTags} onTagsChange={setSelectedTags} onManageTags={() => { organization.clearError(); setTagEditor({}); }}
           stackId={navigation.route.stackId} onStackChange={(stackId, replace = false) => { if (navigation.getRoute().view === "graph") navigation.navigate({ stackId }, { replace }); }} /></React.Suspense> : null}
-        <div className="native-session-view" hidden={view !== "session" && !review} {...drag.target}>
+        <div className="native-session-view" hidden={view !== "session" && !sidePane} {...drag.target}>
         {mix && !mixed && !mixReady ? <p className="empty">{backends.length ? "Restart the Workbench gateway to enable Mix." : "Loading Mix…"}</p>
         : panes.length && (view !== "session" || sessionId) ? (
           <div className={split ? "session-pane-strip is-split" : "session-pane-strip"}>
             {panes.map(pane => {
               const { session, task, error: paneError } = pane;
-              const visible = view === "session" || pane === review;
+              const visible = view === "session" || pane === sidePane;
               const panelMemory = navigation.panelMemory(sessionKey(session));
               return <SessionPane key={sessionKey(session)} session={session} active={sessionKey(session) === activeKey} mixed={mixed}
                 split={split} visible={visible} onFocus={() => layout.focus(session)} onMenu={showSessionMenu}
-                onClose={() => pane === review ? layout.showReview() : layout.remove(session.backendId, new Set([session.id]))}>
+                onClose={() => pane === sidePane ? layout.showSidePane() : layout.remove(session.backendId, new Set([session.id]))}>
                 {paneError ? <div className="error" role="alert">{paneError} <button type="button" onClick={() => layout.retry(session)}>Retry</button></div>
                   : !task ? <p className="empty">Opening session…</p>
                   : <React.Suspense fallback={<p className="empty">Opening session…</p>}>
                     {task.backendId === "brainstorm-mix"
-                      ? <MixWorkspace id={task.id} visible={view === "session"} title={session.displayName} panelMemory={panelMemory}
+                      ? <MixWorkspace id={task.id} visible={visible} title={session.displayName} panelMemory={panelMemory}
                         notes={<SessionNotesPanel task={task} onSave={text => saveNotes(task, text)} />} token={token} api={api}
                         onDeleted={() => { layout.remove(session.backendId, new Set([session.id])); void refresh(session.backendId, true); }} />
                       : <NativeTerminalWorkspace api={api} visible={visible} panelMemory={panelMemory} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}

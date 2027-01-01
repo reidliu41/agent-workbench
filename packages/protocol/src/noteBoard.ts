@@ -9,7 +9,7 @@ export type NoteLink = { backendId: import("./index.js").NativeCliSession["backe
 export type CheckItem = { text: string; done: boolean };
 export type NoteDraft = { title: string; body: string; priority: NotePriority; due: string; checklist: CheckItem[]; columnId: number; links: NoteLink[] };
 export type NoteComment = { id: number; text: string; createdAt: string };
-export type BoardNote = NoteDraft & { id: number; revision: number; updatedAt: string; comments: NoteComment[] };
+export type BoardNote = NoteDraft & { id: number; revision: number; updatedAt: string; pinned: boolean; comments: NoteComment[] };
 export type NoteSummary = Omit<BoardNote, "links" | "comments" | "body" | "checklist"> & {
   preview: string; itemCount: number; checkedCount: number; linkCount: number; commentCount: number;
 };
@@ -22,6 +22,7 @@ export type NoteBoardAction =
   | { type: "column.move"; id: number; beforeId?: number }
   | { type: "note.add"; note: NoteDraft }
   | { type: "note.edit"; id: number; revision: number; note: NoteDraft }
+  | { type: "note.pin"; id: number; revision: number; pinned: boolean }
   | { type: "note.move"; id: number; revision: number; columnId: number; beforeId?: number }
   | { type: "comment.add"; id: number; text: string }
   | { type: "comment.edit"; id: number; commentId: number; text: string; revision: number }

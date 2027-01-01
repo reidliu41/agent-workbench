@@ -13,6 +13,7 @@ export type SessionSource = {
   loadCatalog: (backend: string, force: boolean, signal: AbortSignal) => Promise<NativeCliSessionListResponse>;
   onOpen: (link: NoteLink) => void;
 };
+type InlineHeader = (cancel: () => void) => React.ReactNode;
 type Controls = {
   columns: NoteColumn[];
   save(action: NoteBoardAction): Promise<NoteBoardResult | undefined>;
@@ -21,29 +22,33 @@ type Controls = {
   error: string;
 };
 
-function Modal({ title, close, dirty, busy, error, children, actions, remove }: {
+function Modal({ title, close, dirty, busy, error, children, actions, remove, inlineHeader }: {
+  inlineHeader?: InlineHeader;
   title: string; dirty: boolean; children: React.ReactNode; actions: React.ReactNode;
   remove?: { label: string; warning: string; run(): void };
 } & Pick<Controls, "close" | "busy" | "error">) {
   const ref = useRef<HTMLDialogElement>(null);
   const [confirm, setConfirm] = useState<"discard" | "delete">();
   useLayoutEffect(() => {
-    const dialog = ref.current!;
+    const dialog = ref.current;
+    if (!dialog) return;
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  const footer = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (confirm) footer.current?.scrollIntoView({ block: "nearest" });
+  }, [confirm]);
   function cancel() {
     if (busy) return;
     if (confirm) setConfirm(undefined);
     else if (dirty) setConfirm("discard");
     else close();
   }
-  return <dialog ref={ref} aria-label={title} className="nb-dialog" onKeyDown={e => e.stopPropagation()}
-    onCancel={e => { e.preventDefault(); cancel(); }}>
-    <header><h2>{title}</h2><button className="secondary compact-button" aria-label="Close" disabled={busy} onClick={cancel}>×</button></header>
+  const content = <>
     <fieldset className="nb-content" disabled={busy || !!confirm}>{children}</fieldset>
     {error && <div role="alert" className="error">{error}</div>}
-    <footer>
+    <footer ref={footer}>
       {confirm ? <>
         <span>{confirm === "discard" ? "Discard unsaved changes?" : remove?.warning}</span>
         <button className="secondary compact-button" onClick={() => setConfirm(undefined)}>Cancel</button>
@@ -57,10 +62,21 @@ function Modal({ title, close, dirty, busy, error, children, actions, remove }: 
         {actions}
       </>}
     </footer>
+  </>;
+  if (inlineHeader) return <>
+    {inlineHeader(cancel)}
+    <div role="region" aria-label={title} className="nb-dialog nb-inline" onKeyDown={e => e.stopPropagation()}>
+      {content}
+    </div>
+  </>;
+  return <dialog ref={ref} aria-label={title} className="nb-dialog" onKeyDown={e => e.stopPropagation()}
+    onCancel={e => { e.preventDefault(); cancel(); }}>
+    <header><h2>{title}</h2><button className="secondary compact-button" aria-label="Close" disabled={busy} onClick={cancel}>×</button></header>
+    {content}
   </dialog>;
 }
 
-export function ColumnDialog({ column, canDelete, ...controls }: Controls & { column?: NoteColumn; canDelete: boolean }) {
+export function ColumnDialog({ column, canDelete, stacked, ...controls }: Controls & { column?: NoteColumn; canDelete: boolean; stacked: boolean }) {
   const { busy, save, close, columns } = controls;
   const [name, setName] = useState(column?.name ?? "");
   const [color, setColor] = useState<ColumnColor>(column?.color ?? "Sky");
@@ -89,9 +105,9 @@ export function ColumnDialog({ column, canDelete, ...controls }: Controls & { co
       Count notes in this column as done</label>
     {column && <div className="nb-row">
       <button className="secondary compact-button" disabled={!index}
-        onClick={() => save({ type: "column.move", id: column.id, beforeId: columns[index - 1]?.id })}>← Move left</button>
+        onClick={() => save({ type: "column.move", id: column.id, beforeId: columns[index - 1]?.id })}>{stacked ? "↑ Move up" : "← Move left"}</button>
       <button className="secondary compact-button" disabled={index === columns.length - 1}
-        onClick={() => save({ type: "column.move", id: column.id, beforeId: columns[index + 2]?.id })}>Move right →</button>
+        onClick={() => save({ type: "column.move", id: column.id, beforeId: columns[index + 2]?.id })}>{stacked ? "Move down ↓" : "Move right →"}</button>
       <small>{index + 1} / {columns.length}</small>
     </div>}
     {column && !canDelete && <small>{columns.length === 1 ? "Keep at least one column." : "Move all notes out before deleting this column."}</small>}
@@ -138,9 +154,9 @@ function draftOf({ title, body, columnId, priority, due, checklist, links }: Not
   return { title, body, columnId, priority, due, checklist, links };
 }
 
-export function NoteDialog({ initial, columnId, columns, save, close, error, busy, ...source }:
-    Controls & SessionSource & { initial?: BoardNote; columnId: number }) {
-  const [saved, setSaved] = useState(initial);
+export function NoteDialog({ initial, columnId, columns, save, close, error, busy, inlineHeader, onDirty, ...source }:
+    Controls & SessionSource & { initial?: BoardNote; columnId: number; inlineHeader?: InlineHeader; onDirty?(id: number, dirty: boolean): void }) {
+  const saved = initial;
   const [draft, setDraft] = useState<NoteDraft>(() => initial ? draftOf(initial) :
     { title: "", body: "", columnId, priority: "None", due: "", checklist: [], links: [] });
   const [editing, setEditing] = useState(!initial);
@@ -152,17 +168,21 @@ export function NoteDialog({ initial, columnId, columns, save, close, error, bus
   const [deletingId, setDeletingId] = useState<number>();
   const [modified, setModified] = useState(false);
   const dirty = modified || !!item.trim() || !!update.trim();
+  useLayoutEffect(() => {
+    if (initial && onDirty && dirty) {
+      onDirty(initial.id, true);
+      return () => onDirty(initial.id, false);
+    }
+  }, [initial?.id, dirty, onDirty]);
   const change = (patch: Partial<NoteDraft>) => {
     setDraft(old => ({ ...old, ...patch }));
     setModified(true);
   };
-  const column = columns.find(c => c.id === draft.columnId);
   const body = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLTextAreaElement>(null);
   async function persist(action: NoteBoardAction) {
     const result = await save(action);
     if (!result?.note) return false;
-    setSaved(result.note);
     setDraft(draftOf(result.note));
     return true;
   }
@@ -202,7 +222,7 @@ export function NoteDialog({ initial, columnId, columns, save, close, error, bus
     }
   }
 
-  return <Modal {...{ close, error, busy, dirty }} title={!saved ? "New note" : editing ? "Edit note" : "Note"}
+  return <Modal {...{ close, error, busy, dirty, inlineHeader }} title={!saved ? "New note" : editing ? "Edit note" : "Note"}
     remove={saved && !editing ? { label: "Delete note", warning: "Delete this note and its updates? Linked sessions are kept.", async run() {
       if (await save({ type: "note.delete", id: saved.id, revision: saved.revision })) close();
     } } : undefined}
@@ -232,15 +252,7 @@ export function NoteDialog({ initial, columnId, columns, save, close, error, bus
         {preview ? <Preview text={draft.body || "No notes yet."} /> :
           <textarea aria-label="Markdown" value={draft.body} placeholder="Add details in Markdown…" rows={5} maxLength={100000}
             onChange={e => change({ body: e.target.value })} />}
-      </> : <>
-        <h2>{draft.title}</h2>
-        <div className="nb-attributes">
-          <span data-color={column?.color}>{column?.name}</span>
-          {draft.priority !== "None" && <span className="nb-priority" data-priority={draft.priority}>{draft.priority}</span>}
-          {draft.due && <span>Due {draft.due}</span>}
-        </div>
-        {draft.body && <Preview text={draft.body} />}
-      </>}
+      </> : draft.body && <Preview text={draft.body} />}
     </div>
     {(editing || !!draft.checklist.length) && <section>
       <h3>Checklist {draft.checklist.length > 0 && <small>{draft.checklist.filter(i => i.done).length}/{draft.checklist.length}</small>}</h3>
@@ -266,7 +278,7 @@ export function NoteDialog({ initial, columnId, columns, save, close, error, bus
         const agent = agents.find(a => a.id === link.backendId);
         const current = source.catalogs[link.backendId]?.sessions?.find(s => s.id === link.sessionId);
         return <div className="nb-row" key={link.backendId + ":" + link.sessionId}>
-          <button className="nb-linked secondary" title={link.sessionId} disabled={editing || !!update.trim()} onClick={() => source.onOpen(link)}>
+          <button className="nb-linked secondary" title={link.sessionId} disabled={!initial} onClick={() => source.onOpen(link)}>
             <span>{current?.displayName || link.title}</span><small>{agent?.name} ›</small></button>
           {editing && <button className="nb-remove" aria-label={"Unlink " + link.title}
             onClick={() => setLinks(draft.links.filter(l => l !== link))}>×</button>}

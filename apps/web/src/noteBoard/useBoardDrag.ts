@@ -10,10 +10,11 @@ export function useBoardDrag(save: (action: NoteBoardAction) => unknown) {
     const source = start.currentTarget;
     const target = start.target as HTMLElement;
     const note = "columnId" in item;
-    if (start.button !== 0 || !start.isPrimary || (!note && target.closest("button")) ||
+    if (start.button !== 0 || !start.isPrimary || target.closest("button:not(.nb-toggle)") ||
         (start.pointerType !== "mouse" && !target.closest(".nb-grip"))) return;
     cancel.current?.();
     const track = source.closest<HTMLElement>(".nb-track")!;
+    const stacked = track.dataset.layout === "stacked";
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     let x = start.clientX, y = start.clientY, frame = 0;
@@ -40,18 +41,19 @@ export function useBoardDrag(save: (action: NoteBoardAction) => unknown) {
         else node.scrollLeft += step;
         return previous !== (vertical ? node.scrollTop : node.scrollLeft);
       };
-      if (edge(track, false) || (note && edge(list, true))) frame = requestAnimationFrame(place);
+      if (edge(track, stacked) || (note && edge(list, true))) frame = requestAnimationFrame(place);
       const items = (note ? list : track).querySelectorAll<HTMLElement>(note ? "[data-card]" : "[data-column]");
       const before = Array.from(items).find(child => {
-        if (child === source || child.contains(source)) return false;
+        if (child.contains(source) || (note && child.dataset.pinned !== String(!!item.pinned))) return false;
         const box = child.getBoundingClientRect();
-        return note ? y < box.top + box.height / 2 : x < box.left + box.width / 2;
+        return note || stacked ? y < box.top + box.height / 2 : x < box.left + box.width / 2;
       });
-      const row = note ? source : source.parentElement!;
-      if (row.parentElement === (note ? list : track) && (before ?? null) ===
-          (row.nextElementSibling?.matches(".nb-add") ? null : row.nextElementSibling)) return;
-      marker = before ?? (note ? list.querySelector<HTMLElement>(".nb-add")! : track.lastElementChild as HTMLElement);
-      marker.dataset.drop = note ? "above" : before ? "left" : "right";
+      const row = source.parentElement!;
+      // The last pinned card belongs just above the first unpinned card.
+      const end = note ? list.querySelector<HTMLElement>(item.pinned ? '[data-pinned="false"], .nb-add' : ".nb-add") : null;
+      if (row.parentElement === (note ? list : track) && (before ?? end) === row.nextElementSibling) return;
+      marker = before ?? end ?? track.lastElementChild as HTMLElement;
+      marker.dataset.drop = note || stacked ? (before || end ? "above" : "below") : before ? "left" : "right";
       drop = note ? { type: "note.move", id: item.id, revision: item.revision, columnId: Number(column.dataset.column),
         beforeId: before ? Number(before.dataset.card) : undefined }
         : { type: "column.move", id: item.id, beforeId: before ? Number(before.dataset.column) : undefined };

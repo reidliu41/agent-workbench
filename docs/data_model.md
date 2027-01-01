@@ -39,7 +39,7 @@ Writes to the catalog are queued in the process. AW writes a temporary file and 
 
 **PR.** `repos` holds folder and label selections. `pulls` holds list metadata, GitHub review status and viewing history. `cache` holds response data, validators and timestamps. `links` pairs a repository and PR number with a backend and session ID. `pr_tags` defines names and icons. `pr_tag_links` assigns them to PRs. Deleting the database also loses personal tags and links.
 
-**Note Board** uses one database per Workbench store, created on first use. The `columns` and `notes` tables preserve display order. Each note stores its Markdown, priority, due date, checklist and optional session references. The `comments` table stores dated updates. Deleting a note removes its updates and links. Session history and Study notes have independent lifetimes.
+**Note Board** uses one database per Workbench store, created on first use. The `columns` and `notes` tables preserve display order. Each note stores its Markdown, priority, due date, checklist, pin and optional session references. The `comments` table stores dated updates. New notes and edits move to the front of the column below pinned cards. When an older database first gains pin support, each column is ordered once by the most recent update. The browser stores the layout in `agent-workbench.note-board-layout`. Deleting a note removes its updates and links. Session history and Study notes have independent lifetimes.
 
 **Study notes.** The gateway derives each path from the task. Saves include the previous content revision. A conflicting write returns HTTP 409 so the user can preserve a draft. The limit is 8 MiB per file. Open an old browser note at its original address to migrate it.
 

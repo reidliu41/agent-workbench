@@ -61,13 +61,22 @@ function openBoard(file: string) {
           id INTEGER PRIMARY KEY AUTOINCREMENT, columnId INTEGER NOT NULL REFERENCES columns(id),
           title TEXT NOT NULL, body TEXT NOT NULL, priority TEXT NOT NULL, due TEXT NOT NULL,
           links TEXT NOT NULL, checklist TEXT NOT NULL, linkCount INTEGER NOT NULL, itemCount INTEGER NOT NULL,
-          checkedCount INTEGER NOT NULL, position INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updatedAt TEXT NOT NULL);
+          checkedCount INTEGER NOT NULL, position INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updatedAt TEXT NOT NULL,
+          pinned INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS placement ON notes(columnId, position);
         CREATE TABLE IF NOT EXISTS comments (
           id INTEGER PRIMARY KEY AUTOINCREMENT, noteId INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
           text TEXT NOT NULL, createdAt TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS discussion ON comments(noteId, id);
       `);
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('notes') WHERE name='pinned'").get()) {
+        db.exec("ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+        // Older boards appended new notes. Seed the new order once, then
+        // keep explicit drag placements until the next update to that card.
+        const ids = db.prepare("SELECT id FROM notes ORDER BY updatedAt DESC, id DESC").pluck().all();
+        const move = db.prepare("UPDATE notes SET position=? WHERE id=?");
+        ids.forEach((key, i) => move.run(i, key));
+      }
       if (!db.prepare("SELECT 1 FROM columns LIMIT 1").get())
         db.exec("INSERT INTO columns(name,color,completed,position) VALUES ('To do','Mint',0,1),('Doing','Amber',0,2),('Done','Green',1,3)");
     }).immediate();
@@ -78,21 +87,26 @@ function openBoard(file: string) {
 // The board list never loads full Markdown, linked session data or update history.
 function snapshot(db: Database.Database): NoteBoardData {
   const columns = db.prepare("SELECT id,name,color,completed,revision FROM columns ORDER BY position").all() as NoteColumn[];
-  const cards = db.prepare(`SELECT id,title,columnId,priority,due,updatedAt,revision,itemCount,checkedCount,linkCount,
+  const cards = db.prepare(`SELECT id,title,columnId,priority,due,updatedAt,revision,pinned,itemCount,checkedCount,linkCount,
     substr(body,1,160) AS preview, (SELECT count(*) FROM comments WHERE noteId=notes.id) AS commentCount
-    FROM notes ORDER BY columnId,position`).all() as NoteSummary[];
+    FROM notes ORDER BY columnId,pinned DESC,position`).all() as NoteSummary[];
+  for (const card of cards) card.pinned = !!card.pinned;
   return { columns: columns.map(c => ({ ...c, completed: !!c.completed })), cards };
 }
 function detail(db: Database.Database, noteId: number): BoardNote {
-  const row = db.prepare("SELECT id,columnId,title,body,priority,due,updatedAt,revision,links,checklist FROM notes WHERE id=?")
+  const row = db.prepare("SELECT id,columnId,title,body,priority,due,updatedAt,revision,pinned,links,checklist FROM notes WHERE id=?")
     .get(id(noteId)) as (Omit<BoardNote, "links" | "checklist" | "comments"> & { links: string; checklist: string }) | undefined;
   if (!row) fail("Note no longer exists. Refresh the board.", 404);
-  return { ...row, links: JSON.parse(row.links) as NoteLink[], checklist: JSON.parse(row.checklist),
+  return { ...row, pinned: !!row.pinned, links: JSON.parse(row.links) as NoteLink[], checklist: JSON.parse(row.checklist),
     comments: db.prepare("SELECT id,text,createdAt FROM comments WHERE noteId=? ORDER BY id").all(noteId) as BoardNote["comments"] };
 }
 
 function apply(db: Database.Database, action: NoteBoardAction): number | undefined {
   const now = new Date().toISOString();
+  function first(column: number) {
+    if (!db.prepare("SELECT 1 FROM columns WHERE id=?").get(id(column))) changed();
+    return db.prepare("SELECT coalesce(min(position),0)-1 FROM notes WHERE columnId=?").pluck().get(column) as number;
+  }
   function position(column: number, before?: number) {
     if (!db.prepare("SELECT 1 FROM columns WHERE id=?").get(id(column))) changed();
     if (before === undefined)
@@ -137,15 +151,21 @@ function apply(db: Database.Database, action: NoteBoardAction): number | undefin
       const data = draft(action.note);
       return Number(db.prepare(`INSERT INTO notes(columnId,title,body,priority,due,links,checklist,linkCount,itemCount,checkedCount,position,updatedAt)
         VALUES(@columnId,@title,@body,@priority,@due,@links,@checklist,@linkCount,@itemCount,@checkedCount,@pos,@now)`)
-        .run({ ...data, pos: position(data.columnId), now }).lastInsertRowid);
+        .run({ ...data, pos: first(data.columnId), now }).lastInsertRowid);
     }
     case "note.edit": {
       const data = draft(action.note);
       if (!db.prepare(`UPDATE notes SET title=@title,body=@body,priority=@priority,due=@due,links=@links,checklist=@checklist,
           itemCount=@itemCount,checkedCount=@checkedCount,linkCount=@linkCount,updatedAt=@now,revision=revision+1,
-          position=CASE WHEN columnId=@columnId THEN position ELSE @pos END,columnId=@columnId
+          position=CASE WHEN pinned AND columnId=@columnId THEN position ELSE @pos END,columnId=@columnId
           WHERE id=@key AND revision=@revision`)
-        .run({ ...data, key: id(action.id), revision: id(action.revision), pos: position(data.columnId), now }).changes) changed();
+        .run({ ...data, key: id(action.id), revision: id(action.revision), pos: first(data.columnId), now }).changes) changed();
+      return action.id;
+    }
+    case "note.pin": {
+      if (typeof action.pinned !== "boolean") fail("Invalid pin.");
+      if (!db.prepare("UPDATE notes SET pinned=?,revision=revision+1 WHERE id=? AND revision=?")
+        .run(Number(action.pinned), id(action.id), id(action.revision)).changes) changed();
       return action.id;
     }
     case "note.move":
@@ -161,7 +181,9 @@ function apply(db: Database.Database, action: NoteBoardAction): number | undefin
     case "comment.delete": {
       const note = id(action.id);
       const revision = action.type === "comment.add" ? null : id(action.revision);
-      if (!db.prepare("UPDATE notes SET updatedAt=?,revision=revision+1 WHERE id=? AND (? IS NULL OR revision=?)")
+      if (!db.prepare(`UPDATE notes SET updatedAt=?,revision=revision+1,
+          position=CASE WHEN pinned THEN position ELSE (SELECT min(n.position)-1 FROM notes n WHERE n.columnId=notes.columnId) END
+          WHERE id=? AND (? IS NULL OR revision=?)`)
         .run(now, note, revision, revision).changes) changed();
       if (action.type === "comment.add") {
         db.prepare("INSERT INTO comments(noteId,text,createdAt) VALUES(?,?,?)").run(note, text(action.text, 8000, "an update"), now);
@@ -184,10 +206,16 @@ export function registerNoteBoard(app: FastifyInstance, store: string) {
     const db = database();
     return db.transaction(() => snapshot(db))();
   });
-  app.get<{ Params: { id: string } }>(route + "/:id", async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { linksOnly?: string } }>(route + "/:id", async (req, reply) => {
     reply.header("cache-control", "no-store");
     const db = database();
-    return db.transaction(() => detail(db, Number(req.params.id)))();
+    const noteId = id(Number(req.params.id));
+    if (req.query.linksOnly === "1") {
+      const links = db.prepare("SELECT links FROM notes WHERE id=?").pluck().get(noteId);
+      if (typeof links !== "string") fail("Note no longer exists. Refresh the board.", 404);
+      return { links: JSON.parse(links) as NoteLink[] };
+    }
+    return db.transaction(() => detail(db, noteId))();
   });
   app.patch<{ Body: NoteBoardAction }>(route, async (req, reply) => {
     reply.header("cache-control", "no-store");

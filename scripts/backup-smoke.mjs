@@ -30,6 +30,7 @@ function fixture(name, sql) {
 const local = { version: 1, settings: [
     ["agent-workbench.favorite-folders.v1",'["/example"]'],
     ["agent-workbench.terminal-zoom.mobile","130"], ["agent-workbench.shell-zoom.mobile","110"],
+    ["agent-workbench.note-board-layout","stacked"],
     ["agent-workbench.pr-state","merged"], ["agent-workbench.pr-sort","updated"],
     ["agent-workbench.pr-filter-order",'["tags","state","labels","sort"]'],
     ["agent-workbench.pr-zoom","120"], ["agent-workbench.sidebar-collapsed","true"],
@@ -93,6 +94,7 @@ try {
     title:"Personal item", body:"Review the plan", columnId:1, due:"", priority:"High",
     checklist:[{text:"Draft",done:true}], links:[{backendId:"codex",sessionId:"test",title:"Example"}],
   }});
+  await patch("/api/note-board", {type:"note.pin", id:note.id, revision:note.revision, pinned:true});
   await patch("/api/note-board", {type:"comment.add", id:note.id, text:"Reviewed"});
   const tag = await patch("/api/pr/tags", { name:"Read later", icon:"book" });
   fixture("state/aw.json.pr.sqlite", `
@@ -177,8 +179,8 @@ try {
     assert.equal((await readFile(join(folder, item.path))).length, item.bytes);
   }
   for (const [name, query, expected] of [["store.json.mix.sqlite","SELECT data FROM messages","mix reply"],
-    ["store.json.note-board.sqlite", `SELECT name || '/' || title || '/' || priority || '/' || checkedCount || '/' || linkCount || '/' || text
-      FROM columns c JOIN notes n ON n.columnId=c.id JOIN comments u ON u.noteId=n.id`, "To do/Personal item/High/1/1/Reviewed"],
+    ["store.json.note-board.sqlite", `SELECT name || '/' || title || '/' || priority || '/' || checkedCount || '/' || linkCount || '/' || pinned || '/' || text
+      FROM columns c JOIN notes n ON n.columnId=c.id JOIN comments u ON u.noteId=n.id`, "To do/Personal item/High/1/1/1/Reviewed"],
     ["store.json.pr.sqlite",`SELECT name || '/' || icon || '/' || review || '/' || sessionId
       FROM pr_tags t JOIN pr_tag_links l ON l.tag=t.id JOIN pulls USING(repo,number) JOIN links USING(repo,number)
       WHERE number=123`, "Read later/book/approved/test"],

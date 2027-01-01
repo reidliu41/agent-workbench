@@ -1,0 +1,11 @@
+.pr-divider {
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  border-radius: 6px;
+}
+.pr-divider span { width: 4px; height: 44px; border-radius: 4px; background: var(--aw-divider); }
+.pr-divider:is(:hover,:active,:focus-visible) { background: var(--aw-hover); }
+.pr-divider:is(:hover,:active,:focus-visible) span { background: var(--aw-accent); }

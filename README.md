@@ -346,9 +346,12 @@ Opening Projects reads local session listings on demand. Browsing folders never 
 Open **Views → Note Board** on desktop or **Notes** on mobile. Choose **+ Note** to start with a title. You can use this board without opening any agent session.
 
 - Start with **To do**, **Doing** and **Done**. Add columns with **+ Column**. Use **•••** to rename a column, set its color or decide whether its notes count as done. Empty a column before deleting it.
+- Click **Layout** to switch between side-by-side columns and a vertical stack. Each section scrolls independently. This browser remembers the layout.
+- Click a card to expand it in place. Click its heading again to collapse it. New and updated notes appear first in their column, below any pinned notes. Use the pin beside a title to pin or unpin it.
 - Drag cards or column headers to reorder them. On touchscreens, drag the dotted grip. You can also change a card's column under **Edit note**.
 - Combine workflow and priority. For example, put a **High** priority note in **Doing** and give it a due date. Filter by priority or search by title.
 - Write Markdown, check off individual steps and record dated **Updates**. Use **+ Link session** to add context from one or more conversations. Linking saves the agent, session ID and display name. Only opening the link resumes a session. Removing a link or deleting a note leaves session history intact.
+- Choose a conversation from the link count on a card or from **Sessions** in the expanded note. The session opens in a resizable pane on the right, or full-screen on a phone. Close the pane to return to the board and keep the session running.
 
 Everyone with access to this Workbench store sees the same Note Board. Use **Refresh notes** to see changes from another device. **Settings → Backup** includes the board. The original **Board** organizes agent sessions, and **Study → Notes** keeps a separate Markdown file for each session.
 
