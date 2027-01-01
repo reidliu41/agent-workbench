@@ -66,7 +66,7 @@ async function waitFor(check, label) {
   }
   throw new Error(`Timed out: ${label}`);
 }
-async function attach(task, channel = "terminal", cols = 100, rows = 30, expected = `SESSION ${task.agentSessionId}`, paneId) {
+async function attach(task, channel = "terminal", cols = 100, rows = 30, expected = `SESSION ${task.agentSessionId}`, paneId, preserveSize) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`);
   sockets.push(socket);
   const state = { socket, output: "", status: undefined, terminal: undefined };
@@ -81,7 +81,7 @@ async function attach(task, channel = "terminal", cols = 100, rows = 30, expecte
     }
   });
   await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
-  socket.send(JSON.stringify({ type: `${channel}.open`, taskId: task.id, cols, rows, paneId }));
+  socket.send(JSON.stringify({ type: `${channel}.open`, taskId: task.id, cols, rows, paneId, preserveSize }));
   await waitFor(() => channel === "shell" ? state.status === "running" : state.output.includes(expected), `${channel} screen`);
   return state;
 }
@@ -227,6 +227,9 @@ try {
   assert.equal(restoredShell.terminal.rows, 35, "reattaching must apply the new shell height");
   restoredShell.socket.send(JSON.stringify({ type: "shell.input", taskId: task.id, data: "printf '\\nSHELL_RESTORED=%s\\n' \"$AW_NATIVE_SMOKE\"\r" }));
   await waitFor(() => restoredShell.output.includes("SHELL_RESTORED=kept"), "shell process survives detaching");
+  const backgroundShell = await attach(task, "shell", 12, 3, undefined, "main", true);
+  assert.deepEqual([backgroundShell.terminal.cols, backgroundShell.terminal.rows], [110, 35], "a background shell keeps the existing grid");
+  backgroundShell.socket.close();
   const compactShell = await attach(task, "shell", 12, 3);
   assert.equal(compactShell.terminal.cols, 12, "a zoomed or narrow viewport must keep its actual column count");
   assert.equal(compactShell.terminal.rows, 3, "a zoomed or short viewport must not be expanded beyond its visible rows");

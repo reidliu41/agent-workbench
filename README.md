@@ -416,7 +416,7 @@ Change the default in **Settings → Codex approvals**, or use **•••** on 
 
 Keep a Workbench tab visible. When several windows use the same alert mode, the focused window gets new requests first. An existing request stays in its original window. Voice Approval still takes priority over Popup only.
 
-If Codex is waiting for approval and this tab has no action buttons, the panel can show **Open session**. This also works after the countdown expires. Click it to review the request in the original terminal. **Dismiss** hides that reminder in this tab. Both actions leave the decision to you. These reminders follow the session's alert setting and Activity Center mute setting.
+If Codex is waiting for approval and this tab has no action buttons, the panel can show **Open in new tab**. This also works after the countdown expires. Click it to review the request in the original terminal while keeping your current tab in place. **Dismiss** hides that reminder in this tab. Both actions leave the decision to you. These reminders follow the session's alert setting and Activity Center mute setting.
 
 Both alert modes use the actions offered by the live Codex request.
 

@@ -1024,6 +1024,8 @@ export interface ServerMessage {
 export interface ClientMessage {
   paneId?: string;
   startExited?: boolean;
+  /** A background viewer attaching to an existing PTY keeps its current grid. */
+  preserveSize?: boolean;
   type:
     | "subscribe.task"
     | "subscribe.activity"

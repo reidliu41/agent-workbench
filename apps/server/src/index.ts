@@ -1363,6 +1363,7 @@ export async function prepareGateway(
         if (message.type === "terminal.open" && message.taskId) {
           void terminals.open(message.taskId, connection, {
             command: message.command,
+            preserveSize: message.preserveSize === true,
             cols: message.cols,
             rows: message.rows,
           }).catch(sendError);
@@ -1393,6 +1394,7 @@ export async function prepareGateway(
         if (message.type === "shell.open" && message.taskId) {
           void terminals.openProjectShell(message.taskId, connection, {
             startExited: message.startExited,
+            preserveSize: message.preserveSize === true,
             cols: message.cols,
             rows: message.rows,
           }, message.paneId).catch(sendError);
@@ -1428,6 +1430,8 @@ export async function prepareGateway(
 
   return { app, activate() { terminals.captures = captures; } };
 }
+
+type TerminalSize = Pick<ClientMessage, "cols" | "rows" | "preserveSize">;
 
 interface TerminalSocket {
   readonly readyState: number;
@@ -1753,12 +1757,12 @@ class TerminalManager {
       () => { handle.cancelSideChat = undefined; });
   }
 
-  async open(taskId: string, socket: TerminalSocket, size: { command?: string; cols?: number; rows?: number } = {}): Promise<void> {
+  async open(taskId: string, socket: TerminalSocket, size: TerminalSize & { command?: string } = {}): Promise<void> {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
     const rows = clampTerminalSize(size.rows, 1, 80, 32);
     const handle = await this.agentTerminal(context.task, context.worktreePath, cols, rows, size.command);
-    if (handle.cols !== cols || handle.rows !== rows) this.resize(taskId, cols, rows, socket);
+    if (!size.preserveSize && (handle.cols !== cols || handle.rows !== rows)) this.resize(taskId, cols, rows, socket);
     await this.attachSocket(taskId, handle, socket);
   }
 
@@ -1942,7 +1946,7 @@ class TerminalManager {
     this.shellLayouts.forget(taskId);
   }
 
-  async openProjectShell(taskId: string, socket: TerminalSocket, size: { cols?: number; rows?: number; startExited?: boolean } = {}, paneId = "main"): Promise<void> {
+  async openProjectShell(taskId: string, socket: TerminalSocket, size: TerminalSize & { startExited?: boolean } = {}, paneId = "main"): Promise<void> {
     // Showing a hidden split again must not relaunch a stopped command.
     const previous = this.sessions.get(terminalKey(taskId, "project-shell", paneId));
     const handle = previous?.exited && size.startExited === false
@@ -1952,7 +1956,7 @@ class TerminalManager {
     if (layout.version && socket.readyState === 1) this.send(socket, { type: "shell.layout", taskId, shellLayout: layout });
   }
 
-  private async projectShell(taskId: string, paneId: string, size: { cols?: number; rows?: number } = {}, socket?: TerminalSocket): Promise<TerminalHandle> {
+  private async projectShell(taskId: string, paneId: string, size: TerminalSize = {}, socket?: TerminalSocket): Promise<TerminalHandle> {
     const context = await this.orchestrator.sessionTerminalContext(taskId);
     this.shellLayouts.require(taskId, paneId);
     const cols = clampTerminalSize(size.cols, 2, 240, 120);
@@ -1975,7 +1979,7 @@ class TerminalManager {
       this.broadcastStatus(taskId, handle);
     }
     this.shellLayouts.started(paneId);
-    if (existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows, socket, paneId);
+    if (!size.preserveSize && existing && !existing.exited && (existing.cols !== cols || existing.rows !== rows)) this.resizeProjectShell(taskId, cols, rows, socket, paneId);
     return handle;
   }
 

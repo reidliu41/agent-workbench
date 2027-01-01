@@ -434,7 +434,7 @@ try {
   await reminder.waitFor();
   await pending(1);
   assert.equal(await reminder.locator("strong").innerText(), "Sample 1");
-  assert.deepEqual(await reminder.locator("button").allTextContents(), ["Open session", "Dismiss"]);
+  assert.deepEqual(await reminder.locator("button").allTextContents(), ["Open in new tab", "Dismiss"]);
   if (process.env.AW_APPROVAL_PREVIEW) await card.screenshot({ path: process.env.AW_APPROVAL_PREVIEW + ".reminder.png" });
   assert.ok(await selected(b).isVisible(), "a reminder does not interrupt reading");
   await reminder.getByText("Dismiss").click();
@@ -463,9 +463,26 @@ try {
   const otherReminder = reader.locator(".approval-reminder");
   await otherReminder.waitFor();
   assert.equal(await reader.locator(".approval-buttons").count(), 0, "another tab can navigate but cannot approve this ticket");
-  await otherReminder.getByText("Open session").click();
-  await reader.locator('.native-session-row.selected[data-session-id="' + a + '"]').waitFor();
+  const openTab = otherReminder.getByRole("button", { name: "Open in new tab" });
+  const readingUrl = reader.url();
+  await reader.evaluate(() => {
+    window.originalOpen = window.open;
+    window.open = () => null;
+  });
+  await openTab.click();
+  await reader.locator(".voice-toast").filter({ hasText: "Allow pop-ups" }).getByText("Dismiss").click();
+  assert.ok(await openTab.isVisible(), "a blocked tab leaves the reminder available to retry");
+  await reader.evaluate(() => { window.open = window.originalOpen; });
+  const [review] = await Promise.all([reader.waitForEvent("popup"), openTab.click()]);
+  review.setDefaultTimeout(7000);
+  await review.locator('.native-session-row.selected[data-session-id="' + a + '"]').waitFor();
+  assert.equal(new URL(review.url()).searchParams.has("token"), false);
+  assert.equal(await review.evaluate(() => window.opener === null), true);
+  assert.equal(reader.url(), readingUrl);
+  assert.ok(await reader.locator('.native-session-row.selected[data-session-id="' + b + '"]').isVisible());
   await otherReminder.waitFor({ state: "hidden" });
+  assert.equal(replies.length, 0, "opening the session in another tab must not answer the request");
+  await review.close();
   // Headless browsers may report both windows as focused. Make the first
   // one lose focus while it continues to own the previous request.
   await page.evaluate(() => {

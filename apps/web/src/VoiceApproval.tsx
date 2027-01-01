@@ -46,8 +46,8 @@ export function useSessionApprovals(thread: string) {
   return { voice, waiting, live };
 }
 
-export function VoiceProvider({ token, sessions, children, openSession }: {
-  token: string; sessions: NativeCliSession[]; children: React.ReactNode; openSession: (sessionId: string) => void;
+export function VoiceProvider({ token, sessions, children, openSessionTab }: {
+  token: string; sessions: NativeCliSession[]; children: React.ReactNode; openSessionTab: (sessionId: string) => boolean;
 }) {
   const [tickets, setTickets] = useState<ReadonlyMap<string, ApprovalTicket>>();
   const [manual, setManual] = useState<string[]>();
@@ -145,7 +145,7 @@ export function VoiceProvider({ token, sessions, children, openSession }: {
     </LiveApproval.Provider>
     {enabled(prefs) && <React.Suspense fallback={null}>
       <Listener onTickets={setTickets} onManual={setManual} prefs={prefs} token={token} sessions={sessions} warn={setIssue}
-        openSession={openSession} automatic={automatic} setAutomatic={setAutomatic} />
+        openSessionTab={openSessionTab} automatic={automatic} setAutomatic={setAutomatic} />
     </React.Suspense>}
     {(issue || busy) && <div role="status" className="voice-toast">
       {issue || "Checking local English speech and microphone access…"}

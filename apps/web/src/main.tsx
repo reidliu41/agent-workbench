@@ -63,7 +63,7 @@ if (mobile) prepareMobile();
 const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const MixWorkspace = React.lazy(() => import("./MixWorkspace"));
 
-function sessionPageUrl(session: NativeCliSession): string {
+function sessionPageUrl(session: Pick<NativeCliSession, "backendId" | "id">): string {
   const url = new URL(window.location.pathname, window.location.origin);
   url.searchParams.set("backend", session.backendId);
   url.searchParams.set("session", session.id);
@@ -74,7 +74,7 @@ function sessionPageUrl(session: NativeCliSession): string {
 // arrives asynchronously, and the user may leave the loading page meanwhile.
 function reserveSessionTab() {
   const tab = window.open("about:blank", "_blank");
-  if (!tab) throw new Error("The browser blocked the new tab. Allow pop-ups or uncheck “Open in new tab” and try again.");
+  if (!tab) return;
   tab.opener = null;
   const placeholder = tab.document;
   placeholder.title = "Opening session…";
@@ -85,7 +85,7 @@ function reserveSessionTab() {
     catch { return false; } // The tab navigated to another origin.
   };
   return {
-    open(session: NativeCliSession, prompt?: string) {
+    open(session: Pick<NativeCliSession, "backendId" | "id" | "taskId">, prompt?: string) {
       if (!pending()) return false;
       if (prompt && session.taskId) {
         try { passPrompt(session.taskId, prompt, tab); }
@@ -334,9 +334,12 @@ function App(): React.JSX.Element {
     const sourceEntry = navigation.getEntryId();
     setCreating(true);
     setError(undefined);
-    let tab: ReturnType<typeof reserveSessionTab> | undefined;
+    let tab: ReturnType<typeof reserveSessionTab>;
     try {
-      if (openInNewTab) tab = reserveSessionTab();
+      if (openInNewTab) {
+        tab = reserveSessionTab();
+        if (!tab) throw new Error("The browser blocked the new tab. Allow pop-ups or uncheck “Open in new tab” and try again.");
+      }
       const task = await api<Task>("/api/native-sessions/open", {
         method: "POST", body: JSON.stringify({ backendId, cwd, createCwd, ...(mix ? { title: name, mix: settings } : launch) }),
       });
@@ -480,7 +483,7 @@ function App(): React.JSX.Element {
   return (
     <SessionActivityProvider backendId={projects || mixed ? "all" : backendId} token={token}>
     <VoiceProvider token={token} sessions={catalogs.codex?.sessions ?? sessions}
-      openSession={sessionId => openActivity({ backendId: "codex", sessionId })}>
+      openSessionTab={id => reserveSessionTab()?.open({ backendId: "codex", id }) ?? false}>
     <main className="app-shell native-shell" data-mobile-view={mobile ? view === "session" && sessionId ? "detail" : view : undefined}>
       <WorkspaceSidebar>
         <div className="brand">

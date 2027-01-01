@@ -376,10 +376,16 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       return false;
     });
 
+    // A PTY has one grid. Background tabs must keep parsing that grid without
+    // shrinking it to their own (often split-pane) viewport on every status.
+    const passiveDesktop = () => !mobile && (document.hidden || !document.hasFocus());
+    const hasViewport = () => !!container!.clientWidth && !!container!.clientHeight;
+
     function resize(): void {
+      if (passiveDesktop()) return;
       wheel.reset();
       if (mirror) { followCursor(); return; }
-      if (container!.clientWidth === 0 || container!.clientHeight === 0) return;
+      if (!hasViewport()) return;
       const { cols, rows } = terminal;
       const buffer = terminal.buffer.active;
       const keepBottom = mobile && document.activeElement === terminal.textarea && buffer.type === "normal" && buffer.viewportY === buffer.baseY;
@@ -392,6 +398,18 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
     }
     const observer = new ResizeObserver(resize);
     observer.observe(container);
+
+    // Switching tabs does not necessarily trigger ResizeObserver. Avoid
+    // disturbing selection, scrolling or menus when the grid still fits.
+    function refitOnReturn(): void {
+      if (disposed || passiveDesktop() || !hasViewport()) return;
+      const size = fit.proposeDimensions();
+      if (size && (size.cols !== terminal.cols || size.rows !== terminal.rows)) resize();
+    }
+    if (!mobile) {
+      document.addEventListener("visibilitychange", refitOnReturn);
+      window.addEventListener("focus", refitOnReturn);
+    }
 
     function retryConnection() {
       menus?.reset();
@@ -427,11 +445,15 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
         return;
       }
       socket = current;
+      let passiveOpen = false;
       current.addEventListener("open", () => {
         if (disposed || socket !== current) return;
         hasConnected = true;
         reconnectDelay = 500;
-        send("open", { cols: terminal.cols, rows: terminal.rows, startExited: paneId ? startExited : undefined });
+        passiveOpen = !mobile && (passiveDesktop() || !hasViewport());
+        if (!mobile && !passiveOpen) fit.fit();
+        send("open", { cols: terminal.cols, rows: terminal.rows, preserveSize: passiveOpen || undefined,
+          startExited: paneId ? startExited : undefined });
         startExited = false;
         if (restoreComposerOnConnect) {
           restoreComposerOnConnect = false;
@@ -474,7 +496,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
             // A delayed status or another viewer can report a wider PTY than
             // this pane. Keep it inside this viewport and resize the shared
             // process too, so native input wraps at the visible right edge.
-            const capacity = container!.clientWidth > 0 && container!.clientHeight > 0 ? fit.proposeDimensions() : undefined;
+            const capacity = !passiveDesktop() && hasViewport() ? fit.proposeDimensions() : undefined;
             const nextCols = Math.min(cols, capacity?.cols ?? cols);
             const nextRows = Math.min(rows, capacity?.rows ?? rows);
             if (terminal.cols !== nextCols || terminal.rows !== nextRows) cancelNavigation(true);
@@ -482,6 +504,11 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
             // Phones only request dimensions on local resize or desktop detach.
             // Another viewer may be in the process of attaching to this PTY.
             if (!mobile && (nextCols !== cols || nextRows !== rows)) send("resize", { cols: nextCols, rows: nextRows });
+          }
+          // Focus may have returned while the initial snapshot was in flight.
+          if (passiveOpen) {
+            passiveOpen = false;
+            refitOnReturn();
           }
           setCwd(message.terminal.cwd);
           if (message.terminal.status !== "running") menus?.reset();
@@ -720,6 +747,8 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       if (questionTimer !== undefined) window.clearTimeout(questionTimer);
       for (const marker of questionMarkers.values()) marker.dispose();
       observer.disconnect();
+      document.removeEventListener("visibilitychange", refitOnReturn);
+      window.removeEventListener("focus", refitOnReturn);
       cursorMove?.dispose();
       cursorResize?.dispose();
       if (cursorFrame) cancelAnimationFrame(cursorFrame);

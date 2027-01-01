@@ -62,8 +62,8 @@ function useReminders(prompts: VoicePrompt[], prefs: VoicePreferences) {
   return { reminders: missing.filter(item => shown.includes(item.id)), dismiss };
 }
 
-export default function VoiceListener({ onTickets, onManual, token, prefs, sessions, warn, automatic, setAutomatic, openSession }: {
-  openSession: (sessionId: string) => void;
+export default function VoiceListener({ onTickets, onManual, token, prefs, sessions, warn, automatic, setAutomatic, openSessionTab }: {
+  openSessionTab: (sessionId: string) => boolean;
   onTickets: (tickets?: ReadonlyMap<string, ApprovalTicket>) => void;
   onManual: (threads?: string[]) => void;
   token: string; prefs: VoicePreferences; sessions: NativeCliSession[]; warn: (message: string) => void;
@@ -411,7 +411,10 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
       })}
       {reminders.map(({ id, sessionId }) => <section key={id} className="approval-request approval-reminder">
         <div><strong>{sessionName(sessionId)}</strong><small>Waiting for approval in Codex</small></div>
-        <button className="compact-button" type="button" onClick={() => { openSession(sessionId); dismiss(sessionId); }}>Open session</button>
+        <button className="compact-button" type="button" onClick={() => {
+          if (openSessionTab(sessionId)) dismiss(sessionId);
+          else warn("Could not open the session. Allow pop-ups for Workbench and try again.");
+        }}>Open in new tab</button>
         <button className="compact-button secondary" type="button" onClick={() => dismiss(sessionId)}>Dismiss</button>
       </section>)}
     </div>
