@@ -543,7 +543,7 @@ export async function prepareGateway(
     return task;
   };
   registerNoteBoard(app, store.path);
-  registerStudyNotes(app, store.path, sessionTask);
+  const saveSessionNotes = registerStudyNotes(app, store.path, sessionTask, (id, text) => orchestrator.updateSessionNotes(id, text));
   const pulls = registerPullRequests(app, store.path);
   const captures = await registerCaptures(app, store.path, skills, sessionTask, item => terminals.captureReady(item.backend, item.session));
   app.get("/api/sessions/:id/skills", async (request, reply) => {
@@ -950,7 +950,7 @@ export async function prepareGateway(
       if (typeof body.notes !== "string") {
         throw new Error("Missing required field: notes");
       }
-      return orchestrator.updateSessionNotes(params.id, body.notes);
+      return saveSessionNotes(params.id, body.notes);
     }
     if (typeof body.title !== "string") {
       throw new Error("Missing required field: title or notes");

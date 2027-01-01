@@ -1,4 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import type { StudyNoteEntry, StudyNoteSummary, Task } from "@agent-workbench/protocol";
+import { apiFetch } from "./gatewayAuth";
+import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
+import { PinIcon } from "./SessionActions";
+import { useNoteDrag } from "./useNoteDrag";
 import { useStudyNote } from "./useStudyNote";
 import { NoteUpdated } from "./SessionTimestamp";
 import { marked, type MarkedToken, type Token } from "marked";
@@ -53,24 +58,267 @@ export const Preview = React.memo(function Preview({ text }: { text: string }) {
 const modes = ["Preview", "Edit", "Raw"] as const;
 type Mode = typeof modes[number];
 
-export default function NotesPanel({ taskId, token, close }: { taskId: string; token: string; close: () => void }) {
-  const { state: note, change, save, retry, importLegacy } = useStudyNote(taskId, token);
-  const [mode, setMode] = useState<Mode>("Preview");
-  const [copy, setCopy] = useState("Copy");
-  const ready = !!note.path;
+type Props = {
+  taskId: string;
+  token: string;
+  close?: () => void;
+  original?: { task: Task; panel: React.ReactNode };
+};
+
+export default function NotesPanel({ taskId, token, close, original }: Props) {
+  const url = "/api/sessions/" + encodeURIComponent(taskId) + "/study-notes";
+  const [notes, setNotes] = useState<StudyNoteSummary[]>();
+  const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>();
+  const [busy, setBusy] = useState(false);
+  const [single, setSingle] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const version = useRef(0);
+
+  useEffect(() => {
+    let current = true;
+    async function load() {
+      const request = ++version.current;
+      try {
+        const result = await apiFetch(token, url, { signal: AbortSignal.timeout(15000) });
+        const legacy = result.status === 404;
+        if (!result.ok && !legacy) throw new Error();
+        const entries: StudyNoteSummary[] = legacy ? [{id:"main", name:"Notes-1", preview:""}] : await result.json();
+        if (!current || request !== version.current) return;
+        setSingle(legacy);
+        setNotes(entries);
+        setExpanded(previous => previous ?? new Set(entries.slice(0, 1).map(item => item.id)));
+        setError("");
+      } catch {
+        if (current && request === version.current) setError("Could not load the notes list.");
+      }
+    }
+    void load();
+    window.addEventListener("focus", load);
+    return () => { current = false; window.removeEventListener("focus", load); };
+  }, [url, token, retry]);
+
+  async function update<T>(method: string, id?: string, body?: object): Promise<T> {
+    setBusy(true);
+    try {
+      const result = await apiFetch(token, id ? url + "/" + id : url, {
+        method, signal: AbortSignal.timeout(15000),
+        ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+      });
+      if (!result.ok) throw new Error((await result.json().catch(() => null))?.message || "Could not update notes.");
+      const data = await result.json();
+      version.current++;
+      setError("");
+      return data;
+    } finally { setBusy(false); }
+  }
+
+  function reveal(id: string) {
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[data-note-id="' + id + '"] .notes-card-head')
+      ?.scrollIntoView({ block: "nearest" }));
+  }
+
+  async function create() {
+    try {
+      const item = await update<StudyNoteSummary>("POST");
+      setExpanded(new Set([item.id]));
+      setNotes(previous => {
+        const rest = previous?.filter(entry => entry.id !== item.id) ?? [];
+        return [...rest.filter(n => n.pinned), item, ...rest.filter(n => !n.pinned)];
+      });
+      reveal(item.id);
+    } catch { setError("Could not create the note. Refresh the list before trying again."); }
+  }
+
+  async function edit(item: StudyNoteSummary, body: object) {
+    const saved = await update<StudyNoteEntry>("PATCH", item.id, body);
+    setNotes(previous => {
+      if (!previous) return;
+      const next = previous.map(entry => entry.id === item.id ? { ...entry, ...saved, position: saved.position } : entry);
+      if (!!item.pinned !== !!saved.pinned) next.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) ||
+        (a.position ?? 0) - (b.position ?? 0) || (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+      return next;
+    });
+    reveal(item.id);
+  }
+
+  async function move(id: string, target: string) {
+    if (!notes || busy || id === target) return;
+    const source = notes.find(item => item.id === id);
+    if (!source) return;
+    const group = notes.filter(item => !!item.pinned === !!source.pinned);
+    const to = group.findIndex(item => item.id === target);
+    if (to < 0) return;
+    group.splice(group.indexOf(source), 1);
+    group.splice(to, 0, source);
+    try {
+      const pinned = !!source.pinned;
+      await update("PATCH", undefined, { pinned, ids: group.map(item => item.id) });
+      const ordered = group.map((item, position) => ({ ...item, position }));
+      const other = notes.filter(item => !!item.pinned !== pinned);
+      setNotes(pinned ? [...ordered, ...other] : [...other, ...ordered]);
+      reveal(id);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not move the note."); }
+  }
+  const drag = useNoteDrag(move);
+
+  async function remove(item: StudyNoteSummary, updatedAt?: string) {
+    await update("DELETE", item.id, { name: item.name, updatedAt: updatedAt ?? null });
+    setNotes(previous => previous?.filter(entry => entry.id !== item.id));
+    setExpanded(previous => {
+      const next = new Set(previous);
+      next.delete(item.id);
+      return next;
+    });
+  }
 
   return <div className="study-notes">
     <header>
-      <div className="note-heading">
-        <strong>Notes</strong>
-        <NoteUpdated value={note.updatedAt} />
-      </div>
-      <div role="group" aria-label="Note view">
-        {modes.map(view => <button key={view} type="button" disabled={!ready} aria-pressed={mode === view}
-          onClick={() => { setMode(view); setCopy("Copy"); }}>{view}</button>)}
-      </div>
-      <button className="secondary compact-button" type="button" aria-label="Close notes panel" onClick={close}>×</button>
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M6 3h12a2 2 0 0 1 2 2v10l-6 6H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM14 21v-5a1 1 0 0 1 1-1h5M8 8h8M8 12h5" />
+      </svg>
+      <strong>Notes{notes && <span> · {notes.length}</span>}</strong>
+      <button className="compact-button" type="button" disabled={!notes || busy || single} aria-label="New note" onClick={create}>+ New</button>
+      {close && <button className="secondary compact-button" type="button" aria-label="Close notes panel" onClick={close}>×</button>}
     </header>
+    {single && <div className="notes-message">Restart the updated Workbench gateway to use multiple notes.</div>}
+    {error && <div className="notes-message" role="alert">{error}
+      <button type="button" className="secondary compact-button" onClick={() => setRetry(n => n + 1)}>Refresh</button>
+    </div>}
+    <div className="notes-list" ref={list}>
+      {!notes && !error && <div className="notes-empty">Loading notes…</div>}
+      {notes?.length === 0 && <div className="notes-empty"><strong>No notes yet</strong><p>Choose + New to write a note.</p></div>}
+      {notes?.map((item, index) => {
+        const adjacent = (i: number) => !!notes[i]?.pinned === !!item.pinned ? notes[i]?.id : undefined;
+        return <NoteCard key={item.id} taskId={taskId} token={token} item={item}
+          original={item.id === "main" ? original : undefined} open={!!expanded?.has(item.id)}
+          toggle={() => setExpanded(previous => {
+            const next = new Set(previous);
+            if (!next.delete(item.id)) next.add(item.id);
+            return next;
+          })}
+          controls={single ? undefined : { busy, drag, move, edit, remove, up: adjacent(index - 1), down: adjacent(index + 1) }} />;
+      })}
+    </div>
+  </div>;
+}
+
+type CardStatus = { preview: string; updatedAt?: string; unsaved: string };
+
+interface CardControls {
+  busy: boolean;
+  drag: ReturnType<typeof useNoteDrag>;
+  up?: string;
+  down?: string;
+  move: (id: string, target: string) => void;
+  edit: (item: StudyNoteSummary, body: object) => Promise<void>;
+  remove: (item: StudyNoteSummary, updatedAt?: string) => Promise<void>;
+}
+
+function NoteCard({ taskId, token, item, original, open, toggle, controls }: Props & {
+  item: StudyNoteSummary; open: boolean; toggle: () => void; controls?: CardControls;
+}) {
+  const row = useRef<HTMLElement>(null);
+  const [moving, setMoving] = useState(false);
+  const [deleting, setDeleting] = useState<{ item: StudyNoteSummary; updatedAt?: string }>();
+  const [editing, setEditing] = useState<{ name: string; previousName: string }>();
+  const saving = controls?.busy;
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState<CardStatus>();
+  const latest = status && (status.unsaved || (status.updatedAt ?? "") >= (item.updatedAt ?? "")) ? status : item;
+  const preview = original?.task.notes ?? latest.preview;
+  const updatedAt = original?.task.notesUpdatedAt ?? latest.updatedAt;
+  const canMove = !!(controls?.up || controls?.down);
+  const pinLabel = item.pinned ? "Unpin note" : "Pin note";
+  function cancel() { setEditing(undefined); setDeleting(undefined); setError(""); }
+  function report(failure: unknown) { setError(failure instanceof Error ? failure.message : "Could not update note."); }
+
+  return <section ref={row} className="notes-card" data-expanded={open} data-note-id={item.id} data-pinned={!!item.pinned}>
+    {editing && controls ? <form className="notes-files" onSubmit={async event => {
+      event.preventDefault();
+      if (saving || !editing.name.trim()) return;
+      try { await controls.edit(item, {name: editing.name.trim(), previousName: editing.previousName}); cancel(); }
+      catch (failure) { report(failure); }
+    }}>
+      <input autoFocus aria-label="Note name" maxLength={80} value={editing.name} disabled={saving}
+        onFocus={event => event.target.select()} onChange={event => setEditing({ ...editing, name: event.target.value })}
+        onKeyDown={event => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); cancel(); }
+        }} />
+      <button type="submit" className="compact-button" disabled={saving || !editing.name.trim()}>Save</button>
+      <button type="button" className="secondary compact-button" disabled={saving} onClick={cancel}>Cancel</button>
+    </form> : <div className="notes-card-head">
+      <button className="notes-toggle" type="button" aria-label={item.name} aria-expanded={open} onClick={toggle}
+        onPointerDown={canMove && !saving ? controls?.drag : undefined}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        <span className="note-heading"><strong title={item.name}>{item.name}</strong><NoteUpdated value={updatedAt} /></span>
+        {!open && <span className="notes-excerpt">{preview.trim().slice(0, 240).replace(/\n\s*\n/g, "\n") || "Empty note"}</span>}
+        {!open && status?.unsaved && <span className="notes-unsaved">{status.unsaved}</span>}
+      </button>
+      {controls && <div className="notes-tools">
+        <button type="button" aria-label="Rename" title="Rename" disabled={saving}
+          onClick={() => { cancel(); setMoving(false); setEditing({ name: item.name, previousName: item.name }); }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m4 16 12-12a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1zM14 6l4 4M13 20h7" />
+          </svg>
+        </button>
+        <button type="button" aria-label={pinLabel} title={pinLabel} aria-pressed={!!item.pinned} disabled={saving}
+          onClick={() => { cancel(); setMoving(false); controls.edit(item, { pinned: !item.pinned }).catch(report); }}>
+          <PinIcon />
+        </button>
+        <button type="button" className="notes-trash" aria-label="Delete note" title="Delete note" disabled={saving || !!status?.unsaved}
+          onClick={() => {
+            if (row.current?.querySelector('[data-unsaved="true"]')) { setError("Save or cancel your edits before deleting."); return; }
+            setError(""); setMoving(false); setDeleting({ item, updatedAt });
+          }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" />
+          </svg>
+        </button>
+        {canMove && <button type="button" className="notes-grip" aria-label="Move note" aria-expanded={moving}
+          title="Drag to reorder or click to move" disabled={saving}
+          onPointerDown={event => controls.drag(event, () => setMoving(!moving))} onClick={() => setMoving(!moving)}>
+          <svg aria-hidden="true" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+            <path d="M5 3h.1M11 3h.1M5 8h.1M11 8h.1M5 13h.1M11 13h.1" />
+          </svg>
+        </button>}
+      </div>}
+    </div>}
+    {moving && canMove && controls && <div className="notes-move">
+      <button className="compact-button secondary" type="button" disabled={saving || !controls.up}
+        onClick={() => controls.up && controls.move(item.id, controls.up)}>↑ Move up</button>
+      <button className="compact-button secondary" type="button" disabled={saving || !controls.down}
+        onClick={() => controls.down && controls.move(item.id, controls.down)}>↓ Move down</button>
+    </div>}
+    {deleting && controls && <LibraryDeleteDialog kind="note" title={deleting.item.name} busy={!!saving}
+      error={error} onCancel={cancel} onDelete={() => controls.remove(deleting.item, deleting.updatedAt).catch(report)}>
+      <p>This permanently deletes this note from the Workbench host. The session and its other notes will remain.</p>
+    </LibraryDeleteDialog>}
+    {error && !deleting && <div className="notes-message" role="alert">{error}</div>}
+    {original ? <div hidden={!open}>{original.panel}</div>
+      : (open || status?.unsaved) && <div hidden={!open}>
+        <NoteEditor taskId={taskId} token={token} id={item.id} onStatus={setStatus} />
+      </div>}
+  </section>;
+}
+
+function NoteEditor({ taskId, token, id, onStatus }: Pick<Props, "taskId" | "token"> & { id: string; onStatus: (status: CardStatus) => void }) {
+  const { state: note, change, save, retry, importLegacy } = useStudyNote(taskId, token, id);
+  const [mode, setMode] = useState<Mode>("Edit");
+  const [copy, setCopy] = useState("Copy");
+  const ready = !!note.path;
+  const excerpt = note.text.slice(0, 240);
+  useEffect(() => {
+    if (ready) onStatus({preview: excerpt, updatedAt: note.updatedAt,
+      unsaved: note.phase === "saved" ? "" : note.phase === "pending" ? "Saving…" : "Unsaved changes"});
+  }, [ready, excerpt, note.updatedAt, note.phase, onStatus]);
+
+  return <div className="notes-editor">
+    <div role="group" aria-label="Note view">
+      {modes.map(view => <button key={view} type="button" disabled={!ready} aria-pressed={mode === view}
+        onClick={() => { setMode(view); setCopy("Copy"); }}>{view}</button>)}
+    </div>
     {note.legacy && note.phase === "saved" && !note.error && <div className="notes-message">
       <span>A different note is saved in this browser.</span>
       <button type="button" className="secondary compact-button" onClick={importLegacy}>Append browser note</button>
@@ -97,7 +345,9 @@ export default function NotesPanel({ taskId, token, close }: { taskId: string; t
         <button type="button" className="compact-button" onClick={() => setMode("Edit")}>Write a note</button>
       </div>}
     <footer>
-      <span title={note.path} role="status">{!ready ? "" : note.phase === "pending" ? "Saving…"
+      <span title={note.path} role="status">{note.phase === "saved" && note.revision &&
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 3 3 7-7" /></svg>}
+        {!ready ? "" : note.phase === "pending" ? "Saving…"
         : note.phase !== "saved" ? "Unsaved changes" : note.revision ? "Saved on disk" : "Saves on the Workbench host"}</span>
       {mode === "Raw" && <button type="button" className="secondary compact-button" disabled={!note.text}
         onClick={async () => {

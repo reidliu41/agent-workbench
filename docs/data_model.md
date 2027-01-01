@@ -14,7 +14,8 @@ The active store factory creates a `LocalStore`. The default catalog path is `~/
 | `S.mix.sqlite` | Rooms, members, member defaults, tasks, conversation history and queue state | `workbench/store.json.mix.sqlite` |
 | `S.pr.sqlite` | Repositories, cached PRs, saved labels, tags and session links | `workbench/store.json.pr.sqlite` |
 | `S.note-board.sqlite` | Personal notes, custom columns, checklists, updates and session references | `workbench/store.json.note-board.sqlite` |
-| `D/notes/<backend>/<session-id>.md` | Saved Study notes | `workbench/notes/` |
+| `D/notes/<backend>/<session-id>.md` | First Markdown note for a native session | `workbench/notes/` |
+| `D/notes/<backend>/<session-id>/` | Additional Markdown files and the `index.json` list of IDs, titles, pins and manual positions | `workbench/notes/` |
 | `D/captures/` or `AGENT_WORKBENCH_CAPTURE_DIR` | Capture settings, index, pins, previews, images and recordings | `workbench/captures/` |
 | `~/.agent-workbench/{uploads,patches,snapshots,reports}/` | Clipboard images and artifacts from earlier workflows | Matching image, patch and Markdown files only |
 | `~/.agent-workbench/gateway-service.env` | Managed service configuration, including private connection data | Excluded |
@@ -41,7 +42,7 @@ Writes to the catalog are queued in the process. AW writes a temporary file and 
 
 **Note Board** uses one database per Workbench store, created on first use. The `columns` and `notes` tables preserve display order. Each note stores its Markdown, priority, due date, checklist, pin and optional session references. The `comments` table stores dated updates. New notes and edits move to the front of the column below pinned cards. When an older database first gains pin support, each column is ordered once by the most recent update. The browser stores the layout in `agent-workbench.note-board-layout`. Deleting a note removes its updates and links. Session history and Study notes have independent lifetimes.
 
-**Study notes.** The gateway derives each path from the task. Saves include the previous content revision. A conflicting write returns HTTP 409 so the user can preserve a draft. The limit is 8 MiB per file. Open an old browser note at its original address to migrate it.
+**Study notes.** The gateway derives each path from the task. An absent index implies the original note with ID `main`. An empty array records the deletion of all cards. Mix keeps its original note on the task. Extra notes use server-generated UUIDs as filenames. Renaming, pinning and ordering change only the index. Pinned cards appear first. Each group uses manual positions when set and falls back to the last save time. The card list reads up to 768 bytes from each Markdown file. Expanding a card loads its full content. Saves include the previous content revision. A conflicting write returns HTTP 409 so the user can preserve a draft. The limit is 8 MiB per file. Open an old browser note at its original address to migrate it.
 
 ## Native profiles
 

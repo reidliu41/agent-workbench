@@ -108,6 +108,10 @@ try {
   });
   await page.goto(`${base}/?token=${token}&backend=codex&session=${sessionId}`, { waitUntil: "networkidle0" });
   await page.waitForSelector(".native-session-output .xterm-rows");
+  if (!baseline) {
+    await page.click('[aria-label="Mouse trail"]');
+    await page.waitForSelector(".terminal-reading-guide");
+  }
   assert.equal(questionReads, 0, "opening a session should not read the transcript");
   if (!baseline) assert.equal(await page.$eval(bar, el => el.hidden), true, "no history, no scrollbar");
   const results = {};
@@ -132,8 +136,11 @@ try {
     phase = "browser mouse wheel input";
     await reset();
     const screen = await page.$('.native-session-output .xterm-screen'), bounds = await screen.boundingBox();
-    await page.mouse.move(bounds.x + 100, bounds.y + 100); await page.mouse.wheel({ deltaY: -120 });
+    await page.mouse.move(bounds.x + 100, bounds.y + 100);
+    await page.waitForSelector(".terminal-reading-guide:not([hidden])");
+    await page.mouse.wheel({ deltaY: -120 });
     await page.waitForFunction(() => Number(document.querySelector('.native-session-output .xterm-rows')?.textContent.match(/SCROLL_OFFSET=(\d+)/)?.[1]) < 5999);
+    assert.equal(await page.$(".terminal-reading-guide:not([hidden])"), null, "wheel input clears the guide immediately");
 
     if (!firefox) {
       phase = "CPU throttling under sustained scroll";

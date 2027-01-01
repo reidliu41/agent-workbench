@@ -54,6 +54,14 @@ try {
   await put("state/aw.json.activity.json", JSON.stringify({ history:[activity], muted:[] }));
   await put("state/notes/codex/test.md", "# Saved note\n笔记");
   await put("state/notes/claude/test.md", "# Another agent");
+  const extraNote = randomUUID();
+  const noteList = JSON.stringify([{id:"main", name:"Intro", position:0}, {id:extraNote, name:"Examples", pinned:true, position:-1}]);
+  await put("state/notes/codex/test/index.json", noteList);
+  await put("state/notes/brainstorm-mix/room/index.json", noteList);
+  await put("state/notes/brainstorm-mix/room/" + extraNote + ".md", "Mix note");
+  await put("state/notes/codex/test/" + extraNote + ".md", "Another note");
+  await put("state/notes/codex/test/unrelated.md", excluded);
+  await put("state/notes/codex/test/private.json", excluded);
   await put("cx/sessions/2026/11/01/rollout-one.jsonl", '{"type":"session_meta"}\n');
   await put("cx/archived_sessions/rollout-old.jsonl", '{"type":"archived"}\n');
   await put("cc/projects/demo/chat.jsonl", '{"type":"user"}\n');
@@ -167,6 +175,11 @@ try {
   await restored.close();
   assert.equal(await saved("workbench/notes/codex/test.md"),"# Saved note\n笔记");
   assert.equal(await saved("workbench/notes/claude/test.md"),"# Another agent");
+  assert.equal(await saved("workbench/notes/codex/test/index.json"),noteList);
+  assert.equal(await saved("workbench/notes/codex/test/" + extraNote + ".md"),"Another note");
+  assert.equal(await saved("workbench/notes/brainstorm-mix/room/index.json"),noteList);
+  assert.equal(await saved("workbench/notes/brainstorm-mix/room/" + extraNote + ".md"),"Mix note");
+  assert.ok(guide.includes("index.json"));
   assert.equal(await saved("workbench/captures/codex/test/" + screenshot.id + "/screenshot.png"),"sample");
   assert.equal(await saved("workbench/captures/codex/test/" + screenshot.id + "/preview.png"),"preview");
   assert.equal(await saved("opencode/blobs/" + "a".repeat(64)), "attachment");

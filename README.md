@@ -353,7 +353,7 @@ Open **Views → Note Board** on desktop or **Notes** on mobile. Choose **+ Note
 - Write Markdown, check off individual steps and record dated **Updates**. Use **+ Link session** to add context from one or more conversations. Linking saves the agent, session ID and display name. Only opening the link resumes a session. Removing a link or deleting a note leaves session history intact.
 - Choose a conversation from the link count on a card or from **Sessions** in the expanded note. The session opens in a resizable pane on the right, or full-screen on a phone. Close the pane to return to the board and keep the session running.
 
-Everyone with access to this Workbench store sees the same Note Board. Use **Refresh notes** to see changes from another device. **Settings → Backup** includes the board. The original **Board** organizes agent sessions, and **Study → Notes** keeps a separate Markdown file for each session.
+Everyone with access to this Workbench store sees the same Note Board. Use **Refresh notes** to see changes from another device. **Settings → Backup** includes the board. The original **Board** organizes agent sessions, and **Study → Notes** keeps a separate list of Markdown notes for each session.
 
 </details>
 
@@ -538,9 +538,13 @@ This requires a running **Codex CLI** session using **Auto**, a shared daemon su
 
 Open **Study** beside **Shell** in a Codex, Claude Code or OpenCode session. Hover or click on desktop. On mobile, tap **Tools → Study**.
 
-**Notes** opens the session's Markdown file in **Preview**. Choose **Edit** to write or **Raw** to read and copy the source. Changes save automatically on the Workbench host. **Updated** shows the last save time in your device's local time (`YYYY-MM-DD HH:mm`). Wait for **Saved on disk** before closing the browser. Hover over that status to see the file path.
+**Notes** lists this session’s Markdown files, most recently saved first by default. The top card opens in **Edit**. Click a card to expand or collapse it in place. Collapsed cards show up to two lines. Open several cards to compare notes. **+ New** starts a blank note with a unique name such as `Notes-2`.
 
-- The default location is `~/.agent-workbench/notes/<backend>/<session-id>.md`. A custom store uses the `notes` folder beside the store file. Settings → Backup includes these files. Each file can hold up to 8 MiB.
+Card controls work even when the note is collapsed. Use the pencil to rename a note and the pin to keep it above unpinned notes. Drag the six-dot handle or click it and choose **Move up** or **Move down**. Workbench saves the order for each group on the host. Use the trash button and confirm to permanently delete just that note.
+
+- Choose **Preview** to read Markdown or **Raw** to read and copy the source. Changes save automatically on the Workbench host. **Updated** shows the last content save time in local time (`YYYY-MM-DD HH:mm`). Renaming leaves that timestamp unchanged. Wait for **Saved on disk** before closing the browser. Hover over that status to see the file path.
+- The first file stays at `~/.agent-workbench/notes/<backend>/<session-id>.md`. Additional Markdown files and `index.json` live in the adjacent `<session-id>/` folder. A custom store uses the `notes` folder beside the store file. Settings → Backup includes the files and titles. Each file can hold up to 8 MiB.
+- In **Mix → Notes**, the original discussion note retains its **Save** and **Cancel** buttons. Additional cards use the same Markdown editor and autosave as native sessions.
 - Open the same session on another device connected to this Workbench to read the saved file. If the file changed while you were editing, copy your draft before reloading from disk.
 - To migrate earlier browser notes, open **Study → Notes** for each session in the original browser at the original Workbench address. Workbench migrates the browser note when no file exists yet. If a different file exists, choose **Append browser note** to keep both. The browser copy remains until the save succeeds.
 
@@ -609,7 +613,9 @@ In both Agent CLI and Shell, HTTP(S) addresses and native hyperlinks open a smal
 
 Agent CLI and Shell each have their own **− / percentage / +** font controls, from 80% to 200%. Each pane's zoom is saved separately in this browser and restored after a reload or reopening Shell. Adjusting the font resizes that terminal without restarting its process.
 
-In desktop Codex sessions, click **#** beside zoom to show line numbers for completed answers. The setting starts off and follows you across panes and tabs in the same browser. Numbering restarts at 1 for each reply and covers its first 30,000 source lines. You can still read and copy the rest of the reply. A wrapped line keeps one number.
+On desktop, turn on **Mouse trail** beside zoom to draw a short, fading stroke behind your pointer in Codex, Claude Code or OpenCode. Open the arrow beside it to choose a color and **Pen**, **Glow** or **Dots**. Adjust **Fade time** from 0.1 to 5 seconds in 0.1-second steps. **Reset** restores the default of 1 second. Scrolling, selecting text or leaving the terminal clears it immediately. Each pane pauses the trail while its agent works. The trail starts off. Its settings are shared across panes and tabs in the same browser. With reduced motion enabled, only a brief dot appears.
+
+In desktop Codex sessions, click **#** to show line numbers for completed answers. This separate setting also starts off and follows you across panes and tabs in the same browser. Numbering restarts at 1 for each reply and covers its first 30,000 source lines. You can still read and copy the rest of the reply. A wrapped line keeps one number.
 
 The right-aligned column fits five digits and stays out of copied text. Turning it on uses spare space around the terminal and preserves the row count, column count and scroll position. Workbench loads long answers in sections using numeric fingerprints of visible lines. It skips ambiguous matches and some rendered Markdown.
 

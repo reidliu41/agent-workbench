@@ -19,7 +19,7 @@ export function restoreGuide(paths: string[], skipped: number) {
     "~~~sh\nmkdir -m 700 ~/.agent-workbench && cp -R workbench/. ~/.agent-workbench/\n~~~",
     "If you use `AGENT_WORKBENCH_STORE_PATH`, place `workbench/store.json` at that file path instead. It includes saved model and reasoning effort preferences. Keep the original IDs so that session links, prompts, commands, tags, boards, graphs and tasks still match.",
   ];
-  if (has("workbench/notes/")) sections.push("**Notes** — Place `workbench/notes/` beside the store file. Preserve agent subdirectories and Markdown file names.");
+  if (has("workbench/notes/")) sections.push("**Notes** — Place `workbench/notes/` beside the store file. Keep the agent and session folders, Markdown files and each `index.json` together to restore notes, names, pins and card order.");
   if (has("workbench/store.json.note-board.sqlite")) sections.push("**Note Board** — Copy `workbench/store.json.note-board.sqlite` to the store file path with `.note-board.sqlite` appended. This restores personal notes, columns, priorities, dates, checklists, updates and session links.");
   if (has("workbench/store.json.mix.sqlite")) sections.push("**Mix** — Copy `workbench/store.json.mix.sqlite` to the store file path with `.mix.sqlite` appended.");
   if (has("workbench/store.json.activity.json")) sections.push("**Activity center** — Copy `workbench/store.json.activity.json` to the store file path with `.activity.json` appended. This restores recent completed and failed activity, read status and muted sessions. Live tasks and pending approvals are excluded.");

@@ -18,7 +18,7 @@ import { TerminalInputTrace } from "./TerminalInputTrace";
 import { useTerminalSession } from "./useTerminalSession";
 import { useTerminalLinkPreview } from "./TerminalLinkPopover";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
-import { AnswerLineToggle } from "./AnswerLineToggle";
+import { AnswerLineToggle, ReadingGuideToggle } from "./AnswerLineToggle";
 import { SideChatButton } from "./SideChatButton";
 import { TerminalShellAction } from "./TerminalShellAction";
 import { TerminalCommandSelector } from "./TerminalCommandSelector";
@@ -478,6 +478,8 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
                   : status !== "running" ? "Reconnect Codex to ask a side question." : undefined} />}
               {!mobile && task.backendId === "codex" && <AnswerLineToggle task={task} terminal={terminalRef} token={token}
                 visible={visible && !selectingCommands && !agentMenu} />}
+              {!mobile && supportsSkills && <ReadingGuideToggle task={task} surface={containerRef}
+                visible={visible && !selectingCommands && !agentMenu && !questionsOpen} />}
               <TerminalZoomControls zoom={zoom} setZoom={setZoom} />
             </>} />
           </div>

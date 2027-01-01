@@ -31,7 +31,6 @@ import { TagEditor } from "./TagEditor";
 import { SessionTagBadges } from "./SessionTags";
 import { SessionCardDetailsButton, useSessionCardDetails } from "./SessionCardDetails";
 import { SessionRow } from "./SessionRow";
-import { NoteUpdated } from "./SessionTimestamp";
 import { useSessionCatalogs } from "./useSessionCatalogs";
 import { sessionKey, useSessionPanes } from "./useSessionPanes";
 import { revealOpenPane, SessionPane, usePaneDrag } from "./SessionPane";
@@ -61,6 +60,7 @@ const BackupSettings = React.lazy(() => import("./BackupSettings"));
 
 const token = readAccessToken(mobile ? mobileTokenKey : undefined);
 if (mobile) prepareMobile();
+const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const MixWorkspace = React.lazy(() => import("./MixWorkspace"));
 
 function sessionPageUrl(session: NativeCliSession): string {
@@ -581,7 +581,8 @@ function App(): React.JSX.Element {
                   : <React.Suspense fallback={<p className="empty">Opening session…</p>}>
                     {task.backendId === "brainstorm-mix"
                       ? <MixWorkspace id={task.id} visible={visible} title={session.displayName} panelMemory={panelMemory}
-                        notes={<SessionNotesPanel task={task} onSave={text => saveNotes(task, text)} />} token={token} api={api}
+                        notes={<NotesPanel key={task.id} taskId={task.id} token={token}
+                          original={{ task, panel: <SessionNotesPanel task={task} onSave={text => saveNotes(task, text)} /> }} />} token={token} api={api}
                         onDeleted={() => { layout.remove(session.backendId, new Set([session.id])); void refresh(session.backendId, true); }} />
                       : <NativeTerminalWorkspace api={api} visible={visible} panelMemory={panelMemory} features={terminalFeatures} network={session.customization?.launch?.network} onSaveSummary={text => saveNotes(task, text)} onTaskUpdated={layout.update}
                         task={{ ...task, title: session.displayName, worktreePath: session.cwd }} token={token} />}
@@ -780,13 +781,12 @@ function SessionNotesPanel({
   task?: Task;
 }): React.JSX.Element {
   const [draft, setDraft] = useState(task?.notes ?? "");
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
     setDraft(task?.notes ?? "");
-    setEditing(false);
     setError(undefined);
   }, [task?.id, task?.notes]);
 
@@ -808,13 +808,9 @@ function SessionNotesPanel({
   }
 
   return (
-    <section className="session-notes-panel">
+    <section className="session-notes-panel" data-unsaved={saving || draft !== (task?.notes ?? "")}>
       <header>
         <div>
-          <div className="note-heading">
-            <h3>Session Notes</h3>
-            <NoteUpdated value={task?.notesUpdatedAt} />
-          </div>
           <p>Keep discussion notes, plans, and follow-up context with this session.</p>
         </div>
         <div className="session-notes-actions">

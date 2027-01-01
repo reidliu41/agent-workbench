@@ -608,6 +608,18 @@ export interface StudyNote {
   updatedAt?: string;
 }
 
+export interface StudyNoteEntry {
+  id: string;
+  name: string;
+  pinned?: boolean;
+  position?: number;
+}
+
+export interface StudyNoteSummary extends StudyNoteEntry {
+  preview: string;
+  updatedAt?: string;
+}
+
 export interface SessionFileContentResponse {
   content: string;
   encoding: "binary" | "utf8";

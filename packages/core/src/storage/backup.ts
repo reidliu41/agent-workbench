@@ -145,7 +145,7 @@ export async function createBackup(directory: string, store: string, browser: st
     await database(store + ".mix.sqlite", "workbench/store.json.mix.sqlite");
     await database(store + ".note-board.sqlite", "workbench/store.json.note-board.sqlite");
     await database(store + ".pr.sqlite", "workbench/store.json.pr.sqlite");
-    await tree(join(dirname(store), "notes"), "workbench/notes", /^(codex|claude|opencode)\/[\w-]+\.md$/, 1);
+    await tree(join(dirname(store), "notes"), "workbench/notes", /^(codex|claude|opencode|brainstorm-mix)\/[\w-]+(?:\.md|\/(?:index\.json|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.md))$/, 2);
     if (await folder(captures, "workbench/captures")) {
       await database(join(captures, "captures.sqlite"), "workbench/captures/captures.sqlite");
       await tree(captures, "workbench/captures", /^(codex|claude|opencode|local)\/[\w-]+\/[\da-f-]+\/((screenshot|comparison|preview)\.png|recording\.webm)$/, 3);

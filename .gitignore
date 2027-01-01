@@ -81,6 +81,7 @@ id_ed25519*
 notes/codex/
 notes/claude/
 notes/opencode/
+notes/brainstorm-mix/
 .codex/
 .claude/
 .opencode/
@@ -316,6 +317,7 @@ aw-line-spacing.????????/
 aw-lines-upgrade-*/
 aw-native-smoke-*/
 # Test workspaces when TMPDIR is inside the checkout.
+aw-export-test-??????/
 aw-notes-??????/
 aw-learn-??????/
 aw-mix-??????/
@@ -342,6 +344,8 @@ aw-learn-*.png
 # Additional browser previews written next to AW_LEARN_SCREEN.
 *.png.study.png
 *.png.notes.png
+*.png.list.png
+*.png.notes-touch.png
 *.png.notes-mobile.png
 *.png.mobile.png
 [Aa][Ww]-[Ll]earn*.mp4

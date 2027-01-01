@@ -17,8 +17,9 @@ function warnIfUnsaved(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 
-function createNote(taskId: string, token: string) {
-  const url = "/api/sessions/" + encodeURIComponent(taskId) + "/study-note";
+function createNote(taskId: string, token: string, id: string) {
+  const draftKey = taskId + "/" + id;
+  const url = "/api/sessions/" + encodeURIComponent(taskId) + (id === "main" ? "/study-note" : "/study-notes/" + id);
   const oldKey = "agent-workbench.study.notes.v1." + taskId;
   const listeners = new Set<() => void>();
   let state: NoteState = { text: "", revision: null, path: "", phase: "loading" };
@@ -29,9 +30,9 @@ function createNote(taskId: string, token: string) {
     state = next;
     if (next.phase === "pending") {
       if (!drafts.size) window.addEventListener("beforeunload", warnIfUnsaved);
-      drafts.set(taskId, note);
-    } else if (next.phase === "saved" && drafts.get(taskId) === note) {
-      drafts.delete(taskId);
+      drafts.set(draftKey, note);
+    } else if (next.phase === "saved" && drafts.get(draftKey) === note) {
+      drafts.delete(draftKey);
       if (!drafts.size) window.removeEventListener("beforeunload", warnIfUnsaved);
     }
     for (const notify of listeners) notify();
@@ -54,7 +55,7 @@ function createNote(taskId: string, token: string) {
       const file: StudyNote = await result.json();
       if (state !== before) return; // The user started typing during refresh.
       let legacy: string | undefined;
-      try { legacy = localStorage.getItem(oldKey) || undefined; } catch { /* No legacy storage. */ }
+      try { if (id === "main") legacy = localStorage.getItem(oldKey) || undefined; } catch { /* No legacy storage. */ }
       if (legacy && file.text === legacy) { removeLegacy(legacy); legacy = undefined; }
       update({ ...file, phase: "saved", legacy });
       if (legacy && file.revision === null) importLegacy();
@@ -125,11 +126,11 @@ function createNote(taskId: string, token: string) {
   return note;
 }
 
-export function useStudyNote(taskId: string, token: string) {
+export function useStudyNote(taskId: string, token: string, id: string) {
   const note = useMemo(() => {
-    const draft = drafts.get(taskId);
-    return draft?.token === token ? draft : createNote(taskId, token);
-  }, [taskId, token]);
+    const draft = drafts.get(taskId + "/" + id);
+    return draft?.token === token ? draft : createNote(taskId, token, id);
+  }, [taskId, token, id]);
   const state = useSyncExternalStore(note.subscribe, note.snapshot);
   useEffect(() => {
     note.refresh();

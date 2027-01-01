@@ -50,7 +50,7 @@ The table lists representative routes implemented in `apps/server/src`. The shar
 | Agent CLI and Shell | `/ws`, `/api/sessions/:id/shell/layout`, `/api/sessions/:id/shell/selection` | Stream terminal data, manage the layout and check a command's destination. |
 | Activity and approvals | `/ws?activity=1`, `/api/activity`, `/ws/voice` | Send activity metadata, update read and mute state, and handle eligible Codex decisions. |
 | Mix | `/api/mix/:id`, `/ws/mix/:id` | Read and update rooms, then follow replies. |
-| Side Chat and Study | `/ws/side-chat/:id`, `/api/sessions/:id/learn/:requestId`, `/api/sessions/:id/study-note` | Sample a Codex thread, match a lesson reply or read and save a Markdown note. |
+| Side Chat and Study | `/ws/side-chat/:id`, `/api/sessions/:id/learn/:requestId`, `/api/sessions/:id/study-note`, `/api/sessions/:id/study-notes` | Sample a Codex thread, match a lesson reply or manage session notes. The original single-note route stays available. The collection serves short previews and loads extra files by ID. |
 | Pull requests | `/api/pr/list`, `/api/pr/detail`, `/api/pr/review-status`, `/api/pr/tags`, `/api/pr/link` | Read public PR data and maintain local tags and links. |
 | Media and export | `/api/captures`, `/api/backups/:agent` | Manage the gallery and build private archives on demand. |
 

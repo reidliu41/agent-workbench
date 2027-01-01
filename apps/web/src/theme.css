@@ -364,9 +364,96 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
   .session-browser-header .view-trigger { padding-inline: 4px; gap: 3px; }
 }
 
-.terminal-question-actions .answer-line-toggle { display: grid; place-items: center; }
-.answer-line-toggle svg { height: 16px; width: 16px; }
-.answer-line-toggle[aria-pressed="true"] { background: #304333; border-color: var(--aw-mint); color: var(--aw-accent); }
+.terminal-question-actions :is(.answer-line-toggle, .reading-guide-toggle) { display: grid; place-items: center; }
+:is(.answer-line-toggle, .reading-guide-toggle) svg { height: 16px; width: 16px; }
+:is(.answer-line-toggle, .reading-guide-toggle)[aria-pressed="true"] { background: #304333; border-color: var(--aw-mint); color: var(--aw-accent); }
+.terminal-reading-guide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
+  user-select: none;
+}
+.trail-controls { display: flex; }
+.trail-controls .reading-guide-toggle { border-radius: 5px 0 0 5px; }
+.trail-controls .trail-options {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  border-radius: 0 5px 5px 0;
+  border-left: 0;
+}
+.trail-options[aria-expanded=true] svg { transform: rotate(180deg); }
+.trail-settings {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  width: 206px;
+  max-height: calc(100% + 24px);
+  overflow-y: auto;
+  padding: 10px;
+  border: 1px solid var(--aw-border);
+  border-radius: 9px;
+  background: var(--aw-card-fill);
+  box-shadow: 0 8px 22px #0007;
+  scrollbar-width: thin;
+}
+.trail-settings strong { display: block; font-size: 12px; color: var(--aw-secondary); padding: 0 3px 5px; }
+.trail-colors { display: flex; justify-content: space-between; margin: 0 0 9px; }
+.trail-settings button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--aw-text);
+  border-radius: 6px;
+  min-height: 0;
+  font-size: 13px;
+  padding: 0;
+}
+.trail-settings button:hover { background: var(--aw-control-hover); }
+.trail-colors button { width: 28px; height: 28px; justify-content: center; border-radius: 50%; }
+.trail-colors button[aria-pressed=true] { border-color: currentColor; }
+.trail-colors span {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.trail-colors span svg { color: var(--aw-accent-ink); }
+.trail-settings .trail-effect { width: 100%; padding: 5px 8px; height: 32px; }
+.trail-effect[aria-pressed=true] { color: var(--aw-accent); background: var(--aw-hover); }
+.trail-effect span { margin-left: auto; }
+.trail-fade {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 3px 9px;
+  margin-top: 8px;
+  padding: 8px 3px 0;
+  border-top: 1px solid var(--aw-divider);
+  font-size: 12px;
+}
+.trail-fade strong { padding: 0; }
+.trail-fade output { color: var(--aw-accent); font-variant-numeric: tabular-nums; }
+.trail-fade button { font-size: 11px; padding: 3px 5px; color: var(--aw-secondary); }
+.trail-fade input {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--aw-accent);
+  cursor: pointer;
+}
+@container session-output (max-width: 365px) {
+  .terminal-question-actions { gap: 4px; }
+  .terminal-question-actions .side-toggle span + span { display: none; }
+}
 /* Use 4px of FitAddon's 14px scrollbar allowance for line numbers.
    A narrower shared PTY must leave extra space on the right. */
 .native-terminal-cli:has(.answer-line-toggle[aria-pressed="true"]) > .native-terminal-surface {
