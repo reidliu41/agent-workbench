@@ -216,6 +216,8 @@ try {
   assert.equal((await request("/api/native-sessions?backendId=codex&refresh=1")).sessions.length, 6);
   const shell = await attach(task, "shell", 70, 25);
   assert.equal(shell.terminal.cwd, project);
+  shell.socket.send(JSON.stringify({ type: "shell.input", taskId: task.id, data: "node -p \"'SHELL_ACCESS=' + ('AGENT_WORKBENCH_TOKEN' in process.env ? 'present' : 'absent')\"\r" }));
+  await waitFor(() => shell.output.includes("SHELL_ACCESS=absent"), "project shell must not inherit gateway credentials");
   shell.socket.send(JSON.stringify({ type: "shell.input", taskId: task.id, data: "export AW_NATIVE_SMOKE=kept; printf '\\nSHELL_DIRECTORY=%s\\n' \"$PWD\"\r" }));
   await waitFor(() => shell.output.includes(`SHELL_DIRECTORY=${project}`), "independent shell working directory");
   assert.equal(a.output.includes("SHELL_DIRECTORY"), false, "shell output must not appear in Codex");

@@ -1,29 +1,6 @@
-import { spawn } from "node:child_process";
+import { commandResult } from "../commandResult.js";
 import type { AgentBackend } from "@agent-workbench/core";
 import type { AgentEvent, BackendStatus } from "@agent-workbench/protocol";
-
-async function commandResult(command: string, args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("error", (error) => {
-      resolve({ exitCode: 1, stdout, stderr: error.message });
-    });
-    child.on("close", (exitCode) => {
-      resolve({ exitCode: exitCode ?? 1, stdout, stderr });
-    });
-  });
-}
 
 export class ClaudeTerminalBackend implements AgentBackend {
   readonly id = "claude";

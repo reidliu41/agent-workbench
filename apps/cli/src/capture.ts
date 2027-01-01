@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import type { Command } from "commander";
-import { CaptureStore, captureScope } from "@agent-workbench/core";
+import { childEnvironment, CaptureStore, captureScope } from "@agent-workbench/core";
 import type { CaptureKind, CaptureScope } from "@agent-workbench/protocol";
 
 type Options = { selector?: string; wait: string; seconds?: string; click?: string; hover?: string };
@@ -21,7 +21,7 @@ function local(value: string, socket = false) {
 
 async function installBrowser() {
   const cli = join(dirname(fileURLToPath(import.meta.resolve("playwright-core/package.json"))), "cli.js");
-  const env = { ...process.env };
+  const env = childEnvironment();
   // The same portable Linux x64 archives work on Focal with its browser libraries.
   if (process.platform === "linux" && process.arch === "x64" && !env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE) {
     const release = readFileSync("/etc/os-release", "utf8");
@@ -38,7 +38,7 @@ async function installBrowser() {
 async function openBrowser() {
   const { chromium } = await import("playwright-core");
   const executablePath = process.env.AGENT_WORKBENCH_CHROME_PATH;
-  const launch = () => chromium.launch({ executablePath, args: [
+  const launch = () => chromium.launch({ executablePath, env: childEnvironment(), args: [
     "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE [::1], EXCLUDE ::1",
   ], timeout: 20_000 });
   try { return await launch(); }

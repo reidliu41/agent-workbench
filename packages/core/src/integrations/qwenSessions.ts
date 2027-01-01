@@ -1,6 +1,8 @@
+import { assertSessionId } from "../security/sessionId.js";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { visitSessionRecords } from "./sessionRecords.js";
 
 export interface QwenProjectSession {
   cwd?: string;
@@ -41,6 +43,7 @@ export async function listQwenProjectSessions(projectRoot: string, includeEmpty 
 }
 
 export async function findQwenProjectSession(projectRoot: string, sessionId: string): Promise<QwenProjectSession | undefined> {
+  assertSessionId(sessionId);
   const direct = await loadQwenProjectSession(join(qwenChatsDir(projectRoot), `${sessionId}.jsonl`), true).catch(() => undefined);
   if (direct?.cwd && normalizePath(direct.cwd) === normalizePath(projectRoot)) {
     return direct;
@@ -60,6 +63,7 @@ export async function bridgeQwenSessionToWorktree(projectRoot: string, worktreeP
 }
 
 async function resolveQwenProjectSession(projectRoot: string, sessionId: string): Promise<ResolvedQwenProjectSession> {
+  assertSessionId(sessionId);
   const expectedName = `${sessionId}.jsonl`;
   let sawDirectory = false;
 
@@ -124,17 +128,8 @@ async function qwenCandidateChatsDirs(projectRoot: string): Promise<string[]> {
 }
 
 async function loadQwenProjectSession(filePath: string, includeEmpty = false): Promise<QwenProjectSession | undefined> {
-  const raw = await readFile(filePath, "utf8");
-  const metadata = await stat(filePath).catch(() => undefined);
-  return parseQwenSessionText(raw, basename(filePath), metadata?.mtime.toISOString(), includeEmpty);
-}
-
-function parseQwenSessionText(raw: string, fileName: string, fallbackTime: string | undefined, includeEmpty: boolean): QwenProjectSession | undefined {
-  const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
-  if (lines.length === 0) {
-    return undefined;
-  }
-
+  const fileName = basename(filePath);
+  let hasRecord = false;
   let cwd: string | undefined;
   let displayName = "";
   let firstUserMessage = "";
@@ -144,16 +139,9 @@ function parseQwenSessionText(raw: string, fileName: string, fallbackTime: strin
   let messageCount = 0;
   let startTime = "";
 
-  for (const line of lines) {
-    let record: unknown;
-    try {
-      record = JSON.parse(line) as unknown;
-    } catch {
-      continue;
-    }
-    if (!isObject(record)) {
-      continue;
-    }
+  await visitSessionRecords(filePath, (record) => {
+    if (!isObject(record)) return;
+    hasRecord = true;
     const timestamp = stringField(record, "timestamp");
     if (timestamp) {
       startTime ||= timestamp;
@@ -173,12 +161,13 @@ function parseQwenSessionText(raw: string, fileName: string, fallbackTime: strin
       const payload = isObject(record.systemPayload) ? record.systemPayload : undefined;
       displayName = stringField(payload, "customTitle") ?? displayName;
     }
-  }
+  });
 
-  if (!id || (!includeEmpty && messageCount === 0)) {
+  if (!hasRecord || !id || (!includeEmpty && messageCount === 0)) {
     return undefined;
   }
 
+  const fallbackTime = !lastUpdated ? await stat(filePath).then(info => info.mtime.toISOString(), () => undefined) : undefined;
   const title = (displayName || firstUserMessage || id).trim();
   return {
     cwd,

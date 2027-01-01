@@ -1,6 +1,7 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { visitSessionRecords } from "./sessionRecords.js";
 
 export interface CodexProjectSession {
   cwd?: string;
@@ -13,32 +14,26 @@ export interface CodexProjectSession {
   startTime: string;
 }
 
-interface CodexSessionRecord {
-  fileName: string;
-  session: CodexProjectSession;
-}
-
 export async function listCodexProjectSessions(projectRoot: string, includeEmpty = false): Promise<CodexProjectSession[]> {
   const root = normalizePath(projectRoot);
   const files = await findCodexRolloutFiles(codexSessionsDir());
-  const sessions: Array<CodexProjectSession | undefined> = await Promise.all(
-    files.map(async (filePath) => {
-      try {
-        const record = await loadCodexProjectSession(filePath, includeEmpty);
-        if (!record.session.cwd || normalizePath(record.session.cwd) !== root) {
-          return undefined;
-        }
-        return record.session;
-      } catch {
-        return undefined;
-      }
-    }),
-  );
+  const sessions: Array<CodexProjectSession | undefined> = [];
+  // Bound open descriptors and in-flight buffers while preserving file order.
+  let next = 0;
+  async function scan() {
+    while (next < files.length) {
+      const index = next++;
+      const session = await loadCodexProjectSession(files[index]!, includeEmpty).catch(() => undefined);
+      if (session?.cwd && normalizePath(session.cwd) === root) sessions[index] = session;
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(8, files.length) }, scan));
 
-  return sessions
-    .filter((session): session is CodexProjectSession => Boolean(session))
-    .filter((session, index, all) => all.findIndex((candidate) => candidate.id === session.id) === index)
-    .sort((left, right) => Date.parse(right.lastUpdated) - Date.parse(left.lastUpdated));
+  const unique = new Map<string, CodexProjectSession>();
+  for (const session of sessions) {
+    if (session && !unique.has(session.id)) unique.set(session.id, session);
+  }
+  return [...unique.values()].sort((left, right) => Date.parse(right.lastUpdated) - Date.parse(left.lastUpdated));
 }
 
 export async function findLatestCodexProjectSession(projectRoot: string, since?: string): Promise<CodexProjectSession | undefined> {
@@ -70,47 +65,23 @@ async function findCodexRolloutFiles(root: string): Promise<string[]> {
   return nested.flat();
 }
 
-async function loadCodexProjectSession(filePath: string, includeEmpty: boolean): Promise<CodexSessionRecord> {
-  const raw = await readFile(filePath, "utf8");
-  const session = parseCodexSessionText(raw, filePath, includeEmpty);
-  if (!session) {
-    throw new Error(`Codex session not found in ${filePath}`);
-  }
-  return {
-    fileName: filePath.split("/").at(-1) ?? filePath,
-    session,
-  };
-}
-
-function parseCodexSessionText(raw: string, filePath: string, includeEmpty: boolean): CodexProjectSession | undefined {
-  const fileName = filePath.split("/").at(-1) ?? filePath;
-  const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
-  if (lines.length === 0) {
-    return undefined;
-  }
-
+async function loadCodexProjectSession(filePath: string, includeEmpty: boolean): Promise<CodexProjectSession | undefined> {
+  const fileName = basename(filePath);
   let cwd: string | undefined;
   let id = "";
   let timestamp = "";
   let firstUserMessage = "";
   let messageCount = 0;
 
-  for (const line of lines) {
-    let record: unknown;
-    try {
-      record = JSON.parse(line) as unknown;
-    } catch {
-      continue;
-    }
-
+  await visitSessionRecords(filePath, (record) => {
     if (isObject(record) && typeof record.id === "string" && !id) {
       id = record.id;
       timestamp = typeof record.timestamp === "string" ? record.timestamp : timestamp;
-      continue;
+      return;
     }
 
     if (!isObject(record)) {
-      continue;
+      return;
     }
     const type = typeof record.type === "string" ? record.type : "";
     const payload = isObject(record.payload) ? record.payload : undefined;
@@ -118,11 +89,11 @@ function parseCodexSessionText(raw: string, filePath: string, includeEmpty: bool
       id = typeof payload.id === "string" ? payload.id : id;
       cwd = typeof payload.cwd === "string" ? payload.cwd : cwd;
       timestamp = typeof payload.timestamp === "string" ? payload.timestamp : timestamp;
-      continue;
+      return;
     }
     if (type === "turn_context" && payload && typeof payload.cwd === "string") {
       cwd = payload.cwd;
-      continue;
+      return;
     }
     if (type === "message" && typeof record.role === "string") {
       messageCount += 1;
@@ -130,7 +101,7 @@ function parseCodexSessionText(raw: string, filePath: string, includeEmpty: bool
         firstUserMessage = cleanCodexMessage(record.content);
       }
     }
-  }
+  });
 
   if (!id || (!includeEmpty && messageCount === 0)) {
     return undefined;

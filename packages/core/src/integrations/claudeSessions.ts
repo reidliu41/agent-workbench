@@ -1,3 +1,4 @@
+import { SESSION_UUID } from "../security/sessionId.js";
 import { createReadStream } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -17,7 +18,6 @@ export interface ClaudeProjectSession {
   version?: string;
 }
 
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 interface SessionIndex {
   inode: number;
   offset: number;
@@ -51,7 +51,7 @@ async function sessionFiles(refresh = false): Promise<string[]> {
       const groups = await Promise.all(projects.slice(i, i + 8).filter((entry) => entry.isDirectory()).map(async (project) => {
         try {
           return (await readdir(join(root, project.name), { withFileTypes: true }))
-            .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl") && uuid.test(entry.name.slice(0, -6)))
+            .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl") && SESSION_UUID.test(entry.name.slice(0, -6)))
             .map((entry) => join(root, project.name, entry.name));
         } catch (error) { if (["ENOENT", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return []; throw error; }
       }));
@@ -85,7 +85,7 @@ export async function listClaudeProjectSessions(projectPath: string): Promise<Cl
 }
 
 export async function findClaudeSession(sessionId: string): Promise<ClaudeProjectSession | undefined> {
-  if (!uuid.test(sessionId)) throw new Error("Invalid Claude session ID.");
+  if (!SESSION_UUID.test(sessionId)) throw new Error("Invalid Claude session ID.");
   let file = (await sessionFiles()).find((path) => basename(path) === `${sessionId}.jsonl`);
   if (!file) file = (await sessionFiles(true)).find((path) => basename(path) === `${sessionId}.jsonl`);
   const index = file ? await readIndex(file) : undefined;

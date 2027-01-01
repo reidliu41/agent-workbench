@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync, writeFileSync, unlinkSync } from "node:fs
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 
+if (process.env.AGENT_WORKBENCH_TOKEN !== undefined) throw new Error("Gateway credentials reached the test CLI.");
 const statePath = process.env.AGENT_WORKBENCH_TEST_CODEX_STATE;
 const logPath = `${statePath}.log`;
 const log = (entry) => appendFileSync(logPath, `${JSON.stringify(entry)}\n`);

@@ -1,6 +1,10 @@
+import { assertSessionId } from "../security/sessionId.js";
+import { managedWorktreePath, sessionFilePath } from "../security/worktree.js";
+import { redactSensitiveText } from "../security/redaction.js";
 import { randomUUID } from "node:crypto";
-import { access, appendFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { constants, type ReadStream } from "node:fs";
+import { access, appendFile, mkdir, open, readFile, readdir, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { defaultMixSettings, populateSessionBoard } from "@agent-workbench/protocol";
 import type {
@@ -372,6 +376,8 @@ export class WorkbenchOrchestrator {
   }
 
   async openNativeSession(input: OpenNativeCliSessionRequest): Promise<Task> {
+    if (input.sessionId !== undefined) assertSessionId(input.sessionId, input.backendId);
+    if (input.taskId !== undefined) assertSessionId(input.taskId);
     if (input.createCwd !== undefined && typeof input.createCwd !== "boolean") throw new Error("Invalid session folder creation flag.");
     if (input.createCwd && (input.sessionId !== undefined || input.taskId !== undefined || !input.cwd || !isAbsolute(input.cwd))) {
       throw new Error("Invalid session folder creation request.");
@@ -430,6 +436,7 @@ export class WorkbenchOrchestrator {
     const thread = backendId === "codex" ? native ?? await startNativeCodexThread(cwd, settings?.env, settings?.launch.model, settings?.launch.effort) : undefined;
     const existing = saved ?? (thread ? (await this.options.store.listTasks()).find((task) => task.backendId === "codex" && task.agentSessionId === thread.id) : undefined);
     const agentSessionId = thread?.id ?? claude?.id ?? opencode?.id ?? existing?.agentSessionId ?? (backendId === "opencode" ? `ses_${randomUUID().replaceAll("-", "")}` : usesPreallocatedNativeSessionId(backendId) ? randomUUID() : undefined);
+    if (agentSessionId !== undefined) assertSessionId(agentSessionId, backendId);
     // Only a new session can automatically update the model preference. Explicit empty fields clear it.
     const rememberModel = backendId === "codex" && (input.launch?.model !== undefined || input.launch?.effort !== undefined);
     if (settings && agentSessionId && (input.saveDefault || rememberModel || settings.launch.network !== "auto" || settings.launch.model || settings.launch.effort)) {
@@ -665,7 +672,7 @@ export class WorkbenchOrchestrator {
     const now = new Date().toISOString();
     const id = randomUUID();
     const worktreeBranch = `agent-workbench/${id}`;
-    const worktreePath = join(this.worktreeRoot, project.name, id);
+    const worktreePath = await managedWorktreePath(this.worktreeRoot, project.name, id);
 
     const baseBranch = input.baseBranch ?? (await this.options.git.currentBranch(project.path).catch(() => project.defaultBranch));
     await this.options.git.createWorktree(project.path, worktreePath, worktreeBranch, baseBranch ?? project.defaultBranch);
@@ -680,6 +687,7 @@ export class WorkbenchOrchestrator {
       baseBranch: input.baseBranch ?? project.defaultBranch,
       modeId: input.modeId,
       worktreePath,
+      workspaceKind: "worktree",
       worktreeBranch,
       branches: createInitialSessionBranches(worktreeBranch, now),
       createdAt: now,
@@ -713,7 +721,8 @@ export class WorkbenchOrchestrator {
       throw new Error(`Backend does not support persistent sessions: ${backendId}`);
     }
 
-    if (input.agentSessionId) {
+    if (input.agentSessionId !== undefined) {
+      assertSessionId(input.agentSessionId, backendId);
       const existing = (await this.options.store.listTasks()).find(
         (task) =>
           task.projectId === project.id &&
@@ -727,7 +736,7 @@ export class WorkbenchOrchestrator {
 
     const now = new Date().toISOString();
     const id = randomUUID();
-    const worktreePath = join(this.worktreeRoot, project.name, id);
+    const worktreePath = await managedWorktreePath(this.worktreeRoot, project.name, id);
     const workingBranch = normalizeBranchName(input.workingBranch) || defaultSessionBranchName(id);
     if (await this.options.git.branchExists(project.path, workingBranch)) {
       throw new Error(`Branch already exists: ${workingBranch}. Choose a new session branch name.`);
@@ -759,6 +768,7 @@ export class WorkbenchOrchestrator {
       baseBranch,
       modeId: input.modeId,
       worktreePath,
+      workspaceKind: "worktree",
       worktreeBranch: workingBranch,
       branches: createInitialSessionBranches(workingBranch, now),
       createdAt: now,
@@ -1232,16 +1242,20 @@ export class WorkbenchOrchestrator {
       return;
     }
 
+    if (task.id !== taskId) throw new Error("Invalid session ID.");
+    const managedPath = task.worktreePath && task.workspaceKind !== "native"
+      ? await this.checkedWorktree(task.worktreePath, task.id) : undefined;
+
     const backend = this.backends.get(task.backendId);
     this.clearQueuedTurns(taskId);
     this.activeTurns.delete(taskId);
     await backend?.cancelSession?.(taskId).catch(() => undefined);
     await backend?.stopTask?.(taskId).catch(() => undefined);
 
-    if (task.worktreePath && task.workspaceKind !== "native") {
+    if (managedPath) {
       const project = (await this.options.store.listProjects()).find((item) => item.id === task.projectId);
       if (project) {
-        await this.options.git.removeWorktree(project.path, task.worktreePath).catch(() => undefined);
+        await this.options.git.removeWorktree(project.path, managedPath).catch(() => undefined);
       }
     }
 
@@ -2453,61 +2467,68 @@ export class WorkbenchOrchestrator {
     return { project, task: linkedTask, worktreePath };
   }
 
-  async readSessionFile(taskId: string, filePath: string): Promise<SessionFileContentResponse> {
-    const { worktreePath } = await this.requireSession(taskId);
-    const resolved = resolveSessionFilePath(worktreePath, filePath);
+  async readSessionFile(taskId: string, filePath: string): Promise<SessionFileContentResponse>;
+  async readSessionFile(taskId: string, filePath: string, streamLarge: true): Promise<SessionFileContentResponse | StreamedTextFile>;
+  async readSessionFile(taskId: string, filePath: string, streamLarge = false): Promise<SessionFileContentResponse | StreamedTextFile> {
+    const { handle, sample, absolutePath: _, ...info } = await this.openSessionFile(taskId, filePath);
+    let stream: ReadStream | undefined;
     try {
-      const [buffer, metadata] = await Promise.all([
-        readFile(resolved.absolutePath),
-        stat(resolved.absolutePath),
-      ]);
-      const mimeType = fileMimeType(resolved.relativePath);
-      const kind = sessionFileKind(resolved.relativePath, buffer, mimeType);
-      return {
-        content: kind === "text" ? buffer.toString("utf8") : "",
-        encoding: kind === "text" ? "utf8" : "binary",
-        kind,
-        mimeType,
-        path: resolved.relativePath,
-        size: metadata.size,
-        updatedAt: metadata.mtime.toISOString(),
-      };
-    } catch (error) {
-      if (isNodeError(error, "ENOENT")) {
-        throw new Error(`Session file not found: ${resolved.relativePath}`);
+      if (info.kind !== "text") return { ...info, content: "", encoding: "binary" };
+      if (info.size > MAX_BUFFERED_TEXT_BYTES) {
+        if (streamLarge) {
+          stream = handle.createReadStream({ start: 0, end: info.size - 1, encoding: "utf8" });
+          return { ...info, content: stream, encoding: "utf8" };
+        }
+        throw Object.assign(new Error("Text preview exceeds 10 MiB. Download the original file instead."), {
+          code: "SESSION_FILE_ERROR", statusCode: 413,
+        });
       }
-      throw error;
+      // Read only up to the original size. Decode once so split UTF-8 stays intact.
+      const bytes = sample.length === info.size ? sample : Buffer.allocUnsafe(info.size);
+      if (bytes !== sample) {
+        sample.copy(bytes);
+        await readSessionBytes(handle, bytes, sample.length);
+      }
+      return { ...info, content: bytes.toString("utf8"), encoding: "utf8" };
+    } finally {
+      if (!stream) await handle.close();
     }
   }
 
-  async sessionFileReadInfo(taskId: string, filePath: string): Promise<{
-    absolutePath: string;
-    kind: SessionFileContentResponse["kind"];
-    mimeType: string;
-    path: string;
-    size: number;
-    updatedAt: string;
-  }> {
+  async sessionFileReadInfo(taskId: string, filePath: string) {
+    const { handle, sample: _, ...info } = await this.openSessionFile(taskId, filePath);
+    await handle.close();
+    return info;
+  }
+
+  async streamSessionFile(taskId: string, filePath: string) {
+    const { handle, mimeType } = await this.openSessionFile(taskId, filePath);
+    // The stream owns the same descriptor we checked, including on client abort.
+    return { mimeType, stream: handle.createReadStream({ start: 0 }) };
+  }
+
+  private async openSessionFile(taskId: string, filePath: string) {
     const { worktreePath } = await this.requireSession(taskId);
-    const resolved = resolveSessionFilePath(worktreePath, filePath);
+    let handle: FileHandle | undefined;
     try {
-      const [buffer, metadata] = await Promise.all([
-        readFile(resolved.absolutePath),
-        stat(resolved.absolutePath),
-      ]);
-      const mimeType = fileMimeType(resolved.relativePath);
+      const { absolutePath, relativePath } = await sessionFilePath(worktreePath, filePath);
+      handle = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const metadata = await handle.stat();
+      if (!metadata.isFile()) throw new Error("Invalid session file. Select a regular file.");
+      const mimeType = fileMimeType(relativePath);
+      const sample = Buffer.allocUnsafe(Math.min(metadata.size, FILE_SAMPLE_BYTES));
+      await readSessionBytes(handle, sample, 0);
       return {
-        absolutePath: resolved.absolutePath,
-        kind: sessionFileKind(resolved.relativePath, buffer, mimeType),
+        handle, sample, absolutePath,
+        kind: sessionFileKind(relativePath, sample, mimeType),
         mimeType,
-        path: resolved.relativePath,
+        path: relativePath,
         size: metadata.size,
         updatedAt: metadata.mtime.toISOString(),
       };
     } catch (error) {
-      if (isNodeError(error, "ENOENT")) {
-        throw new Error(`Session file not found: ${resolved.relativePath}`);
-      }
+      await handle?.close();
+      if (isNodeError(error, "ENOENT")) throw new Error("Session file not found: " + filePath);
       throw error;
     }
   }
@@ -2519,9 +2540,16 @@ export class WorkbenchOrchestrator {
 
   async updateSessionFile(taskId: string, input: UpdateSessionFileRequest): Promise<SessionFileContentResponse> {
     const { task, worktreePath } = await this.requireSession(taskId);
-    const resolved = resolveSessionFilePath(worktreePath, input.path);
+    const resolved = await sessionFilePath(worktreePath, input.path, true);
     await mkdir(dirname(resolved.absolutePath), { recursive: true });
-    await writeFile(resolved.absolutePath, input.content, "utf8");
+    const file = await open(resolved.absolutePath, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await file.stat()).isFile()) throw new Error("Invalid session file. Select a regular file.");
+      await file.truncate(0);
+      await file.writeFile(input.content, "utf8");
+    } finally {
+      await file.close();
+    }
     await this.updateTask({ ...task });
     await this.captureDiff(task);
     const metadata = await stat(resolved.absolutePath);
@@ -2538,7 +2566,7 @@ export class WorkbenchOrchestrator {
 
   async createSessionDirectory(taskId: string, input: CreateSessionDirectoryRequest): Promise<SessionTreeEntry> {
     const { task, worktreePath } = await this.requireSession(taskId);
-    const resolved = resolveSessionFilePath(worktreePath, input.path);
+    const resolved = await sessionFilePath(worktreePath, input.path, true);
     await mkdir(resolved.absolutePath, { recursive: true });
     await this.updateTask({ ...task, updatedAt: new Date().toISOString() });
     return {
@@ -3124,16 +3152,24 @@ export class WorkbenchOrchestrator {
     await backend.resolveApproval(approvalId, decision);
   }
 
+  private async checkedWorktree(path: string, taskId: string): Promise<string> {
+    const expected = await managedWorktreePath(this.worktreeRoot, basename(dirname(path)), taskId);
+    if (resolve(path) !== expected) throw new Error("Invalid session worktree directory.");
+    return expected;
+  }
+
   private async requireSession(taskId: string): Promise<{
     backend: AgentBackend;
     project: Project;
     task: Task;
     worktreePath: string;
   }> {
+    assertSessionId(taskId);
     const task = await this.options.store.getTask(taskId);
     if (!task) {
       throw new Error("Task not found.");
     }
+    if (task.id !== taskId) throw new Error("Invalid session ID.");
     if (!task.worktreePath) {
       throw new Error("Task has no worktree.");
     }
@@ -3148,12 +3184,12 @@ export class WorkbenchOrchestrator {
       throw new Error(`Backend not found: ${task.backendId}`);
     }
 
-    return {
-      backend,
-      project,
-      task,
-      worktreePath: task.worktreePath,
-    };
+    // Legacy records also include external checkouts named after a task.
+    // Only AW's <root>/<project>/<task> layout belongs to the managed root.
+    const managed = task.workspaceKind === "worktree" ||
+      (task.workspaceKind === undefined && resolve(task.worktreePath, "../..") === resolve(this.worktreeRoot));
+    const worktreePath = managed ? await this.checkedWorktree(task.worktreePath, task.id) : task.worktreePath;
+    return { backend, project, task, worktreePath };
   }
 
   private async ensureSessionAttached(
@@ -4056,23 +4092,21 @@ async function listSessionTreeEntries(worktreePath: string): Promise<SessionTree
   return entries;
 }
 
-function resolveSessionFilePath(worktreePath: string, filePath: string): { absolutePath: string; relativePath: string } {
-  const trimmed = filePath.trim();
-  if (!trimmed) {
-    throw new Error("Missing required field: path");
+const FILE_SAMPLE_BYTES = 8192;
+type StreamedTextFile = Omit<SessionFileContentResponse, "content"> & { content: ReadStream };
+const MAX_BUFFERED_TEXT_BYTES = 10 * 1024 * 1024;
+
+async function readSessionBytes(handle: FileHandle, target: Buffer, offset: number): Promise<void> {
+  while (offset < target.length) {
+    const length = Math.min(512 * 1024, target.length - offset);
+    const { bytesRead } = await handle.read(target, offset, length, offset);
+    if (!bytesRead) {
+      throw Object.assign(new Error("File changed while reading. Retry the preview."), {
+        code: "SESSION_FILE_ERROR", statusCode: 409,
+      });
+    }
+    offset += bytesRead;
   }
-  if (isAbsolute(trimmed)) {
-    throw new Error("Session file paths must be relative to the session worktree.");
-  }
-  const absolutePath = resolve(worktreePath, trimmed);
-  const relativePath = relative(worktreePath, absolutePath);
-  if (!relativePath || relativePath === "." || relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
-    throw new Error("Session file path escapes the session worktree.");
-  }
-  return {
-    absolutePath,
-    relativePath: relativePath.split(sep).join("/"),
-  };
 }
 
 function fileMimeType(path: string): string {
@@ -4160,7 +4194,7 @@ function isProbablyTextBuffer(buffer: Buffer): boolean {
   if (buffer.length === 0) {
     return true;
   }
-  const sample = buffer.subarray(0, Math.min(buffer.length, 8192));
+  const sample = buffer.subarray(0, FILE_SAMPLE_BYTES);
   let suspicious = 0;
   for (const byte of sample) {
     if (byte === 0) {
@@ -4443,16 +4477,12 @@ function cleanStatusPath(path: string): string {
 }
 
 function formatUnknownError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  if (typeof error === "string") {
-    return error;
-  }
+  if (error instanceof Error) return redactSensitiveText(error.message);
+  if (typeof error === "string") return redactSensitiveText(error);
   try {
-    return JSON.stringify(error, null, 2);
+    return redactSensitiveText(JSON.stringify(error, null, 2) ?? String(error));
   } catch {
-    return String(error);
+    return redactSensitiveText(String(error));
   }
 }
 
@@ -4562,6 +4592,7 @@ async function qwenSessionFileExists(worktreePath: string, sessionId: string): P
 }
 
 function qwenSessionFilePath(worktreePath: string, sessionId: string): string {
+  assertSessionId(sessionId);
   return join(process.env.QWEN_RUNTIME_DIR || join(homedir(), ".qwen"), "projects", sanitizeQwenCwd(worktreePath), "chats", `${sessionId}.jsonl`);
 }
 
@@ -5446,5 +5477,6 @@ function sanitizePathSegment(value: string): string {
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 80) || "session";
+    .slice(0, 80)
+    .replace(/^\.{1,2}$/, "") || "session";
 }

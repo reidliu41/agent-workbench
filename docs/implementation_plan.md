@@ -26,6 +26,7 @@ The package check compares the dry-run file list against the public allowlist. I
 
 | Change | Commands |
 | --- | --- |
+| Gateway login, child environments, redaction and session files | `npm run smoke:auth`, `npm run smoke:security` |
 | Native catalogs, resume and deletion | `npm run smoke:native`, `npm run smoke:claude`, `npm run smoke:opencode` |
 | Projects, launch folders and search | `node --import tsx scripts/projects-browser-check.mjs`, `npm run smoke:directories` |
 | Activity and approvals | `npm run smoke:activity`, `node --import tsx scripts/approval-gateway-smoke.mjs`, `node --import tsx scripts/voice-approval-smoke.mjs` |
