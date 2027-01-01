@@ -438,7 +438,8 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
           send("input", { data: "\x1b[1;5F" });
         }
         // A background pane connecting or reconnecting must not steal keyboard input.
-        if (!mobile && !container!.closest('.session-pane[data-active="false"], .shell-pane[data-active="false"], [hidden]')) terminal.focus();
+        if (!mobile && !container!.closest('.session-pane[data-active="false"], .shell-pane[data-active="false"], [hidden]')
+          && !document.activeElement?.closest(".study-notes")) terminal.focus();
       });
       current.addEventListener("message", (event) => {
         if (disposed || socket !== current) return;

@@ -301,6 +301,81 @@ try {
   assert.equal(await readFile(notePath, "utf8"), "Old browser note\n\nDifferent browser note");
   assert.equal(await browserNote(), null);
   await notes.getByRole("button", {name:"Edit", exact:true}).click();
+  {
+    const bar = notes.getByRole("toolbar", { name: "Format Markdown" });
+    const tool = name => bar.getByRole("button", {name, exact:true}).click();
+    const selected = () => editor.evaluate(e => e.value.slice(e.selectionStart, e.selectionEnd));
+    await editor.fill("一句重点内容");
+    await editor.evaluate(e => e.setSelectionRange(2, 4, "backward"));
+    await tool("Bold");
+    assert.equal(await editor.inputValue(), "一句**重点**内容");
+    await editor.press("Control+z");
+    assert.equal(await editor.inputValue(), "一句重点内容", "formatting is undoable");
+    await editor.evaluate(e => e.setSelectionRange(2, 4, "backward"));
+    await editor.press("Control+b");
+    await tool("Text color");
+    if (process.env.AW_LEARN_SCREEN) await notes.screenshot({path:process.env.AW_LEARN_SCREEN + ".format.png"});
+    await tool("Mint");
+    await tool("Highlight");
+    await tool("Yellow");
+    await tool("Text color");
+    await tool("Blue");
+    assert.equal(await selected(), "重点");
+    const styled = await editor.inputValue();
+    assert.equal(styled.match(/<span/g)?.length, 1, "recolor the same selection in place");
+    await card("Preview").click();
+    assert.equal(await bar.count(), 0);
+    assert.equal(await notes.locator("article").innerText(), "一句重点内容");
+    assert.equal(await notes.locator("mark strong").innerText(), "重点");
+    assert.equal(await notes.locator("article span").evaluate(e => e.style.color), "rgb(142, 202, 255)");
+    assert.ok(await notes.locator("mark").evaluate(e => e.style.backgroundColor));
+    await notes.getByText("Saved on disk").waitFor();
+    assert.equal(await readFile(notePath, "utf8"), styled);
+    await card("Notes-1").click();
+    assert.equal(await notes.locator(".notes-excerpt").innerText(), "一句**重点**内容");
+    await card("Notes-1").click();
+    assert.equal(await notes.locator("mark strong").innerText(), "重点");
+    await card("Raw").click();
+    assert.equal(await notes.getByLabel("Raw Markdown").inputValue(), styled);
+    await card("Edit").click();
+    assert.equal(await selected(), "重点");
+    await tool("Text color");
+    await tool("Reset");
+    await tool("Highlight");
+    await tool("Reset");
+    await tool("Bold");
+    assert.equal(await editor.inputValue(), "一句重点内容");
+    await editor.fill("");
+    await tool("Italic");
+    await page.keyboard.insertText("inside");
+    assert.equal(await editor.inputValue(), "*inside*");
+    await editor.fill("# Plan\n\n- First\n- Second");
+    await editor.selectText();
+    await tool("Strikethrough");
+    assert.equal(await editor.inputValue(), "# ~~Plan~~\n\n- ~~First~~\n- ~~Second~~");
+    await tool("Strikethrough");
+    assert.equal(await editor.inputValue(), "# Plan\n\n- First\n- Second");
+    await tool("Highlight");
+    await editor.press("Escape");
+    assert.equal(await bar.getByRole("button", {name:"Reset"}).count(), 0);
+    await editor.fill("line\n".repeat(100) + "重点");
+    const top = await editor.evaluate(e => {
+      e.setSelectionRange(e.value.length - 2, e.value.length, "backward");
+      e.scrollTop = e.scrollHeight;
+      return e.scrollTop;
+    });
+    await editor.press("Control+u");
+    await tool("Inline code");
+    assert.deepEqual(await editor.evaluate(e => [e.scrollTop, e.selectionDirection]), [top, "backward"]);
+    assert.ok((await editor.inputValue()).endsWith("<u>`重点`</u>"));
+    await editor.fill('**bold**\n\n`<u>tag</u>` <span style="color:red">literal</span> <u>underlined</u>');
+    await card("Preview").click();
+    assert.equal(await notes.locator("article u").innerText(), "underlined");
+    assert.equal(await notes.locator("article code").innerText(), "<u>tag</u>");
+    assert.equal(await notes.locator("article span").count(), 0);
+    assert.ok((await notes.locator("article").innerText()).includes('<span style="color:red">literal</span>'));
+    await card("Edit").click();
+  }
   const source = [
     "# KV Cache", "", "Keep **keys** and *values* for each token.", "", "- [x] Read the prompt", "- [ ] Try a second request",
     "", "| Step | Tokens |", "| --- | ---: |", "| Prefill | 128 |", "", "```py", "assert size < limit", "```",
@@ -362,8 +437,18 @@ try {
   await notes.getByLabel("Note name").fill("第二篇 · Study");
   await notes.getByLabel("Note name").press("Enter");
   await card("第二篇 · Study").waitFor();
-  const exampleText = "Another note\nSecond line\nThird line\n" + "More text ".repeat(100);
+  const exampleText = "Another note\nSecond line\nThird line\n" + "More text.\n\n".repeat(120);
   await newCard.getByLabel("Edit Markdown").fill(exampleText);
+  const place = (el, top) => {
+    if (top !== undefined) {
+      if (el instanceof HTMLTextAreaElement) el.setSelectionRange(210, 216, "backward");
+      el.scrollTop = top;
+    }
+    return [el.scrollTop, el.selectionStart, el.selectionEnd, el.selectionDirection];
+  };
+  const secondEditor = newCard.getByLabel("Edit Markdown");
+  const editPlace = await secondEditor.evaluate(place, 430);
+  assert.equal(editPlace[0], 430);
   // Collapse immediately, with the blur save still in flight.
   await card("第二篇 · Study").click();
   const excerpt = newCard.locator(".notes-excerpt");
@@ -375,11 +460,64 @@ try {
   await card("第二篇 · Study").click();
   await newCard.getByText("Saved on disk").waitFor();
   assert.equal(await newCard.getByLabel("Edit Markdown").inputValue(), exampleText);
+  assert.deepEqual(await secondEditor.evaluate(place), editPlace, "collapsing during save keeps the selection and scroll offset");
+  const secondTime = await newCard.locator("time").getAttribute("datetime");
+  const reopen = async () => {
+    await card("第二篇 · Study").click();
+    await excerpt.waitFor();
+    await card("第二篇 · Study").click();
+    await newCard.getByText("Saved on disk").waitFor();
+  };
+  const secondMode = name => newCard.getByRole("button", { name, exact: true }).click();
+  await secondMode("Preview");
+  const article = newCard.locator(".notes-preview");
+  await article.evaluate(place, 690);
+  await reopen();
+  assert.equal(await article.evaluate(el => el.scrollTop), 690, "preview resumes at the paragraph being read");
+  await notes.locator(".notes-list").evaluate(el => { el.scrollTop = 40; });
+  const listTop = await notes.locator(".notes-list").evaluate(el => el.scrollTop);
+  assert.ok(listTop > 0);
+  await page.reload();
+  await card("Notes-1").waitFor();
+  assert.equal(await card("Notes-1").getAttribute("aria-expanded"), "true", "reload keeps the second open card");
+  await article.waitFor();
+  assert.equal(await article.evaluate(el => el.scrollTop), 690, "reload restores Preview");
+  await editor.waitFor();
+  assert.equal(await notes.locator(".notes-list").evaluate(el => el.scrollTop), listTop);
+  await secondMode("Raw");
+  const rawEditor = newCard.getByLabel("Raw Markdown");
+  const rawPlace = await rawEditor.evaluate(place, 265);
+  await reopen();
+  assert.deepEqual(await rawEditor.evaluate(place), rawPlace);
+  await rawEditor.focus();
+  await rawEditor.evaluate(place, 265);
+  await page.reload();
+  await rawEditor.waitFor();
+  assert.deepEqual(await rawEditor.evaluate(place), rawPlace, "reload restores Raw selection and scroll");
+  await secondMode("Edit");
+  await reopen();
+  assert.deepEqual(await secondEditor.evaluate(place), editPlace, "edit position is independent of preview and raw");
+  assert.equal(await newCard.locator("time").getAttribute("datetime"), secondTime);
+  await click("Close notes panel");
+  await study("Notes");
+  assert.deepEqual(await secondEditor.evaluate(place), editPlace, "closing the side panel retains the editor position");
+  assert.equal(await card("Notes-1").getAttribute("aria-expanded"), "true");
+  await card("Notes-1").click();
+  await secondEditor.evaluate(el => {
+    el.setSelectionRange(15, 15);
+    el.scrollTop = 1120;
+  });
+  await reopen();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.deepEqual((await secondEditor.evaluate(place)).slice(0, 3), [1120, 15, 15],
+    "reading away from the caret keeps both positions after focus and paint");
   await page.reload();
   await card("第二篇 · Study").waitFor();
   assert.equal(await card("第二篇 · Study").getAttribute("aria-expanded"), "true");
   assert.equal(await card("Notes-1").getAttribute("aria-expanded"), "false");
   assert.equal(await editor.inputValue(), exampleText);
+  assert.deepEqual((await editor.evaluate(place)).slice(0, 3), [1120,15,15], "reload restores the caret independently of scroll");
+  assert.ok(await editor.evaluate(el => document.activeElement === el), "only the focused editor resumes typing");
   await click("Preview");
   await card("Notes-1").click();
   await editor.fill("# 我的笔记\n\nRevised first note.");
@@ -387,6 +525,9 @@ try {
   await page.reload();
   await card("Notes-1").waitFor();
   assert.equal(await editor.inputValue(), "# 我的笔记\n\nRevised first note.");
+  await notes.locator(".notes-preview").waitFor();
+  assert.equal(await card("第二篇 · Study").getAttribute("aria-expanded"), "true");
+  await card("第二篇 · Study").click();
   if (process.env.AW_LEARN_SCREEN) await notes.screenshot({path:process.env.AW_LEARN_SCREEN + ".list.png"});
   assert.equal(await noteTime.getAttribute("datetime"), (await stat(notePath)).mtime.toISOString());
   const rowFor = name => notes.locator(".notes-card").filter({has:page.getByRole("button",{name,exact:true})});
@@ -414,6 +555,8 @@ try {
   assert.equal(await card("Notes-3").getAttribute("aria-expanded"),"false");
   await page.reload();
   await atPosition(1,"Notes-3");
+  assert.equal(await notes.locator(".notes-card[data-expanded=true]").count(), 0, "all collapsed is a saved choice");
+  await card("Notes-1").click();
   await grip.click();
   await tempCard.getByRole("button",{name:/Move up/}).click();
   await atPosition(0,"Notes-3");
@@ -428,6 +571,26 @@ try {
   await card("Notes-3").waitFor({state:"detached"});
   await atPosition(1,"第二篇 · Study");
   assert.equal(await editor.inputValue(), "# 我的笔记\n\nRevised first note.");
+  // The reader opens only the bottom note, leaving the newer one folded.
+  await card("Notes-1").click();
+  await card("第二篇 · Study").click();
+  const bottom = notes.locator(".notes-card").last();
+  await bottom.getByRole("button", {name:"Edit",exact:true}).click();
+  const lastEditor = bottom.getByLabel("Edit Markdown");
+  const divider = page.getByRole("separator", { name: "Resize Notes" });
+  const widthBefore = Number(await divider.getAttribute("aria-valuenow"));
+  await divider.press("ArrowLeft");
+  const widthAfter = widthBefore + 32;
+  await lastEditor.focus();
+  const lastPlace = await lastEditor.evaluate(place, 540);
+  const beforeNotes = network.length;
+  await page.reload();
+  assert.equal(await lastEditor.inputValue(), exampleText);
+  assert.equal(Number(await divider.getAttribute("aria-valuenow")), widthAfter, "restore custom width to keep line wrapping");
+  assert.deepEqual(await lastEditor.evaluate(place), lastPlace);
+  assert.equal(await card("Notes-1").getAttribute("aria-expanded"), "false");
+  assert.ok(!network.slice(beforeNotes).some(n => n.endsWith("/study-note")), "skip reading the folded first file");
+  assert.ok(!(await page.evaluate(() => JSON.stringify(sessionStorage))).includes("Another note"), "no note body in tab state");
   await click("Close notes panel");
   const beforeReload = network.length;
   await page.reload();
@@ -787,7 +950,15 @@ try {
     await send("touchEnd",[]);
   };
   await mobileCard.tap();
-  assert.equal(await phone.locator(".notes-card").last().getByLabel("Edit Markdown").inputValue(), exampleText);
+  const phoneEditor = phone.locator(".notes-card").last().getByLabel("Edit Markdown");
+  assert.equal(await phoneEditor.inputValue(), exampleText);
+  const mobilePlace = await phoneEditor.evaluate(place, 330);
+  await mobileCard.tap();
+  await mobileCard.tap();
+  assert.deepEqual(await phoneEditor.evaluate(place), mobilePlace, "touch toggling preserves the note position");
+  await phone.reload();
+  await phoneEditor.waitFor();
+  assert.deepEqual(await phoneEditor.evaluate(place), mobilePlace, "phone reload keeps both cards and the selection");
   const phoneList = phone.locator(".notes-list");
   await phoneList.evaluate(el => {el.scrollTop = el.scrollHeight;});
   const scrolled = await phoneList.evaluate(el => el.scrollTop);
@@ -813,6 +984,18 @@ try {
   await mobileGrip.tap();
   assert.equal(await mobileGrip.getAttribute("aria-expanded"),"false");
   if (process.env.AW_LEARN_SCREEN) await phone.screenshot({path:process.env.AW_LEARN_SCREEN + ".notes-touch.png"});
+  {
+    const bar = phone.getByRole("toolbar", {name:"Format Markdown"});
+    const field = phone.getByLabel("Edit Markdown");
+    await field.evaluate(e => { e.focus(); e.setSelectionRange(2, 6); });
+    await bar.getByRole("button", {name:"Highlight"}).tap();
+    assert.ok(await bar.evaluate(e => e.scrollWidth <= e.clientWidth && e.lastElementChild.scrollWidth <= e.lastElementChild.clientWidth));
+    await bar.getByRole("button", {name:"Yellow"}).tap();
+    assert.match(await field.inputValue(), /<mark [^>]+>我的笔记<\/mark>/);
+    await phone.getByRole("button", {name:"Preview",exact:true}).tap();
+    assert.equal(await phone.locator(".notes-preview h1 mark").innerText(), "我的笔记");
+    await phone.getByRole("button", {name:"Edit",exact:true}).tap();
+  }
   await phone.getByLabel("Edit Markdown").fill("# 我的笔记\n\nUpdated on mobile.");
   await phone.getByText("Saved on disk").waitFor();
   assert.equal(await phone.locator(".note-heading time").first().getAttribute("datetime"), (await stat(notePath)).mtime.toISOString());
@@ -827,6 +1010,9 @@ try {
   await page.setViewportSize({width:375,height:720});
   await page.locator(".mobile-tools").click();
   await study("Notes");
+  assert.equal(await editor.inputValue(), exampleText, "the phone's active note does not replace this tab's selection");
+  await card("第二篇 · Study").click();
+  await card("Notes-1").click();
   await notes.getByRole("button", { name:"Preview", exact:true }).click();
   await notes.getByRole("heading", {name:"我的笔记"}).waitFor();
   assert.equal(await notes.locator("article p").innerText(), "Updated on mobile.");
@@ -854,7 +1040,7 @@ try {
   await click("Close lesson panel");
   assert.ok(await page.locator(".native-terminal-surface").first().isVisible());
   assert.deepEqual(errors,[]);
-  console.log("Study passed: hover, keyboard, Markdown preview, Edit, Raw, copy, isolation, persistence, Learn, Shell and mobile.");
+  console.log("Study passed: hover, keyboard, Markdown formatting, preview, undo, Edit, Raw, copy, isolation, persistence, Learn, Shell and mobile.");
 } catch (error) {
   console.error(errors, await page?.locator(".learn").first().innerText({timeout:500}).catch(()=>""));
   throw error;

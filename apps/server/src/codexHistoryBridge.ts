@@ -75,7 +75,12 @@ export class CodexHistoryBridge {
             if (method) pending.delete(JSON.stringify(message.id));
             if (voice?.enabled && thread && message.params?.threadId === thread) {
               const params = message.params;
-              if (message.method === "item/commandExecution/requestApproval") voice.request(upstream, thread, message.id, params);
+              if (message.method === "item/commandExecution/requestApproval") {
+                const delivery = voice.request(upstream, thread, message.id, params, () => {
+                  if (client?.readyState === WebSocket.OPEN) client.send(raw, { binary: false });
+                });
+                if (delivery === "deferred") return;
+              }
               if (message.method === "serverRequest/resolved") voice.answered(upstream, params.requestId);
               if (message.method === "item/completed") voice.completed(upstream, thread, params.turnId, params.item?.id);
               if (message.method === "turn/completed") voice.completed(upstream, thread, params.turn?.id);

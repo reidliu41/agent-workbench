@@ -387,7 +387,7 @@ Open **PR → + Repo** and enter a public GitHub repository or its URL. A fresh 
 
 Claude sessions support the Board, Stacks, dependencies, tags, Workbench names/icons/pins, summaries, new tabs, reusable Prompts, and an independent Shell. Native slash commands, tool disclosures and permissions stay inside Claude Code. Question navigation supports its classic and fullscreen transcript viewers; Shift+Enter inserts a newline. Delete requires confirmation and removes the selected native transcript and recorded subagent history while preserving the project directory and other conversations.
 
-Hover over Questions to open the session's question index. It stays open while the pointer is over the list or a full-question preview, and collapses after leaving. Keyboard and touch controls remain available.
+Hover over Questions to open the session's question index. It stays open while the pointer is over the list or a full-question preview, and collapses after leaving. Keyboard and touch controls remain available. If you click to open the desktop list and reload while it is open, the list returns at the same position with the same question selected. Hover previews are temporary.
 
 On desktop, drag the thin scrollbar at the right of each session or click the track to page through history. Hover to see your position. Standard terminal scrollback shows the remaining row count. Fullscreen Codex uses the pinned question and reply lengths to estimate progress (`≈`). If the question is ambiguous or the index is unavailable, the percentage stays hidden.
 
@@ -429,6 +429,8 @@ Press **Enter** to approve once while the matching Codex session is active and i
 Open **Status → Approve** in a Codex session to set alerts or choose how to handle a request in advance. A pending request shows the same choices as its popup. Under **Next request**, **Yes** approves once if the command is eligible. A blocked command also consumes this choice. **Yes, remember** asks you to review the actual rule in the next popup. Only your explicit confirmation saves it.
 
 **Auto Yes** starts off. Its controls appear below the action buttons on the first request in the queue, even when collapsed. Its sidebar badge appears only while the session is working. Going idle hides the badge and keeps your choice for the next task. Choose **After 3 min** to approve once when the countdown expires or **Immediately** to approve once as soon as the request reaches the front of the queue. The choice applies to the current and future eligible requests from that same Codex session in this visible tab. It never chooses **Yes, remember** or **Yes, this session**. Only one preset can be active. Select it again, use **••• → Turn off Auto Yes**, or reload the page to clear it.
+
+With **Immediately**, eligible requests stay out of the popup and its pending count. The terminal waits up to 1.5 seconds for the browser to respond before showing the native prompt. If the tab disconnects, moves to the background or turns off the setting, Codex shows the pending prompt right away. Waiting alone never grants approval.
 
 **Manual** replaces the sidebar badge when a command needs your decision. While the approval connection stays open, the badge also covers queued requests and remains after **Skip** or timeout until Codex resolves the request. Older session hosts show it only while the popup is open. Your ongoing Auto Yes setting resumes for eligible commands.
 
@@ -538,10 +540,14 @@ This requires a running **Codex CLI** session using **Auto**, a shared daemon su
 
 Open **Study** beside **Shell** in a Codex, Claude Code or OpenCode session. Hover or click on desktop. On mobile, tap **Tools → Study**.
 
-**Notes** lists this session’s Markdown files, most recently saved first by default. The top card opens in **Edit**. Click a card to expand or collapse it in place. Collapsed cards show up to two lines. Open several cards to compare notes. **+ New** starts a blank note with a unique name such as `Notes-2`.
+**Notes** lists this session’s Markdown files, most recently saved first by default. The first time you open Notes, the top card starts in **Edit**. Click a card to expand or collapse it in place. Collapsed cards show up to two lines. Open several cards to compare notes. **+ New** starts a blank note with a unique name such as `Notes-2`.
+
+Reloading in the same tab restores the expanded cards, even if you left them all collapsed. Each Markdown card remembers its view, scroll position and the caret or selection in **Edit** and **Raw**. The list also keeps its scroll position and any desktop width you set. This view state stays in the browser tab. The files are shared across devices.
 
 Card controls work even when the note is collapsed. Use the pencil to rename a note and the pin to keep it above unpinned notes. Drag the six-dot handle or click it and choose **Move up** or **Move down**. Workbench saves the order for each group on the host. Use the trash button and confirm to permanently delete just that note.
 
+- In **Edit**, select text to apply bold, italic, underline, strikethrough, inline code, text color or highlighting. With no selection, choose a format and type between the markers. Use **Ctrl** or **⌘** with **B**, **I** or **U** for bold, italic or underline. Select the text again and choose **Reset** in either palette to remove that color.
+- **Edit** shows the Markdown source. **Preview** displays the formatting. Underline, text color and highlighting use inline `<u>`, `<span>` and `<mark>` tags in the same Markdown file. Other Markdown readers may display these differently.
 - Choose **Preview** to read Markdown or **Raw** to read and copy the source. Changes save automatically on the Workbench host. **Updated** shows the last content save time in local time (`YYYY-MM-DD HH:mm`). Renaming leaves that timestamp unchanged. Wait for **Saved on disk** before closing the browser. Hover over that status to see the file path.
 - The first file stays at `~/.agent-workbench/notes/<backend>/<session-id>.md`. Additional Markdown files and `index.json` live in the adjacent `<session-id>/` folder. A custom store uses the `notes` folder beside the store file. Settings → Backup includes the files and titles. Each file can hold up to 8 MiB.
 - In **Mix → Notes**, the original discussion note retains its **Save** and **Cancel** buttons. Additional cards use the same Markdown editor and autosave as native sessions.

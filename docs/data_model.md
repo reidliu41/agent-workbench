@@ -61,6 +61,7 @@ An exported Skill includes its top-level `SKILL.md`. Back up any supporting scri
 | Learn lessons, annotations and progress | IndexedDB `aw-learn-v1`, stores `lessons` and `rooms`. Included in `browser.json` for the exporting browser and origin. |
 | Favorites, session opening options, card expansion, sidebar visibility, PR filters and order, desktop and mobile zoom, approval preferences | Selected localStorage keys in `apps/web/src/browserBackup.ts`. Browser restore adds missing entries and preserves existing values. |
 | Login tokens, pending prompt transfers, Shell focus and unsent input | Excluded from browser export. A different device or address may need a new connection. |
+| Study Notes card expansion, view modes, reading positions, text selections and panel width, plus the open desktop Questions list | Tab-scoped sessionStorage. Contains IDs and view state only. Excluded from browser export. Markdown files remain on the Workbench host. |
 | Side Chat exchanges and temporary Auto Yes choices | Held by the current UI. Reloading clears them. |
 | Terminal screens, Shell layouts and names, running jobs and pending decisions | Live host state. A managed router reload can retain it. A full shutdown ends processes. Mix can recover saved discussion state. |
 

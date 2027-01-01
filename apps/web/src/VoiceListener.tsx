@@ -72,14 +72,24 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
   const [current, show] = useState<{ prompt: VoicePrompt; name: string; until?: number; silent?: boolean; review?: boolean }>();
   const [queued, setQueued] = useState<VoicePrompt[]>([]);
   const head = current?.prompt;
-  const prompts = useMemo(() => head ? [head, ...queued] : queued, [head, queued]);
-  const { reminders, dismiss } = useReminders(prompts, prefs);
+  const allPrompts = useMemo(() => head ? [head, ...queued] : queued, [head, queued]);
+  const deferNative = useMemo(() => {
+    const threads = [...automatic].filter(([, plan]) => plan === "immediate").map(([thread]) => thread);
+    return threads.length ? threads : undefined;
+  }, [automatic]);
+  // Keep silent tickets in FIFO and suppress duplicate activity reminders.
+  // Only requests with visible controls belong in the count and keyboard handlers.
+  const { reminders, dismiss } = useReminders(allPrompts, prefs);
+  const prompts = useMemo(() => {
+    if (!queued.length || !deferNative) return allPrompts;
+    return allPrompts.filter(p => p === head || !p.supportsAutoYes || !p.mode || automatic.get(p.thread) !== "immediate");
+  }, [allPrompts, head, queued.length, automatic, deferNative]);
   const cardRef = useRef<HTMLElement>(null);
   const controls = useRef<{ sync: () => void; syncAuto: () => void; choose: (id: string, choice?: ApprovalChoice) => void;
     toggle: (prompt: VoicePrompt, mode: AutoYes) => void } | undefined>(undefined);
-  const latest = useRef({ prefs, sessions, automatic, dismiss });
-  useLayoutEffect(() => { latest.current = { prefs, sessions, automatic, dismiss }; }, [prefs, sessions, automatic, dismiss]);
-  useLayoutEffect(() => controls.current?.sync(), [prefs]);
+  const latest = useRef({ prefs, sessions, automatic, dismiss, deferNative });
+  useLayoutEffect(() => { latest.current = { prefs, sessions, automatic, dismiss, deferNative }; }, [prefs, sessions, automatic, dismiss, deferNative]);
+  useLayoutEffect(() => controls.current?.sync(), [prefs, deferNative]);
   useLayoutEffect(() => controls.current?.syncAuto(), [automatic]);
 
   useLayoutEffect(() => {
@@ -150,14 +160,14 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
       send({ type: "armTimeout", thread: active.thread, id: active.id, enabled: armed });
     }
     function sync() {
-      const modes = latest.current.prefs;
+      const { prefs: modes, deferNative } = latest.current;
       if (active && approvalMode(modes, active.thread) !== (active.mode ?? "voice")) finish(active.id);
       // A gateway still running the old build must see silent alerts as off.
       const preferences = {
         all: modes.all === "voice",
         overrides: Object.fromEntries(Object.entries(modes.overrides).map(([id, mode]) => [id, mode === "voice"])),
       };
-      send({ type: "subscribe", preferences, modes, watchManual: true, watchQueue: true, presence: presence() });
+      send({ type: "subscribe", preferences, modes, watchManual: true, watchQueue: true, presence: presence(), deferNative });
     }
     async function begin(prompt: VoicePrompt) {
       if (active || document.hidden || approvalMode(latest.current.prefs, prompt.thread) !== (prompt.mode ?? "voice")) {

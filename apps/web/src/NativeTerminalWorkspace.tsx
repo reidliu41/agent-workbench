@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Task } from "@agent-workbench/protocol";
 import type { PanelMemory, SessionPanel } from "./useWorkspaceNavigation";
+import type { NoteView } from "./noteView";
 import { rememberShell } from "./shellFocus";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
@@ -284,7 +285,14 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
     }
     setPanel("shell");
   }
-  const [studyWidth, setStudyWidth] = useState<number>();
+  const [studyWidth, setStudyWidth] = useState<number | undefined>(() => {
+    if (mobile || panel !== "Notes") return;
+    try {
+      const width = Number(sessionStorage.getItem("aw.notes.width." + task.id));
+      if (Number.isFinite(width) && width >= 300) return width;
+    } catch { /* The default width still adapts to the workspace. */ }
+  });
+  const noteView = useRef<NoteView>(null);
   const study = panel === "shell" || panel === "PR" ? undefined : panel;
   const reading = study || panel === "PR";
   const dividerLabel = panel === "PR" ? "Collapse PR" : study ? `Close ${study}` : panel ? "Collapse shell" : "Expand shell";
@@ -343,7 +351,14 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   }, [shellWidth]);
 
   useEffect(() => {
-    if (!questionsOpen || !["codex", "claude", "opencode"].includes(task.backendId)) return;
+    // Keep the same line wrapping on reload. Never freeze the responsive default.
+    if (mobile || panel !== "Notes" || dragging || studyWidth === undefined) return;
+    try { sessionStorage.setItem("aw.notes.width." + task.id, String(studyWidth)); }
+    catch { /* Tab storage is optional. */ }
+  }, [task.id, panel, dragging, studyWidth]);
+
+  useEffect(() => {
+    if (!visible || !questionsOpen || !["codex", "claude", "opencode"].includes(task.backendId)) return;
     const controller = new AbortController();
     let timer: number | undefined;
     async function refresh(): Promise<void> {
@@ -365,7 +380,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
     }
     void refresh();
     return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer); };
-  }, [questionsOpen, task.id, task.backendId, token]);
+  }, [visible, questionsOpen, task.id, task.backendId, token]);
 
   function resizeShell(clientX: number): void {
     const bounds = workspaceRef.current?.getBoundingClientRect();
@@ -468,7 +483,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
           <TerminalShellAction sessionId={task.id} sessionTitle={task.title} token={token} selection={selection}
             onOpenShell={showCommandShell} onFocusTerminal={() => connectionRef.current?.focus()} onDismissSelection={() => connectionRef.current?.cancelCommandSelection()} />
           <TerminalClipboardNotice state={clipboardState} onCopy={() => connectionRef.current?.copyClipboard()} onDismiss={() => connectionRef.current?.dismissClipboard()} />
-          <TerminalQuestionNavigator enabled={["codex", "claude", "opencode"].includes(task.backendId)} error={questionsError} loading={questionsLoading}
+          <TerminalQuestionNavigator enabled={supportsSkills} rememberFor={!mobile && supportsSkills ? task.id : undefined} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
             actions={<>
               {task.backendId === "codex" && <SideChatButton key={task.id} taskId={task.id} token={token} host={outputRef}
@@ -531,7 +546,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
       </aside>}
       {study && visible && <aside aria-label={study} className={`native-project-terminal ${study === "Learn" ? "learn-panel" : "notes-panel"}`}>
         <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close {study}</button>}>
-          {study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} /> :
+          {study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} memory={noteView} /> :
           features.pending ? <button className="secondary" onClick={toggleSide}>Close Learn</button> :
           <LearnPanel key={task.id} taskId={task.id} token={token} enabled={features.learn === 1}
             codex={task.backendId === "codex" ? { shared: !network || network === "auto", running: status === "running", sample: features.sideChat === 1 } : undefined}

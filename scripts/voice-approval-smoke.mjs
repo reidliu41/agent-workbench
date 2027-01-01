@@ -170,8 +170,13 @@ try {
     ui.send(JSON.stringify(resume));
     assert.deepEqual(JSON.parse(String((await received)[0])), resume, "modern resume unchanged");
     daemon.on("message", raw => replies.push({ threadId, ...JSON.parse(raw) }));
+    const nativePrompts = [];
+    ui.on("message", raw => {
+      const message = JSON.parse(String(raw));
+      if (message.method === "item/commandExecution/requestApproval") nativePrompts.push(message.id);
+    });
     return {
-      ui, send: msg => daemon.send(JSON.stringify(msg)),
+      ui, nativePrompts, send: msg => daemon.send(JSON.stringify(msg)),
       request(id, command, extra = {}) {
         this.send({ id, method: "item/commandExecution/requestApproval",
           params: { threadId, command, cwd: "/sample", itemId: "item" + id, turnId: "test", ...extra } });
@@ -284,10 +289,23 @@ try {
   await badge.waitFor({ state: "hidden" });
   await working(a);
   await badge.filter({ hasText: "Auto Yes" }).waitFor();
+  // A check after the decision alone would miss a popup mounted for one frame.
+  await page.evaluate(() => {
+    window.flashed = false;
+    window.watchApproval = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node instanceof Element && node.matches(".voice-popup, .approval-request")) window.flashed = true;
+      }
+    });
+    window.watchApproval.observe(document.body, { childList: true, subtree: true });
+  });
   one.request(86, "git status", offered);
   await result(a, 86, "accept");
+  assert.equal(await page.evaluate(() => { window.watchApproval.disconnect(); return window.flashed; }), false);
   one.request(87, "git commit -m sample");
   await popup("git commit -m sample");
+  await wait(() => one.nativePrompts.includes(87));
+  assert.ok(!one.nativePrompts.includes(86), "an immediate decision never opens the native prompt");
   assert.equal(await badge.innerText(), "Manual");
   assert.equal(await row(b).locator(".auto-yes-indicator").count(), 0);
   await buttons.last().click();
@@ -582,11 +600,19 @@ try {
   assert.ok(!await after.isChecked() && !await immediately.isChecked());
   await row(a).locator(".auto-yes-indicator").waitFor();
   assert.equal(await row(b).locator(".auto-yes-indicator").count(), 0);
+  one.request(135, "pwd");
   one.request(115, "git push --tags");
   await badge.filter({ hasText: "Manual" }).waitFor();
+  await rows.last().getByText("git push --tags", { exact: true }).waitFor();
+  assert.equal(await rows.count(), 2, "only the two requests needing interaction appear in the queue");
+  await pending(2);
+  assert.equal(replies.length, 0, "an immediate request still waits its turn");
   assert.equal(await card.locator("pre").textContent(), "ls -la", "a queued manual request does not replace the foreground prompt");
   await skip.click();
+  await result(a, 135, "accept");
   await popup("git push --tags");
+  await wait(() => one.nativePrompts.includes(115));
+  assert.ok(!one.nativePrompts.includes(135), "a promptly promoted request also stays out of the CLI");
   await front.locator(".approval-name").click();
   await preview.waitFor();
   assert.ok(await after.isDisabled() && await immediately.isDisabled());

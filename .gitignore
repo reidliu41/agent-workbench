@@ -344,6 +344,7 @@ AW-Learn*.html
 aw-learn-*.png
 # Additional browser previews written next to AW_LEARN_SCREEN.
 *.png.study.png
+*.png.format.png
 *.png.notes.png
 *.png.list.png
 *.png.notes-touch.png

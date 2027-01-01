@@ -200,6 +200,39 @@ assert.equal(parseVoicePreferences({ all: "popup", overrides: { sample: true } }
     approvals.disconnect(cli);
     assert.deepEqual(owner.received.slice(-2), [{ type: "clear", id: tail }, { type: "clear", id: next }]);
     assert.equal(approvals.pending, false);
+
+    // A display preference is never an approval. Deliver the original prompt
+    // once on loss of the browser, and never after native resolution.
+    const quiet = { type: "subscribe", modes: { all: "popup", overrides: {} }, deferNative: ["a"] };
+    const command = { threadId: "a", turnId: "1", itemId: "test", command: "pwd" };
+    for (const scenario of ["timeout", "skip", "hidden", "disabled", "resolved", "completed", "disconnect"]) {
+      const gateway = new VoiceApprovals(), browser = new Peer(), source = new Peer();
+      gateway.connect(browser);
+      browser.write(quiet);
+      let shown = 0;
+      assert.equal(gateway.request(source, "a", 9, command, () => shown++), "deferred");
+      const id = browser.received.at(-1).prompt.id;
+      assert.equal(shown, 0);
+      advance(100);
+      if (scenario === "skip") browser.write({ type: "skip", id });
+      if (scenario === "hidden") browser.write({ type: "presence", presence: "hidden" });
+      if (scenario === "disabled") browser.write({ ...quiet, deferNative: [] });
+      if (scenario === "resolved") gateway.answered(source, 9);
+      if (scenario === "completed") gateway.completed(source, "a", "1", "test");
+      if (scenario === "disconnect") browser.emit("close");
+      const resolved = scenario === "resolved" || scenario === "completed";
+      assert.equal(shown, resolved || scenario === "timeout" ? 0 : 1, scenario);
+      advance(1500);
+      gateway.disconnect(source);
+      assert.equal(shown, resolved ? 0 : 1, scenario);
+      assert.deepEqual(source.received, [], scenario);
+    }
+    owner.write(quiet);
+    for (const [thread, text] of [["a", "git push"], ["b", "pwd"]]) {
+      assert.equal(approvals.request(cli, thread, 10, { ...command, threadId: thread, command: text },
+        () => assert.fail("manual and unrelated commands must pass through immediately")), undefined);
+      approvals.answered(cli, 10);
+    }
   } finally {
     mock.timers.reset();
     mock.restoreAll();

@@ -1,8 +1,8 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { questionPreview, type TerminalQuestionEntry } from "./terminalQuestions";
 
-export function TerminalQuestionNavigator({ questions, open, loading, error, onToggle, onJump, actions, enabled = true }: {
+export function TerminalQuestionNavigator({ questions, open, loading, error, onToggle, onJump, actions, enabled = true, rememberFor }: {
   questions: TerminalQuestionEntry[];
   open: boolean;
   loading: boolean;
@@ -11,8 +11,11 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
   onJump: (id: string) => boolean | Promise<boolean>;
   actions?: React.ReactNode;
   enabled?: boolean;
+  rememberFor?: string;
 }): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const restoreTop = useRef<number | undefined>(undefined);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<number | undefined>(undefined);
   const closeTimer = useRef<number | undefined>(undefined);
@@ -24,6 +27,42 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
   const [jumping, setJumping] = useState<string>();
   const jumpVersion = useRef(0);
   const [tooltip, setTooltip] = useState<{ question: TerminalQuestionEntry; top: number; right: number; width: number }>();
+
+  // Only an explicitly opened navigator survives a desktop reload. A hover
+  // preview must not start background question reads when the page returns.
+  const key = rememberFor && "aw.questions.view." + rememberFor;
+  useEffect(() => {
+    if (!key) return;
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (!raw) return;
+      sessionStorage.removeItem(key);
+      if ((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming)?.type !== "reload") return;
+      const saved = JSON.parse(raw);
+      if (!Number.isFinite(saved?.top)) return;
+      restoreTop.current = saved.top;
+      if (typeof saved.selected === "string") setSelected(saved.selected);
+      onToggle(true);
+    } catch { /* Tab storage is optional. */ }
+  }, [key, onToggle]);
+  useLayoutEffect(() => {
+    if (!open) restoreTop.current = undefined;
+    if (list.current && questions.length && restoreTop.current !== undefined) {
+      list.current.scrollTop = restoreTop.current;
+      restoreTop.current = undefined;
+    }
+  }, [open, questions.length]);
+  useEffect(() => {
+    if (!key || !open) return;
+    const persist = (event: PageTransitionEvent) => {
+      if (event.persisted || openedOnHover.current || closeTimer.current !== undefined || !list.current?.clientHeight) return;
+      const top = restoreTop.current ?? list.current.scrollTop;
+      try { sessionStorage.setItem(key, JSON.stringify({ top, selected })); }
+      catch { /* Keep normal mouse and keyboard behavior. */ }
+    };
+    window.addEventListener("pagehide", persist);
+    return () => window.removeEventListener("pagehide", persist);
+  }, [key, open, selected]);
 
   function keepOpen(): void {
     if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
@@ -90,12 +129,13 @@ export function TerminalQuestionNavigator({ questions, open, loading, error, onT
         {notice ? <p className="terminal-question-notice" role="status">{notice}</p> : null}
         {jumping ? <p className="terminal-question-notice" role="status">Locating question…</p> : null}
         {error ? <p className="terminal-question-notice" role="alert">{error}</p> : null}
-        <div className="terminal-question-list" onScroll={() => setTooltip(undefined)}>
+        <div ref={list} className="terminal-question-list" onScroll={() => setTooltip(undefined)}>
           {questions.map((question, index) => <button aria-current={selected === question.id ? "location" : undefined}
             aria-describedby={tooltip?.question.id === question.id ? tooltipId : undefined} className={`terminal-question-row ${question.available ? "" : "unavailable"}`}
             disabled={jumping === question.id} key={question.id} onMouseEnter={(event) => showTooltip(question, event.currentTarget)} onMouseLeave={hideTooltip}
             onFocus={(event) => showTooltip(question, event.currentTarget)} onBlur={hideTooltip}
             onClick={async () => {
+              openedOnHover.current = false;
               const version = ++jumpVersion.current;
               setJumping(question.id);
               setNotice(undefined);

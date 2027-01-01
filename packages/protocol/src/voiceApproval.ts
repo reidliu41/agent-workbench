@@ -63,7 +63,10 @@ export type VoiceEvent =
   | { type: "ready" };
 
 export type VoiceAction =
-  | { type: "subscribe"; preferences: VoicePreferences<boolean>; modes?: VoicePreferences; watchManual?: boolean; watchQueue?: boolean; presence?: ApprovalPresence }
+  | { type: "subscribe"; preferences: VoicePreferences<boolean>; modes?: VoicePreferences; watchManual?: boolean;
+      watchQueue?: boolean; presence?: ApprovalPresence;
+      /** Display hint only. An approval still needs a live, validated ticket response. */
+      deferNative?: string[] }
   | { type: "presence"; presence: ApprovalPresence }
   | { type: "choose"; id: string; choice: ApprovalChoice }
   | { type: "armTimeout"; id: string; thread: string; enabled: boolean }

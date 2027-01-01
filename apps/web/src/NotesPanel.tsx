@@ -1,22 +1,26 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { StudyNoteEntry, StudyNoteSummary, Task } from "@agent-workbench/protocol";
 import { apiFetch } from "./gatewayAuth";
 import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
 import { PinIcon } from "./SessionActions";
 import { useNoteDrag } from "./useNoteDrag";
 import { useStudyNote } from "./useStudyNote";
+import { modes, NoteView, type Mode } from "./noteView";
+import { formatNote, noteExcerpt, NoteFormatting, styleNoteTokens } from "./NoteFormatting";
 import { NoteUpdated } from "./SessionTimestamp";
 import { marked, type MarkedToken, type Token } from "marked";
 import { copyText } from "./clipboard";
 import "./notes.css";
 
-// Render only known Markdown tokens. Pasted HTML stays text, and an image
-// becomes a link so opening a note never requests an external resource.
-function render(tokens: Token[]): React.ReactNode {
-  return tokens.map((token, i) => <React.Fragment key={i}>{renderToken(token as MarkedToken)}</React.Fragment>);
+// Render only known Markdown tokens. HTML stays literal outside the note
+// toolbar's palette, and images become links without requesting resources.
+function render(tokens: Token[], formatted: boolean): React.ReactNode {
+  const children = (items: Token[]) => render(items, formatted);
+  const nodes = tokens.map((token, i) => <React.Fragment key={i}>{renderToken(token as MarkedToken, children)}</React.Fragment>);
+  return formatted && tokens.some(t => t.type === "html") ? styleNoteTokens(tokens, nodes) : nodes;
 }
 
-function renderToken(token: MarkedToken): React.ReactNode {
+function renderToken(token: MarkedToken, render: (items: Token[]) => React.ReactNode): React.ReactNode {
   switch (token.type) {
     case "space": case "def": return null;
     case "html": case "escape": return token.text;
@@ -47,25 +51,26 @@ function renderToken(token: MarkedToken): React.ReactNode {
   }
 }
 
-export const Preview = React.memo(function Preview({ text }: { text: string }) {
+export const Preview = React.memo(function Preview({ text, articleRef, formatted = false }: {
+  text: string; articleRef?: React.Ref<HTMLElement>; formatted?: boolean;
+}) {
   try {
-    return <article className="notes-preview">{render(marked.lexer(text))}</article>;
+    return <article className="notes-preview" ref={articleRef}>{render(marked.lexer(text), formatted)}</article>;
   } catch {
     return <p role="alert">Preview unavailable. Open Raw to read the original Markdown.</p>;
   }
 });
 
-const modes = ["Preview", "Edit", "Raw"] as const;
-type Mode = typeof modes[number];
-
 type Props = {
   taskId: string;
   token: string;
   close?: () => void;
+  memory?: React.RefObject<NoteView | null>;
   original?: { task: Task; panel: React.ReactNode };
 };
 
-export default function NotesPanel({ taskId, token, close, original }: Props) {
+export default function NotesPanel({ taskId, token, close, original, memory }: Props) {
+  const [view] = useState(() => memory?.current?.taskId === taskId ? memory.current : new NoteView(taskId));
   const url = "/api/sessions/" + encodeURIComponent(taskId) + "/study-notes";
   const [notes, setNotes] = useState<StudyNoteSummary[]>();
   const [error, setError] = useState("");
@@ -75,6 +80,18 @@ export default function NotesPanel({ taskId, token, close, original }: Props) {
   const [retry, setRetry] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const version = useRef(0);
+
+  const loaded = !!notes;
+  useLayoutEffect(() => {
+    if (memory) memory.current = view;
+    if (loaded && list.current) return view.watch(list.current);
+  }, [memory, view, loaded]);
+
+  useEffect(() => {
+    if (!notes || !view.places.size) return;
+    const ids = new Set(notes.map(item => item.id));
+    for (const id of view.places.keys()) if (!ids.has(id)) view.places.delete(id);
+  }, [notes, view]);
 
   useEffect(() => {
     let current = true;
@@ -88,7 +105,7 @@ export default function NotesPanel({ taskId, token, close, original }: Props) {
         if (!current || request !== version.current) return;
         setSingle(legacy);
         setNotes(entries);
-        setExpanded(previous => previous ?? new Set(entries.slice(0, 1).map(item => item.id)));
+        setExpanded(previous => previous ?? view.initialCards(entries));
         setError("");
       } catch {
         if (current && request === version.current) setError("Could not load the notes list.");
@@ -97,7 +114,7 @@ export default function NotesPanel({ taskId, token, close, original }: Props) {
     void load();
     window.addEventListener("focus", load);
     return () => { current = false; window.removeEventListener("focus", load); };
-  }, [url, token, retry]);
+  }, [url, token, retry, view]);
 
   async function update<T>(method: string, id?: string, body?: object): Promise<T> {
     setBusy(true);
@@ -191,7 +208,7 @@ export default function NotesPanel({ taskId, token, close, original }: Props) {
       {notes?.length === 0 && <div className="notes-empty"><strong>No notes yet</strong><p>Choose + New to write a note.</p></div>}
       {notes?.map((item, index) => {
         const adjacent = (i: number) => !!notes[i]?.pinned === !!item.pinned ? notes[i]?.id : undefined;
-        return <NoteCard key={item.id} taskId={taskId} token={token} item={item}
+        return <NoteCard key={item.id} taskId={taskId} token={token} item={item} view={view}
           original={item.id === "main" ? original : undefined} open={!!expanded?.has(item.id)}
           toggle={() => setExpanded(previous => {
             const next = new Set(previous);
@@ -216,8 +233,8 @@ interface CardControls {
   remove: (item: StudyNoteSummary, updatedAt?: string) => Promise<void>;
 }
 
-function NoteCard({ taskId, token, item, original, open, toggle, controls }: Props & {
-  item: StudyNoteSummary; open: boolean; toggle: () => void; controls?: CardControls;
+function NoteCard({ taskId, token, item, original, open, toggle, controls, view }: Props & {
+  item: StudyNoteSummary; open: boolean; toggle: () => void; controls?: CardControls; view: NoteView;
 }) {
   const row = useRef<HTMLElement>(null);
   const [moving, setMoving] = useState(false);
@@ -253,7 +270,7 @@ function NoteCard({ taskId, token, item, original, open, toggle, controls }: Pro
         onPointerDown={canMove && !saving ? controls?.drag : undefined}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         <span className="note-heading"><strong title={item.name}>{item.name}</strong><NoteUpdated value={updatedAt} /></span>
-        {!open && <span className="notes-excerpt">{preview.trim().slice(0, 240).replace(/\n\s*\n/g, "\n") || "Empty note"}</span>}
+        {!open && <span className="notes-excerpt">{noteExcerpt(preview) || "Empty note"}</span>}
         {!open && status?.unsaved && <span className="notes-unsaved">{status.unsaved}</span>}
       </button>
       {controls && <div className="notes-tools">
@@ -297,15 +314,26 @@ function NoteCard({ taskId, token, item, original, open, toggle, controls }: Pro
     </LibraryDeleteDialog>}
     {error && !deleting && <div className="notes-message" role="alert">{error}</div>}
     {original ? <div hidden={!open}>{original.panel}</div>
-      : (open || status?.unsaved) && <div hidden={!open}>
-        <NoteEditor taskId={taskId} token={token} id={item.id} onStatus={setStatus} />
-      </div>}
+      : (open || status?.unsaved) && <NoteEditor taskId={taskId} token={token} id={item.id}
+        open={open} view={view} onStatus={setStatus} />}
   </section>;
 }
 
-function NoteEditor({ taskId, token, id, onStatus }: Pick<Props, "taskId" | "token"> & { id: string; onStatus: (status: CardStatus) => void }) {
+function NoteEditor({ taskId, token, id, open, view, onStatus }: Pick<Props, "taskId" | "token"> & {
+  id: string; open: boolean; view: NoteView; onStatus: (status: CardStatus) => void;
+}) {
   const { state: note, change, save, retry, importLegacy } = useStudyNote(taskId, token, id);
-  const [mode, setMode] = useState<Mode>("Edit");
+  const [mode, setMode] = useState<Mode>(() => view.places.get(id)?.mode ?? "Edit");
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const remember = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    if (mode === "Edit" && el instanceof HTMLTextAreaElement) editor.current = el;
+    const detach = view.attach(id, mode, el);
+    return () => {
+      if (editor.current === el) editor.current = null;
+      detach();
+    };
+  }, [id, mode, view]);
   const [copy, setCopy] = useState("Copy");
   const ready = !!note.path;
   const excerpt = note.text.slice(0, 240);
@@ -314,10 +342,15 @@ function NoteEditor({ taskId, token, id, onStatus }: Pick<Props, "taskId" | "tok
       unsaved: note.phase === "saved" ? "" : note.phase === "pending" ? "Saving…" : "Unsaved changes"});
   }, [ready, excerpt, note.updatedAt, note.phase, onStatus]);
 
+  // Keep pending saves subscribed without keeping a hidden editor mounted.
+  if (!open) return null;
   return <div className="notes-editor">
-    <div role="group" aria-label="Note view">
-      {modes.map(view => <button key={view} type="button" disabled={!ready} aria-pressed={mode === view}
-        onClick={() => { setMode(view); setCopy("Copy"); }}>{view}</button>)}
+    <div className="note-actions">
+      <div role="group" aria-label="Note view">
+        {modes.map(view => <button key={view} type="button" disabled={!ready} aria-pressed={mode === view}
+          onClick={() => { setMode(view); setCopy("Copy"); }}>{view}</button>)}
+      </div>
+      {ready && mode === "Edit" && <NoteFormatting editor={editor} change={change} />}
     </div>
     {note.legacy && note.phase === "saved" && !note.error && <div className="notes-message">
       <span>A different note is saved in this browser.</span>
@@ -328,13 +361,19 @@ function NoteEditor({ taskId, token, id, onStatus }: Pick<Props, "taskId" | "tok
       <button type="button" className="secondary compact-button" onClick={retry}>{note.phase === "conflict" ? "Reload from disk" : "Retry"}</button>
     </div>}
     {!ready ? <div className="notes-empty">{note.phase === "loading" && "Loading notes…"}</div>
-      : mode === "Edit" ? <textarea autoFocus aria-label="Edit Markdown" placeholder="Write your notes in Markdown…"
+      : mode === "Edit" ? <textarea ref={remember} aria-label="Edit Markdown" placeholder="Write your notes in Markdown…"
       value={note.text} onChange={event => { setCopy("Copy"); change(event.target.value); }} onBlur={save}
       onKeyDown={event => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); save(); }
+        if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey)) return;
+        const key = event.key.toLowerCase();
+        if (key === "s") { event.preventDefault(); save(); }
+        if (!event.altKey && !event.shiftKey && (key === "b" || key === "i" || key === "u")) {
+          event.preventDefault();
+          formatNote(event.currentTarget, change, key === "b" ? "Bold" : key === "i" ? "Italic" : "Underline");
+        }
       }} />
-      : mode === "Raw" ? <textarea key="raw" aria-label="Raw Markdown" readOnly value={note.text} placeholder="No Markdown yet." />
-      : note.text.trim() ? <Preview text={note.text} /> : <div className="notes-empty">
+      : mode === "Raw" ? <textarea key="raw" ref={remember} aria-label="Raw Markdown" readOnly value={note.text} placeholder="No Markdown yet." />
+      : note.text.trim() ? <Preview text={note.text} articleRef={remember} formatted /> : <div className="notes-empty" ref={remember}>
         <svg aria-hidden="true" width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
           <rect x="9" y="5" width="30" height="38" rx="5" fill="currentColor" fillOpacity=".07"/>
           <path d="M5 14h8M5 24h8M5 34h8M19 15h12m-12 6h8"/>

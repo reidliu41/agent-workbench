@@ -124,7 +124,57 @@ button.notes-toggle:focus-visible { outline-offset: -2px; }
   background: var(--aw-background);
 }
 .notes-card:only-child .notes-editor { height: max(235px, calc(100cqh - 48px)); }
-.notes-editor > [role=group] { margin: 6px 8px; align-self: flex-start; }
+.note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 4px 10px;
+  padding: 6px 8px;
+}
+.note-format, .note-swatches {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--aw-divider);
+  border-radius: 8px;
+  padding: 3px;
+  max-width: 100%;
+}
+.note-format { position: relative; width: 234px; }
+.note-format > button { align-self: stretch; }
+.note-format button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 28px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--aw-session-detail);
+  font-size: 15px;
+  font-weight: 500;
+}
+.note-format button:hover, .note-format button[aria-expanded=true] { background: var(--aw-hover); color: var(--aw-accent); }
+.note-format svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.note-format button[aria-expanded] { flex-basis: 37px; gap: 3px; }
+.note-format button[aria-expanded] span { font-size: 10px; color: var(--aw-muted); }
+.note-format i { font: italic bold 17px Georgia, serif; }
+.note-swatches {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 1;
+  width: 100%;
+  background: var(--aw-panel);
+  border-color: var(--aw-border);
+  box-shadow: 0 5px 14px #0005;
+}
+.note-swatches span { width: 17px; height: 17px; border-radius: 50%; }
+.note-swatches button:last-child { flex: none; padding-inline: 6px; font-size: 12px; }
+.aw-mobile .note-format { width: 100%; }
+.aw-mobile .note-format button { min-height: 34px; }
 .study-notes [role=group] {
   display: flex;
   padding: 3px;
@@ -195,6 +245,7 @@ button.notes-toggle:focus-visible { outline-offset: -2px; }
 .study-notes textarea[readonly] { color: var(--aw-secondary); }
 .aw-mobile .study-notes textarea { font-size: 16px; }
 .notes-preview { font-size: 15px; line-height: 1.7; }
+.study-notes .notes-preview mark { color: inherit; border-radius: 3px; padding: .08em .12em; }
 .notes-preview > :first-child { margin-top: 0; }
 .notes-preview :is(h1,h2,h3,h4,h5,h6) { line-height: 1.35; margin: 1.4em 0 .6em; }
 .notes-preview h1 { font-size: 1.55em; }
@@ -215,6 +266,8 @@ button.notes-toggle:focus-visible { outline-offset: -2px; }
 .notes-preview code { font: .92em/1.6 ui-monospace, monospace; color: #c5ecbb; background: var(--aw-card); border-radius: 4px; padding: 2px 4px; }
 .notes-preview pre { padding: 12px; border-radius: 8px; background: var(--aw-card); overflow: auto; }
 .notes-preview pre code { padding: 0; }
+.study-notes .notes-preview span[style] code { color: inherit; }
+.study-notes .notes-preview mark code { background: transparent; }
 .notes-table { overflow: auto; }
 .notes-table table { width: 100%; border-collapse: collapse; }
 .notes-table th { background: var(--aw-card); }

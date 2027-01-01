@@ -9,6 +9,9 @@ import { allowsAutoYes } from "./autoYes.js";
 
 const ANNOUNCEMENT_TIMEOUT_MS = 15_000;
 const CONFIRM_TIMEOUT_MS = 3000;
+// Only hold the native dialog for a quick browser round trip. A stalled
+// tab or a long queue must leave the command reviewable in the CLI.
+const NATIVE_FALLBACK_MS = 1500;
 
 type RequestId = number | string;
 interface Pending {
@@ -23,7 +26,17 @@ interface Pending {
   listening?: boolean;
   armed?: boolean;
   elapsed?: boolean;
+  native?: { show: () => void; timer: NodeJS.Timeout };
 }
+
+function finishNative(ticket: Pending, outcome: "manual" | "resolved") {
+  const native = ticket.native;
+  if (!native) return;
+  ticket.native = undefined;
+  clearTimeout(native.timer);
+  if (outcome === "manual") native.show();
+}
+
 // A skipped or expired popup leaves the native RPC open. Keep only the
 // identifiers needed to clear its badge, never a command or an actionable ticket.
 type ManualRequest = Pick<Pending, "owner" | "source" | "request" | "turn" | "item"> & {
@@ -77,6 +90,7 @@ function decisionFor(action: VoiceAction, options: ApprovalOptions) {
 export class VoiceApprovals {
   private readonly listeners = new Map<WebSocket, VoicePreferences & {
     watchManual: boolean; watchQueue: boolean; presence: ApprovalPresence;
+    deferNative: Set<string>;
   }>();
   private readonly queue: Pending[] = [];
   private readonly manual = new Set<ManualRequest>();
@@ -89,7 +103,7 @@ export class VoiceApprovals {
   connect(socket: WebSocket): void {
     socket.on("close", () => {
       this.listeners.delete(socket);
-      this.resolve(p => p.owner === socket);
+      this.resolve(p => p.owner === socket, "manual");
     });
     socket.on("message", raw => {
       let action: VoiceAction;
@@ -97,15 +111,22 @@ export class VoiceApprovals {
       if (action?.type === "subscribe") {
         const prefs = parseVoicePreferences(action.modes ?? action.preferences);
         if (!prefs) return;
+        const deferNative = new Set(Array.isArray(action.deferNative) ? action.deferNative.filter(id => typeof id === "string") : []);
         this.listeners.set(socket, { ...prefs, watchManual: action.watchManual === true,
-          watchQueue: action.watchQueue === true, presence: action.presence ?? "visible" });
-        this.resolve(p => p.owner === socket && approvalMode(prefs, p.prompt.thread) !== p.prompt.mode);
+          watchQueue: action.watchQueue === true, presence: action.presence ?? "visible", deferNative });
+        this.resolve(p => p.owner === socket && approvalMode(prefs, p.prompt.thread) !== p.prompt.mode, "manual");
+        for (const p of this.queue) {
+          if (p.owner === socket && (!deferNative.has(p.prompt.thread) || action.presence === "hidden")) finishNative(p, "manual");
+        }
         this.send(socket, { type: "ready" });
         return;
       }
       if (action?.type === "presence") {
         const listener = this.listeners.get(socket);
         if (listener) listener.presence = action.presence;
+        if (action.presence === "hidden") {
+          for (const p of this.queue) if (p.owner === socket) finishNative(p, "manual");
+        }
         return;
       }
       const current = this.queue[0];
@@ -129,6 +150,7 @@ export class VoiceApprovals {
         return;
       }
       if (!this.deadline && (action.type === "displayed" || (action.type === "listening" && current.prompt.mode === "voice"))) {
+        finishNative(current, "manual");
         current.listening = action.type === "listening";
         this.deadline = now + VOICE_WINDOW_MS;
         this.timeout(current, Math.min(VOICE_WINDOW_MS, current.expires - now));
@@ -153,11 +175,12 @@ export class VoiceApprovals {
     if (!decision) return;
     if (current.source.readyState === current.source.OPEN && current.owner.readyState === current.owner.OPEN) {
       current.source.send(JSON.stringify({ id: current.request, result: { decision } }));
-    }
+    } else finishNative(current, "manual");
     this.answered(current.source, current.request);
   }
 
-  request(source: WebSocket, thread: string, request: RequestId, params: Record<string, unknown>): void {
+  request(source: WebSocket, thread: string, request: RequestId, params: Record<string, unknown>,
+    showNative?: () => void): "deferred" | undefined {
     if (!this.enabled || !thread || params.threadId !== thread) return;
     if (typeof request === "string" ? !request : !Number.isSafeInteger(request)) return;
     // Each RPC id is scoped to a single connection. Ambiguous duplicates
@@ -178,6 +201,7 @@ export class VoiceApprovals {
     for (const mode of ["voice", "popup"] as const) {
       const owner = this.ownerFor(thread, mode);
       if (!owner) continue;
+      const listener = this.listeners.get(owner)!;
       const prompt: Pending["prompt"] = {
         id: randomUUID(), thread, command: params.command, windowMs: VOICE_WINDOW_MS, mode, options,
         supportsAutoYes: allowsAutoYes(params.command),
@@ -187,15 +211,24 @@ export class VoiceApprovals {
       // Reserve the full window for every request ahead of this one.
       const expires = performance.now() + (this.queue.length + 1) * (ANNOUNCEMENT_TIMEOUT_MS + VOICE_WINDOW_MS + CONFIRM_TIMEOUT_MS);
       const ref = { owner, source, request, turn: params.turnId, item: params.itemId };
-      if (!prompt.supportsAutoYes && this.listeners.get(owner)?.watchManual && this.manual.size < 64) {
+      if (!prompt.supportsAutoYes && listener.watchManual && this.manual.size < 64) {
         this.manual.add({ ...ref, prompt: { thread, mode } });
         this.notifyManual(owner);
       }
-      const previewed = this.queue.length > 0 && this.listeners.get(owner)?.watchQueue;
-      this.queue.push({ ...ref, prompt, expires, previewed });
+      const previewed = this.queue.length > 0 && listener.watchQueue;
+      const ticket: Pending = { ...ref, prompt, expires, previewed };
+      // The hint only changes delivery to the terminal. The browser must
+      // still confirm the exact ticket at the front of the queue.
+      const deferred = showNative && prompt.supportsAutoYes && listener.deferNative.has(thread);
+      if (deferred) {
+        const timer = setTimeout(() => finishNative(ticket, "manual"), NATIVE_FALLBACK_MS);
+        timer.unref();
+        ticket.native = { show: showNative, timer };
+      }
+      this.queue.push(ticket);
       if (this.queue.length === 1) this.next();
       else if (previewed) this.send(owner, { type: "queued", prompt });
-      return;
+      return deferred ? "deferred" : undefined;
     }
   }
 
@@ -228,7 +261,7 @@ export class VoiceApprovals {
     this.send(owner, { type: "manual", threads: [...threads] });
   }
 
-  private resolve(matches: (p: ManualRequest) => boolean) {
+  private resolve(matches: (p: ManualRequest) => boolean, outcome: "manual" | "resolved" = "resolved") {
     if (this.manual.size) {
       const changed = new Set<WebSocket>();
       for (const entry of this.manual) {
@@ -238,16 +271,17 @@ export class VoiceApprovals {
       }
       for (const owner of changed) this.notifyManual(owner);
     }
-    this.remove(matches);
+    this.remove(matches, outcome);
   }
 
-  private remove(matches: (p: Pending) => boolean): void {
+  private remove(matches: (p: Pending) => boolean, outcome: "manual" | "resolved" = "manual"): void {
     const first = this.queue[0];
     if (!first) return;
     for (let i = this.queue.length - 1; i >= 0; --i) {
       const entry = this.queue[i]!;
       if (!matches(entry)) continue;
       this.queue.splice(i, 1);
+      finishNative(entry, outcome);
       if (entry === first || entry.previewed) this.send(entry.owner, { type: "clear", id: entry.prompt.id });
     }
     if (this.queue[0] === first) return;
@@ -268,6 +302,7 @@ export class VoiceApprovals {
         return;
       }
       this.queue.shift();
+      finishNative(first, "manual");
       if (first.previewed) this.send(first.owner, { type: "clear", id: first.prompt.id });
     }
   }
