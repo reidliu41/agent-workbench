@@ -389,7 +389,7 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
   position: absolute;
   top: 32px;
   right: 0;
-  width: 206px;
+  width: 224px;
   max-height: calc(100% + 24px);
   overflow-y: auto;
   padding: 10px;
@@ -428,7 +428,7 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
 .trail-settings .trail-effect { width: 100%; padding: 5px 8px; height: 32px; }
 .trail-effect[aria-pressed=true] { color: var(--aw-accent); background: var(--aw-hover); }
 .trail-effect span { margin-left: auto; }
-.trail-fade {
+.trail-slider {
   display: grid;
   grid-template-columns: 1fr auto auto;
   align-items: center;
@@ -438,10 +438,10 @@ button.graph-handoff-button:hover, button.graph-handoff-button[aria-expanded="tr
   border-top: 1px solid var(--aw-divider);
   font-size: 12px;
 }
-.trail-fade strong { padding: 0; }
-.trail-fade output { color: var(--aw-accent); font-variant-numeric: tabular-nums; }
-.trail-fade button { font-size: 11px; padding: 3px 5px; color: var(--aw-secondary); }
-.trail-fade input {
+.trail-slider strong { padding: 0; white-space: nowrap; }
+.trail-slider output { color: var(--aw-accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trail-slider button { font-size: 11px; padding: 3px 5px; color: var(--aw-secondary); }
+.trail-slider input {
   grid-column: 1 / -1;
   margin: 0;
   padding: 0;

@@ -1,9 +1,6 @@
 export type TrailEffect = "Pen" | "Glow" | "Dots";
 type Point = { x: number; y: number; time: number; distance: number };
 
-const reach = 176;
-const size = reach + 24;
-
 // A soft stamp keeps an even stroke around corners without a full-pane blur.
 function makeBrush(color: string, effect: TrailEffect) {
   const brush = document.createElement("canvas");
@@ -26,7 +23,8 @@ function makeBrush(color: string, effect: TrailEffect) {
 
 // Mouse coordinates only. Neither terminal cells nor the line-number gutter
 // participate in sampling, drawing or hit testing.
-export function attachReadingGuide(surface: HTMLElement, color: string, effect: TrailEffect, lifetimeMs: number) {
+export function attachReadingGuide(surface: HTMLElement, color: string, effect: TrailEffect, lifetimeMs: number, reach: number) {
+  const size = reach + 24;
   // The canvas is positioned in the CLI pane, inside the output's padding.
   const host = surface.parentElement!;
   const canvas = document.createElement("canvas");
@@ -38,10 +36,19 @@ export function attachReadingGuide(surface: HTMLElement, color: string, effect: 
   const points: Point[] = [];
   let brush: HTMLCanvasElement | undefined;
   let frame = 0;
+  let fadeTimer = 0;
+
+  function requestPaint() {
+    if (fadeTimer) window.clearTimeout(fadeTimer);
+    fadeTimer = 0;
+    if (!frame) frame = requestAnimationFrame(paint);
+  }
 
   function clear() {
     if (frame) cancelAnimationFrame(frame);
+    if (fadeTimer) window.clearTimeout(fadeTimer);
     frame = 0;
+    fadeTimer = 0;
     points.length = 0;
     canvas.hidden = true;
   }
@@ -98,7 +105,14 @@ export function attachReadingGuide(surface: HTMLElement, color: string, effect: 
     }
     canvas.style.transform = "translate3d(" + (left - bounds.left) + "px," + (top - bounds.top) + "px,0)";
     canvas.hidden = false;
-    frame = requestAnimationFrame(paint);
+    // A long fade needs fewer repaints once the pointer stops. Movement
+    // cancels the delay and draws on the very next frame.
+    const elapsed = now - head.time;
+    if (elapsed > 50 && life > 1500) {
+      fadeTimer = window.setTimeout(requestPaint, Math.min(life / 120, life - elapsed));
+    } else {
+      frame = requestAnimationFrame(paint);
+    }
   }
 
   const events = new AbortController();
@@ -112,7 +126,9 @@ export function attachReadingGuide(surface: HTMLElement, color: string, effect: 
       if (step < .5) return;
       const distance = last.distance + step;
       points.push({ x, y, time, distance });
-      while (points.length > 96 || distance - points[1]!.distance >= reach) points.shift();
+      // The half-pixel sampling floor bounds the point count even when
+      // moving slowly. A fixed sample count would truncate longer trails.
+      while (points.length > 2 && distance - points[1]!.distance >= reach) points.shift();
       const first = points[0]!;
       if (distance - first.distance > reach) {
         const next = points[1]!;
@@ -127,7 +143,7 @@ export function attachReadingGuide(surface: HTMLElement, color: string, effect: 
       points.length = 0;
       points.push({ x, y, time, distance: 0 });
     }
-    if (!frame) frame = requestAnimationFrame(paint);
+    requestPaint();
   }, options);
   for (const event of ["pointerleave", "pointercancel", "pointerdown"]) surface.addEventListener(event, clear, options);
   surface.addEventListener("wheel", clear, { ...options, capture: true });

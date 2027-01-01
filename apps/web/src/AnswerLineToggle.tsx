@@ -80,21 +80,29 @@ const colors = [
   ["Lilac", "#c7a5ff"], ["Coral", "#ff9187"], ["Gold", "#ffcd69"],
 ] as const;
 
-const minFade = 0.1, maxFade = 5, defaultFade = 1;
+const TrailSettings = React.lazy(() => import("./TrailSettings"));
 
-const TrailFade = React.lazy(() => import("./TrailFade"));
+function useTrailRange(key: string, min: number, max: number, step: number, initial: number) {
+  const [stored, save] = useReadingPreference(key);
+  const raw = Number(stored);
+  const scale = 1 / step;
+  const value = raw >= min && raw <= max ? Math.round(raw * scale) / scale : initial;
+  return { min, max, step, initial, value, save };
+}
 
-function ReadingGuide({ task, surface, color, effect, seconds }: GuideProps & { color: string; effect: TrailEffect; seconds: number }) {
+function ReadingGuide({ task, surface, color, effect, seconds, reach }: GuideProps & {
+  color: string; effect: TrailEffect; seconds: number; reach: number;
+}) {
   const working = useSessionWorking({ backendId: task.backendId, id: task.agentSessionId ?? task.id, taskId: task.id });
   useEffect(() => {
     if (working || !surface.current) return;
     let closed = false;
     let detach: (() => void) | undefined;
     void import("./terminalReadingGuide").then(({ attachReadingGuide }) => {
-      if (!closed && surface.current) detach = attachReadingGuide(surface.current, color, effect, Math.round(seconds * 1000));
+      if (!closed && surface.current) detach = attachReadingGuide(surface.current, color, effect, Math.round(seconds * 1000), reach);
     }).catch(() => { if (!closed) console.warn("Could not load the mouse trail."); });
     return () => { closed = true; detach?.(); };
-  }, [surface, task.id, working, color, effect, seconds]);
+  }, [surface, task.id, working, color, effect, seconds, reach]);
   return null;
 }
 
@@ -102,9 +110,8 @@ export function ReadingGuideToggle(props: GuideProps) {
   const [enabled, toggle] = useReadingToggle("agent-workbench.reading-guide");
   const [colorName, setColor] = useReadingPreference("agent-workbench.trail-color");
   const [style, setStyle] = useReadingPreference("agent-workbench.trail-effect");
-  const [fade, saveFade] = useReadingPreference("agent-workbench.trail-fade-seconds");
-  const saved = Number(fade);
-  const seconds = saved >= minFade && saved <= maxFade ? Math.round(saved * 10) / 10 : defaultFade;
+  const fade = useTrailRange("agent-workbench.trail-fade-seconds", 0.1, 10, 0.1, 1);
+  const length = useTrailRange("agent-workbench.trail-length-px", 32, 512, 8, 176);
   const color = (colors.find(([name]) => name === colorName) ?? colors[0])[1];
   const effect = trailEffects.find(name => name === style) ?? "Pen";
   const [open, setOpen] = useState(false);
@@ -148,26 +155,12 @@ export function ReadingGuideToggle(props: GuideProps) {
         <svg aria-hidden="true" width="8" height="6" viewBox="0 0 8 6"><path fill="currentColor" d="M0 1h8L4 6z" /></svg>
       </button>
       {open && <div className="trail-settings" role="group" aria-label="Mouse trail settings" id={panelId}>
-        <strong>Color</strong>
-        <div className="trail-colors">
-          {colors.map(([name, hex]) => <button key={name} type="button" title={name} aria-label={name} aria-pressed={color === hex}
-            style={{color:hex}} onClick={() => setColor(name)}>
-            <span>{color === hex && <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="m3 8 3 3 7-7" /></svg>}</span>
-          </button>)}
-        </div>
-        <strong>Effect</strong>
-        {trailEffects.map(name => <button key={name} type="button" className="trail-effect" aria-pressed={effect === name} onClick={() => setStyle(name)}>
-          <svg aria-hidden="true" width="64" height="18" viewBox="0 0 64 18" fill="none" stroke={color} strokeLinecap="round">
-            <path d="M4 13C19 13 15 3 32 9S49 15 59 4" strokeWidth={name === "Dots" ? 3.5 : 2.5} strokeDasharray={name === "Dots" ? ".1 6" : undefined}
-              style={name === "Glow" ? {filter:"drop-shadow(0 0 3px " + color + ")"} : undefined} />
-          </svg>
-          {name}{effect === name && <span aria-hidden="true">✓</span>}
-        </button>)}
-        <React.Suspense fallback={null}>
-          <TrailFade seconds={seconds} save={saveFade} min={minFade} max={maxFade} initial={defaultFade} />
+        <React.Suspense fallback={<strong>Loading…</strong>}>
+          <TrailSettings colors={colors} color={color} setColor={setColor}
+            trailEffects={trailEffects} effect={effect} setStyle={setStyle} fade={fade} length={length} />
         </React.Suspense>
       </div>}
     </div>
-    {enabled && props.visible && <ReadingGuide {...props} color={color} effect={effect} seconds={seconds} />}
+    {enabled && props.visible && <ReadingGuide {...props} color={color} effect={effect} seconds={fade.value} reach={length.value} />}
   </>;
 }
