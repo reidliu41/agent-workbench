@@ -1,3 +1,5 @@
+import { redactSensitiveText } from "../security/redaction.js";
+import { childEnvironment } from "../security/process.js";
 import { spawn } from "node:child_process";
 import { basename } from "node:path";
 
@@ -48,6 +50,7 @@ export class GitClient {
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         cwd,
+        env: childEnvironment(),
         stdio: ["pipe", "pipe", "pipe"],
       });
 
@@ -70,7 +73,7 @@ export class GitClient {
       });
       child.on("error", reject);
       child.on("close", (exitCode) => {
-        resolve({ stdout, stderr, exitCode: exitCode ?? 1 });
+        resolve({ stdout, stderr: redactSensitiveText(stderr), exitCode: exitCode ?? 1 });
       });
     });
   }
@@ -487,7 +490,7 @@ export class GitClient {
       const message = error instanceof Error ? error.message : String(error);
       return {
         created: false,
-        fallbackReason: message,
+        fallbackReason: redactSensitiveText(message),
         message: "Compare URL ready.",
         url: compareUrl,
       };
@@ -496,7 +499,7 @@ export class GitClient {
       const message = result.stderr.trim() || result.stdout.trim() || "Failed to create pull request with gh.";
       return {
         created: false,
-        fallbackReason: message,
+        fallbackReason: redactSensitiveText(message),
         message: "Compare URL ready.",
         url: compareUrl,
       };
@@ -506,7 +509,7 @@ export class GitClient {
     const url = output.match(/https?:\/\/\S+/)?.[0];
     return {
       created: true,
-      url: url ?? output,
+      url: redactSensitiveText(url ?? output),
     };
   }
 
@@ -520,7 +523,7 @@ export class GitClient {
     if (!slug) {
       throw new Error(
         [
-          `Draft PR creation currently supports GitHub origin remotes only. Found: ${result.stdout.trim() || "none"}`,
+          `Draft PR creation currently supports GitHub origin remotes only. Found: ${redactSensitiveText(result.stdout.trim()) || "none"}`,
           "Use Push branch / Export patch, or set `origin` to a GitHub remote.",
         ].join("\n"),
       );

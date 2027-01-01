@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { AgentBackend } from "@agent-workbench/core";
+import { childEnvironment, type AgentBackend } from "@agent-workbench/core";
 import type { BackendStatus } from "@agent-workbench/protocol";
 
 export class GenericPtyBackend implements AgentBackend {
@@ -23,7 +23,7 @@ export class GenericPtyBackend implements AgentBackend {
     const command = process.env.AGENT_WORKBENCH_FALLBACK_COMMAND ?? "bash";
     const child = spawn(command, [], {
       cwd: input.worktreePath,
-      env: process.env,
+      env: childEnvironment(),
       stdio: ["pipe", "pipe", "pipe"],
     });
 

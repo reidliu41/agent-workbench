@@ -1,3 +1,4 @@
+import { commandResult } from "../commandResult.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -5,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
-import type { AgentBackend } from "@agent-workbench/core";
+import { childEnvironment, type AgentBackend } from "@agent-workbench/core";
 import type {
   AgentEvent,
   ApprovalDecision,
@@ -13,29 +14,6 @@ import type {
   ApprovalRequest,
   BackendStatus,
 } from "@agent-workbench/protocol";
-
-async function commandResult(command: string, args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("error", (error) => {
-      resolve({ exitCode: 1, stdout, stderr: error.message });
-    });
-    child.on("close", (exitCode) => {
-      resolve({ exitCode: exitCode ?? 1, stdout, stderr });
-    });
-  });
-}
 
 function numberFromEnv(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -77,15 +55,12 @@ async function withTimeout<T>(operation: Promise<T>, label: string, timeoutMs: n
 
 async function geminiAcpEnvironment(): Promise<NodeJS.ProcessEnv> {
   if (process.env.AGENT_WORKBENCH_GEMINI_CHECKPOINTING === "1") {
-    return process.env;
+    return childEnvironment();
   }
 
   const settingsPath = await writeGeminiAcpSystemSettings();
 
-  return {
-    ...process.env,
-    GEMINI_CLI_SYSTEM_SETTINGS_PATH: settingsPath,
-  };
+  return childEnvironment(process.env, { GEMINI_CLI_SYSTEM_SETTINGS_PATH: settingsPath });
 }
 
 async function writeGeminiAcpSystemSettings(): Promise<string> {

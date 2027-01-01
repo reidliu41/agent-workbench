@@ -3,6 +3,7 @@ import websocket from "@fastify/websocket";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import { access, readFile, readdir } from "node:fs/promises";
 import { homedir, networkInterfaces } from "node:os";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
@@ -38,7 +39,7 @@ import type { HandoffBackendId, HandoffFields } from "@agent-workbench/protocol"
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { SessionGraphError, PROMPT_TITLE_LIMIT, PROMPT_CONTENT_LIMIT, PROMPT_CONTROL_PATTERN, SESSION_ICONS, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
-import { codexAnswerLines, CodexTurnActivity, EventBus, GitClient, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, openCodeSessionWorking, readSessionQuestions } from "@agent-workbench/core";
+import { assertSessionId, childEnvironment, redactSensitiveText, codexAnswerLines, CodexTurnActivity, EventBus, GitClient, WorkbenchOrchestrator, createLocalToken, createWorkbenchStore, extractToken, openCodeSessionWorking, readSessionQuestions } from "@agent-workbench/core";
 import { ClaudeTerminalBackend, CodexTerminalBackend, CopilotTerminalBackend, GeminiAcpBackend, GeminiBackend, GenericPtyBackend, QwenTerminalBackend, OpenCodeTerminalBackend } from "@agent-workbench/adapters";
 import type {
   ClientMessage,
@@ -186,7 +187,12 @@ export async function prepareGateway(
   const logRequests = options.logger ?? process.env.AGENT_WORKBENCH_LOGGER === "1";
   const app = Fastify({ logger: logRequests ? {
     serializers: {
-      req: (req: FastifyRequest) => ({ method: req.method, url: req.url.split("?", 1)[0], remoteAddress: req.ip }),
+      req: (req: FastifyRequest) => ({ method: req.method, url: redactSensitiveText(req.url.split("?", 1)[0] ?? "", token), remoteAddress: req.ip }),
+      err: (error: Error) => ({
+        type: error.name,
+        message: redactSensitiveText(error.message, token),
+        stack: redactSensitiveText(error.stack ?? "", token),
+      }),
     },
   } : false });
   const tickets = socketTickets();
@@ -203,8 +209,14 @@ export async function prepareGateway(
   // A retired router must never close established terminal and approval sockets.
   await app.register(websocket, managed ? { options: { clientTracking: false } } : {});
 
+  // The default 404 message includes the full request URL, including legacy query credentials.
+  app.setNotFoundHandler((request, reply) => {
+    const path = redactSensitiveText(request.url.split("?", 1)[0] ?? "", token);
+    reply.code(404).send({ message: "Route " + request.method + ":" + path + " not found", error: "Not Found", statusCode: 404 });
+  });
+
   app.setErrorHandler((error, _request, reply) => {
-    const normalized = normalizeApiError(error);
+    const normalized = normalizeApiError(error, token);
     reply.code(normalized.statusCode).send(normalized);
   });
 
@@ -1009,13 +1021,26 @@ export async function prepareGateway(
     return orchestrator.sessionDiagnostics(params.id);
   });
 
-  app.get("/api/sessions/:id/files", async (request) => {
+  app.get("/api/sessions/:id/files", async (request, reply) => {
     const params = request.params as { id: string };
     const query = request.query as { path?: string };
     if (!query.path || typeof query.path !== "string") {
       throw new Error("Missing required field: path");
     }
-    return orchestrator.readSessionFile(params.id, query.path);
+    const file = await orchestrator.readSessionFile(params.id, query.path, true);
+    if (typeof file.content === "string") return file;
+    // Preserve the normal JSON response without buffering a whole large file
+    // or its escaped representation. The UTF-8 decoder carries split characters.
+    const { content: source, ...metadata } = file;
+    async function* encode() {
+      yield JSON.stringify(metadata).slice(0, -1) + ',"content":"';
+      for await (const chunk of source) yield JSON.stringify(chunk).slice(1, -1);
+      if (source.bytesRead !== metadata.size) throw new Error("File changed while reading.");
+      yield '"}';
+    }
+    const body = Readable.from(encode(), { objectMode: false });
+    body.once("close", () => source.destroy());
+    return reply.type("application/json; charset=utf-8").send(body);
   });
 
   app.get("/api/sessions/:id/files/raw", async (request, reply) => {
@@ -1024,9 +1049,14 @@ export async function prepareGateway(
     if (!query.path || typeof query.path !== "string") {
       throw new Error("Missing required field: path");
     }
-    const file = await orchestrator.sessionFileReadInfo(params.id, query.path);
     reply.header("cache-control", "no-store");
-    return reply.type(file.mimeType).send(createReadStream(file.absolutePath));
+    // A warm gateway restart keeps the previous session host and its file API.
+    if (typeof orchestrator.streamSessionFile !== "function") {
+      const file = await orchestrator.sessionFileReadInfo(params.id, query.path);
+      return reply.type(file.mimeType).send(createReadStream(file.absolutePath));
+    }
+    const file = await orchestrator.streamSessionFile(params.id, query.path);
+    return reply.type(file.mimeType).send(file.stream);
   });
 
   app.get("/api/sessions/:id/tree", async (request): Promise<SessionTreeEntry[]> => {
@@ -1312,6 +1342,10 @@ export async function prepareGateway(
       connection.send(JSON.stringify(message));
     });
 
+    function sendError(error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      connection.send(JSON.stringify({ type: "error", error: redactSensitiveText(message, token) }));
+    }
     connection.on("message", (raw: { toString(): string }) => {
       try {
         const message = JSON.parse(raw.toString()) as ClientMessage;
@@ -1324,27 +1358,21 @@ export async function prepareGateway(
           connection.send(JSON.stringify({ type: "subscribed", taskId: message.taskId }));
         }
         if (message.type === "approval.respond" && message.taskId && message.approvalId && message.decision) {
-          void orchestrator.respondToApproval(message.taskId, message.approvalId, message.decision).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          void orchestrator.respondToApproval(message.taskId, message.approvalId, message.decision).catch(sendError);
         }
         if (message.type === "terminal.open" && message.taskId) {
           void terminals.open(message.taskId, connection, {
             command: message.command,
             cols: message.cols,
             rows: message.rows,
-          }).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          }).catch(sendError);
         }
         if (message.type === "terminal.restart" && message.taskId) {
           void terminals.restart(message.taskId, connection, {
             command: message.command,
             cols: message.cols,
             rows: message.rows,
-          }).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          }).catch(sendError);
         }
         if (message.type === "terminal.clear" && message.taskId) {
           terminals.clear(message.taskId);
@@ -1367,17 +1395,13 @@ export async function prepareGateway(
             startExited: message.startExited,
             cols: message.cols,
             rows: message.rows,
-          }, message.paneId).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          }, message.paneId).catch(sendError);
         }
         if (message.type === "shell.restart" && message.taskId) {
           void terminals.restartProjectShell(message.taskId, connection, {
             cols: message.cols,
             rows: message.rows,
-          }, message.paneId).catch((error: unknown) => {
-            connection.send(JSON.stringify({ type: "error", error: error instanceof Error ? error.message : String(error) }));
-          });
+          }, message.paneId).catch(sendError);
         }
         if (message.type === "shell.clear" && message.taskId) {
           terminals.clearProjectShell(message.taskId, message.paneId);
@@ -1418,9 +1442,9 @@ interface WorkbenchApiError {
   statusCode: number;
 }
 
-function normalizeApiError(error: unknown): WorkbenchApiError {
+function normalizeApiError(error: unknown, token: string): WorkbenchApiError {
   const source = error as { code?: unknown; message?: unknown; statusCode?: unknown };
-  const rawMessage = typeof source.message === "string" && source.message.trim() ? source.message : "Unexpected server error.";
+  const rawMessage = typeof source.message === "string" && source.message.trim() ? redactSensitiveText(source.message, token) : "Unexpected server error.";
   const code = typeof source.code === "string" ? source.code : undefined;
 
   if (code === "FST_ERR_CTP_EMPTY_JSON_BODY") {
@@ -1433,7 +1457,7 @@ function normalizeApiError(error: unknown): WorkbenchApiError {
     };
   }
 
-  if ((code === "PULL_ERROR" || code === "NOTE_BOARD_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
+  if ((code === "PULL_ERROR" || code === "NOTE_BOARD_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR" || code === "SESSION_FILE_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
   if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
   if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
   if (rawMessage.startsWith("Missing required field:")) {
@@ -1683,6 +1707,7 @@ class TerminalManager {
 
   private async agentTerminal(task: Task, cwd: string, cols: number, rows: number, customCommand?: string): Promise<TerminalHandle> {
     const { backendId, agentSessionId } = task;
+    if (agentSessionId !== undefined) assertSessionId(agentSessionId, backendId);
     this.checkCodexDeletion(backendId, agentSessionId);
     const key = terminalKey(task.id, "agent");
     const current = this.sessions.get(key);
@@ -2066,7 +2091,7 @@ class TerminalManager {
     const nativeWorkspace = task.workspaceKind === "native";
     const guardedCommand = terminalWorktreeCommand(command, cwd, channel === "project-shell" ? "session worktree" : "isolated worktree", nativeWorkspace);
     // Native launches supply the entire environment, including intentional removals.
-    let env = nativeArgs ? { ...extraEnv } : { ...process.env, ...extraEnv };
+    let env = nativeArgs ? childEnvironment(extraEnv) : childEnvironment(process.env, extraEnv);
     delete env.GEMINI_CLI_IDE_WORKSPACE_PATH;
     delete env.NO_COLOR;
     const nativeAgent = nativeWorkspace && channel === "agent" && ["codex", "claude", "opencode"].includes(task.backendId);
@@ -2497,7 +2522,7 @@ function shellQuote(value: string): string {
 
 async function checkCommand(name: string, args: string[]): Promise<{ name: string; ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(name, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(name, args, { env: childEnvironment(), stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
@@ -2508,10 +2533,10 @@ async function checkCommand(name: string, args: string[]): Promise<{ name: strin
       output += chunk;
     });
     child.on("error", (error) => {
-      resolve({ name, ok: false, output: error.message });
+      resolve({ name, ok: false, output: redactSensitiveText(error.message) });
     });
     child.on("close", (exitCode) => {
-      resolve({ name, ok: exitCode === 0, output: output.trim() });
+      resolve({ name, ok: exitCode === 0, output: redactSensitiveText(output.trim()) });
     });
   });
 }

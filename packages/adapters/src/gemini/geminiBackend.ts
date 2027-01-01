@@ -1,29 +1,7 @@
+import { commandResult } from "../commandResult.js";
 import { spawn, type ChildProcess } from "node:child_process";
-import type { AgentBackend } from "@agent-workbench/core";
+import { childEnvironment, type AgentBackend } from "@agent-workbench/core";
 import type { AgentEvent, BackendStatus } from "@agent-workbench/protocol";
-
-async function commandResult(command: string, args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("error", (error) => {
-      resolve({ exitCode: 1, stdout, stderr: error.message });
-    });
-    child.on("close", (exitCode) => {
-      resolve({ exitCode: exitCode ?? 1, stdout, stderr });
-    });
-  });
-}
 
 export class GeminiBackend implements AgentBackend {
   readonly id = "gemini";
@@ -101,7 +79,7 @@ export class GeminiBackend implements AgentBackend {
 
     const child = spawn(this.command, args, {
       cwd: input.worktreePath,
-      env: process.env,
+      env: childEnvironment(),
       stdio: ["ignore", "pipe", "pipe"],
     });
     this.processes.set(input.task.id, child);

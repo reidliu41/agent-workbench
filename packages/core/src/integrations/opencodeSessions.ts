@@ -1,3 +1,5 @@
+import { OPENCODE_SESSION_ID } from "../security/sessionId.js";
+import { childEnvironment } from "../security/process.js";
 import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -8,7 +10,7 @@ import { promisify } from "node:util";
 import type { SessionQuestion } from "@agent-workbench/protocol";
 import { cleanQuestionText } from "@agent-workbench/protocol";
 
-export const OPENCODE_SESSION_ID = /^ses_[a-zA-Z0-9]{1,128}$/;
+export { OPENCODE_SESSION_ID } from "../security/sessionId.js";
 export interface OpenCodeSession {
   id: string; cwd: string; displayName: string; startTime: string; lastUpdated: string;
   firstUserMessage: string; messageCount: number;
@@ -122,7 +124,7 @@ export async function deleteOpenCodeSession(id: string): Promise<string[]> {
     ? (db.prepare(`WITH RECURSIVE descendants(id) AS (SELECT id FROM ${table} WHERE id=? UNION SELECT child.id FROM ${table} child JOIN descendants parent ON child.parent_id=parent.id) SELECT id FROM descendants`).all(id) as { id: string }[]).map((row) => row.id)
     : findOpenCodeSession(id) ? [id] : []);
   if (!ids.length) throw new Error("OpenCode session not found. Refresh the session list.");
-  try { await promisify(execFile)(process.env.OPENCODE_CLI_COMMAND ?? "opencode", ["session", "delete", id], { timeout: 15000, maxBuffer: 131072 }); }
+  try { await promisify(execFile)(process.env.OPENCODE_CLI_COMMAND ?? "opencode", ["session", "delete", id], { env: childEnvironment(), timeout: 15000, maxBuffer: 131072 }); }
   catch { throw new Error("OpenCode could not delete this session. Check the native CLI and try again."); }
   if (ids.some((value) => findOpenCodeSession(value))) throw new Error("OpenCode did not confirm deletion. Refresh the session list.");
   catalogs.delete(openCodeDatabasePath());

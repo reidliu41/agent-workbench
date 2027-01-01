@@ -5,7 +5,7 @@ import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Argument, Command, Option } from "commander";
-import { defaultStorePath } from "@agent-workbench/core";
+import { childEnvironment, redactSensitiveText, defaultStorePath } from "@agent-workbench/core";
 import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
 import { WorkbenchService, servicePort, takeMixProxy, type ServiceOptions, type ServiceStatus } from "./service.js";
 import { completionScript, shells } from "./completion.js";
@@ -146,7 +146,7 @@ program.command("completion")
   .action((shell: typeof shells[number]) => console.log(completionScript(program, shell)));
 
 if (!new URL(import.meta.url).searchParams.has("aw-gateway")) program.parseAsync(process.argv).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : "The Workbench command failed.");
+  console.error(error instanceof Error ? redactSensitiveText(error.message) : "The Workbench command failed.");
   process.exitCode = 1;
 });
 
@@ -188,7 +188,7 @@ function packageVersion(): string {
 
 async function checkCommand(name: string, args: string[]): Promise<{ name: string; ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(name, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(name, args, { env: childEnvironment(), stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
@@ -199,10 +199,10 @@ async function checkCommand(name: string, args: string[]): Promise<{ name: strin
       output += chunk;
     });
     child.on("error", (error) => {
-      resolve({ name, ok: false, output: error.message });
+      resolve({ name, ok: false, output: redactSensitiveText(error.message) });
     });
     child.on("close", (exitCode) => {
-      resolve({ name, ok: exitCode === 0, output: output.trim() });
+      resolve({ name, ok: exitCode === 0, output: redactSensitiveText(output.trim()) });
     });
   });
 }
