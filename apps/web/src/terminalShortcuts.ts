@@ -9,7 +9,8 @@ export function agentCommands(backend: string): readonly AgentCommand[] {
 }
 
 const historyBanner = /^\s*(?:New(?: activity)? · )?↓ (?:Back to (?:bottom|latest)|Bottom)(?: · esc)?\s*$/i;
-const historyFooter = /(?:^|·)\s*(?:enter\/)?esc latest\b/i;
+// The compact footer can prefix the navigation key with a sentence instead of a middle dot.
+const historyFooter = /(?:^|·)\s*(?:Earlier messages available\.\s+)?(?:enter\/)?esc latest\b/i;
 const dialogWarning = /esc(?:ape)? (?:to )?cancel|Would you like to run|Do you want to proceed\?/i;
 const rule = /^─{3,}\s*$/;
 

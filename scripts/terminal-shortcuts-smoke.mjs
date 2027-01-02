@@ -112,6 +112,28 @@ try {
   assert.equal(await toHistory, undefined);
   assert.equal(menu, undefined);
   assert.deepEqual(sent.splice(0), ["/status", "\r", "\x1b"]);
+  // On phones the history hint can change when the wrapped slash menu opens.
+  const earlier = at(16) + "  Earlier messages available. esc latest";
+  const wrapped = at(4) + "› /status      show current session" +
+    at(5) + "               configuration and token" + at(6) + "               usage" +
+    at(7) + "  /statusline  configure which items appear" + at(8) + "               in the status line";
+  const echo = at(10) + "› /status";
+  const mobileStatus = controller.run("/status");
+  await frame(earlier + at(7) + "› /statusline  configure" + echo);
+  assert.deepEqual(sent, ["/status"], "never confirm the similarly named command");
+  await frame(earlier + wrapped + echo);
+  assert.deepEqual(sent, ["/status", "\r"], "confirm the exact wrapped suggestion with the mobile history footer");
+  await frame(status);
+  assert.equal(await mobileStatus, undefined);
+  const closeMobileStatus = controller.run("/status");
+  await frame(earlier + prompt);
+  assert.equal(await closeMobileStatus, undefined);
+  assert.deepEqual(sent.splice(0), ["/status", "\r", "\x1b"]);
+  assert.ok(matchesComposer(terminal, "codex", "", "/status"));
+  await frame(earlier + wrapped + at(10) + "› /status extra" + at(10, 10));
+  assert.ok(!matchesComposer(terminal, "codex", "/status"), "never submit extra draft text");
+  await frame(at(16) + "  unknown prompt. esc latest" + wrapped + echo);
+  assert.ok(!matchesComposer(terminal, "codex", "/status"), "only accept a known history hint");
   await frame(history + at(16) + "  Find · ctrl+p older · ctrl+n newer · esc latest" + prompt);
   const fromFind = controller.run("/status");
   assert.deepEqual(sent, ["\x1b[1;5F"], "exit accepted Find results before requesting suggestions");
