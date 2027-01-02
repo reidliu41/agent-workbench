@@ -18,7 +18,7 @@ const button = (p, name) => p.getByRole("button", { name, exact: true });
 const preview = process.env.AW_BOARD_PREVIEW;
 const shot = (p, name) => preview && p.screenshot({ path: preview + "-" + name + ".png" });
 const browser = await chromium.launch({ executablePath: process.env.AGENT_WORKBENCH_CHROME_PATH });
-const page = await browser.newPage({ viewport: { width: 1510, height: 870 } });
+const page = await browser.newPage({ viewport: { width: 1510, height: 870 }, timezoneId: "America/Los_Angeles" });
 const errors = [], requests = [];
 page.on("pageerror", e => errors.push(e.message));
 page.on("request", r => requests.push(r.url()));
@@ -68,7 +68,13 @@ try {
   await page.locator('[data-column="4"]').waitFor();
   await move(page.locator('[data-column="4"] > header'), page.locator('[data-column="3"] > header'));
   await page.locator('[data-column="4"]:nth-child(3)').waitFor();
+  await page.clock.setFixedTime(new Date("2027-01-02T07:55:00Z"));
+  await page.getByTitle("Add note to Doing", { exact: true }).click();
+  assert.equal(await dialog.getByLabel("Due date").inputValue(), "2027-01-01");
+  await button(dialog, "Close").click();
+  await page.clock.setFixedTime(new Date("2027-01-02T08:01:00Z"));
   await button(board, "+ Note").click();
+  assert.equal(await dialog.getByLabel("Due date").inputValue(), "2027-01-02");
   await dialog.getByLabel("Title", { exact: true }).fill("Plan a weekend hike");
   await choose(page, "Priority", "High");
   await dialog.getByLabel("Due date").fill("2027-01-09");
@@ -155,6 +161,7 @@ try {
   assert.equal(await board.locator(".nb-card").count(), 1);
   await card.click();
   await button(dialog, "Edit note").click();
+  assert.equal(await dialog.getByLabel("Due date").inputValue(), "2027-01-09");
   await choose(page, "Column", "Waiting");
   await button(dialog, "Save").click();
   await card.getByText("Waiting", { exact: true }).waitFor();
@@ -213,7 +220,7 @@ try {
   await page.locator('[data-column="4"] [data-card="1"]').waitFor();
   assert.equal((await read("/1")).comments[0].text, "Picked the lakeside trail.");
 
-  const phone = await browser.newPage({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+  const phone = await browser.newPage({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, timezoneId: "Asia/Shanghai" });
   phone.setDefaultTimeout(6000);
   phone.on("pageerror", e => errors.push(e.message));
   await phone.goto(base + "/mobile/?token=" + token);
@@ -235,18 +242,28 @@ try {
   await phone.locator(".nb-track").evaluate(element => { element.scrollLeft = 0; });
   await phone.locator('[data-card="3"]').tap();
   await button(phone, "Edit note").tap();
+  assert.equal(await phone.getByLabel("Due date").inputValue(), "");
   await choose(phone, "Column", "Done");
   await button(phone, "Save").tap();
   await phone.locator('[data-card="3"]').getByText("Done").waitFor();
+  // The moved card renders before the board scrolls to its new column.
+  await phone.waitForFunction(() => {
+    const rect = document.querySelector('[data-card="3"] .nb-inline')?.getBoundingClientRect();
+    return rect && rect.left >= 0 && rect.right <= innerWidth;
+  });
+  assert(await phone.locator('[data-card="3"] .nb-inline').evaluate(d => d.scrollWidth <= d.clientWidth));
   await shot(phone, "phone-detail");
-  assert(await phone.locator(".nb-inline").evaluate(d => d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= innerWidth));
   await button(phone, "Delete note").tap();
   await button(phone, "Delete").tap();
   await phone.locator(".nb-inline").waitFor({ state: "detached" });
   assert.equal((await read()).cards.length, 4);
+  await phone.clock.setFixedTime(new Date("2027-01-02T16:05:00Z"));
   await button(phone, "+ Note").tap();
   const phoneDialog = phone.getByRole("dialog");
+  assert.equal(await phoneDialog.getByLabel("Due date").inputValue(), "2027-01-03");
+  await phoneDialog.getByLabel("Due date").fill("");
   await phoneDialog.getByLabel("Title", { exact: true }).fill("Keep this draft");
+  assert.equal(await phoneDialog.getByLabel("Due date").inputValue(), "");
   await button(phoneDialog, "Close").tap();
   await button(phoneDialog, "Cancel").tap();
   assert.equal(await phoneDialog.getByLabel("Title", { exact: true }).inputValue(), "Keep this draft");

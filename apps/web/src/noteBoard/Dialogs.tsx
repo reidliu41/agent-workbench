@@ -154,11 +154,11 @@ function draftOf({ title, body, columnId, priority, due, checklist, links }: Not
   return { title, body, columnId, priority, due, checklist, links };
 }
 
-export function NoteDialog({ initial, columnId, columns, save, close, error, busy, inlineHeader, onDirty, ...source }:
-    Controls & SessionSource & { initial?: BoardNote; columnId: number; inlineHeader?: InlineHeader; onDirty?(id: number, dirty: boolean): void }) {
+export function NoteDialog({ initial, columnId, defaultDue = "", columns, save, close, error, busy, inlineHeader, onDirty, ...source }:
+    Controls & SessionSource & { initial?: BoardNote; columnId: number; defaultDue?: string; inlineHeader?: InlineHeader; onDirty?(id: number, dirty: boolean): void }) {
   const saved = initial;
   const [draft, setDraft] = useState<NoteDraft>(() => initial ? draftOf(initial) :
-    { title: "", body: "", columnId, priority: "None", due: "", checklist: [], links: [] });
+    { title: "", body: "", columnId, priority: "None", due: defaultDue, checklist: [], links: [] });
   const [editing, setEditing] = useState(!initial);
   const [preview, setPreview] = useState(false);
   const [addingLink, setAddingLink] = useState(false);

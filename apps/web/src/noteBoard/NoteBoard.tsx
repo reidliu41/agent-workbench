@@ -275,7 +275,7 @@ export default function NoteBoard({ api, activeSession, onOpen, backendId, catal
     </div>
     {panel?.kind === "column" && <ColumnDialog {...dialog} stacked={stacked} column={panel.column}
       canDelete={columns.length > 1 && !board?.cards.some(n => n.columnId === panel.column?.id)} />}
-    {panel?.kind === "note" && <NoteDialog {...dialog} {...source} columnId={panel.columnId} />}
+    {panel?.kind === "note" && <NoteDialog {...dialog} {...source} columnId={panel.columnId} defaultDue={today} />}
   </section>
     {activeSession && <Divider session="notes" />}
   </>;
