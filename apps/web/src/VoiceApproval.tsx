@@ -21,6 +21,7 @@ type AlertMode = Exclude<ApprovalMode, "off">;
 const modes = ["popup", "voice"] as const;
 const labels = { popup: "Popup only", voice: "Voice Approval" };
 export type ApprovalPlan = AutoYes | "once" | "remember";
+export type ApprovalWarning = string | { message: string; durationMs: number };
 export interface ApprovalTicket {
   prompt: VoicePrompt;
   choose: (choice?: ApprovalChoice) => void;
@@ -77,7 +78,7 @@ export function VoiceProvider({ token, sessions, children, openSessionTab }: {
       ? new Map([...previous].filter(([id]) => approvalMode(next, id) !== "off")) : previous);
     setPrefs(next);
   }, []);
-  const [issue, setIssue] = useState("");
+  const [issue, setIssue] = useState<ApprovalWarning>("");
   const [busy, setBusy] = useState(false);
   const revision = useRef(0);
 
@@ -131,7 +132,7 @@ export function VoiceProvider({ token, sessions, children, openSessionTab }: {
 
   useEffect(() => {
     if (!issue) return;
-    const timer = setTimeout(() => setIssue(""), 9000);
+    const timer = setTimeout(() => setIssue(""), typeof issue === "string" ? 9_000 : issue.durationMs);
     return () => clearTimeout(timer);
   }, [issue]);
 
@@ -148,7 +149,7 @@ export function VoiceProvider({ token, sessions, children, openSessionTab }: {
         openSessionTab={openSessionTab} automatic={automatic} setAutomatic={setAutomatic} />
     </React.Suspense>}
     {(issue || busy) && <div role="status" className="voice-toast">
-      {issue || "Checking local English speech and microphone access…"}
+      <span>{(typeof issue === "string" ? issue : issue.message) || "Checking local English speech and microphone access…"}</span>
       <button type="button" className="secondary compact-button" onClick={() => { revision.current++; setBusy(false); setIssue(""); }}>{busy ? "Cancel" : "Dismiss"}</button>
     </div>}
   </Voice.Provider>;

@@ -25,6 +25,8 @@
   box-shadow: 0 12px 42px #0008; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
 }
 .voice-toast { bottom: auto; top: max(16px, env(safe-area-inset-top)); color: #ffe0ac; }
+.voice-toast > span { min-width: 0; }
+.voice-toast > button { flex: none; white-space: nowrap; }
 .voice-popup {
   --summary-height: 24px;
   --choice-height: 28px;

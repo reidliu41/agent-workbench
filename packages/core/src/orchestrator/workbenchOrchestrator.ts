@@ -6,7 +6,7 @@ import { constants, type ReadStream } from "node:fs";
 import { access, appendFile, mkdir, open, readFile, readdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import { defaultMixSettings, populateSessionBoard } from "@agent-workbench/protocol";
+import { defaultMixSettings, MAX_SESSION_IMAGE_UPLOAD_BYTES, populateSessionBoard, SESSION_IMAGE_TYPES } from "@agent-workbench/protocol";
 import type {
   AgentContextStatus,
   AgentEvent,
@@ -5434,11 +5434,9 @@ function nextSessionBranchName(_task: Task, branches: SessionBranch[]): string {
   return candidate;
 }
 
-const MAX_SESSION_IMAGE_UPLOAD_BYTES = 12 * 1024 * 1024;
-
 function normalizeUploadImageMimeType(value: string): string {
   const mimeType = value.trim().toLowerCase();
-  if (["image/png", "image/jpeg", "image/webp", "image/gif", "image/heic", "image/heif"].includes(mimeType)) {
+  if (SESSION_IMAGE_TYPES.includes(mimeType)) {
     return mimeType;
   }
   throw new Error(`Unsupported image type: ${value || "unknown"}`);

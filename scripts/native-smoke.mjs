@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFile, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -34,12 +35,13 @@ await new Promise((resolve) => portServer.listen(0, "127.0.0.1", resolve));
 const port = portServer.address().port;
 await new Promise((resolve) => portServer.close(resolve));
 const base = `http://127.0.0.1:${port}`;
-const token = "native-smoke-token";
+const token = randomUUID();
 const skillHome = join(root, "skills-home");
 await mkdir(skillHome);
 const server = spawn("npm", ["run", "serve", "--", "--host", "127.0.0.1", "--port", String(port)], {
   cwd: repository, detached: true,
-  env: { ...process.env, AGENT_WORKBENCH_MIX_https_proxy: "http://proxy.invalid:1234", CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, "claude-home"), CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_SKILLS_HOME: skillHome, AGENT_WORKBENCH_TEST_CODEX_STATE: statePath, AGENT_WORKBENCH_STORE_PATH: storePath, AGENT_WORKBENCH_TOKEN: token },
+  // Session image uploads are stored relative to HOME, independently of the test store.
+  env: { ...process.env, HOME: root, AGENT_WORKBENCH_MIX_https_proxy: "http://proxy.invalid:1234", CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, "claude-home"), CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_SKILLS_HOME: skillHome, AGENT_WORKBENCH_TEST_CODEX_STATE: statePath, AGENT_WORKBENCH_STORE_PATH: storePath, AGENT_WORKBENCH_TOKEN: token },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let logs = "";
@@ -90,7 +92,7 @@ try {
   await waitFor(async () => { try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; } }, `server startup ${logs}`);
   const listed = await request("/api/native-sessions?backendId=codex");
   const homeFolders = await request("/api/filesystem/directories");
-  assert.equal(homeFolders.path, homedir(), "new-session browsing must start in Home when no path is supplied");
+  assert.equal(homeFolders.path, root, "new-session browsing must start in Home when no path is supplied");
   assert.ok(Array.isArray(homeFolders.entries));
   const missing = join(root, "missing", "new project");
   const open = "/api/native-sessions/open";

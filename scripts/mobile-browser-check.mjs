@@ -1,6 +1,7 @@
 // Run through native-smoke.mjs with isolated CLI fixtures, project and store.
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 const { default: puppeteer } = await import(process.env.AGENT_WORKBENCH_PUPPETEER_MODULE || "puppeteer-core");
 const { base, token, project } = JSON.parse(process.argv[2]);
 const session = "00000000-0000-4000-8000-000000000004";
@@ -42,6 +43,94 @@ const row = '[data-session-id="' + session + '"] .native-session-row-open';
 const shot = async name => {
   if (process.env.AW_MOBILE_SCREENSHOTS) await phone.screenshot({ path: join(process.env.AW_MOBILE_SCREENSHOTS, "aw-phone-" + name + ".png") });
 };
+async function checkImages() {
+  const button = ".native-session-output .mobile-attach";
+  const paths = [join(project, "screen.png"), join(project, "photo.jpg")];
+  await phone.screenshot({ path: paths[0] });
+  await phone.screenshot({ path: paths[1], type: "jpeg" });
+  const uploads = [];
+  function uploaded(response) {
+    if (response.url().endsWith("/uploads/images")) uploads.push(response.json());
+  }
+  phone.on("response", uploaded);
+  async function choose(files, camera = false) {
+    if (camera) await phone.tap(".mobile-tools");
+    const [picker] = await Promise.all([phone.waitForFileChooser(),
+      phone.tap(camera ? ".mobile-photo" : button)]);
+    assert.equal(picker.isMultiple(), !camera);
+    await picker.accept(files);
+  }
+  keys.length = 0;
+  const empty = join(project, "empty.png");
+  await writeFile(empty, "");
+  await phone.$eval('input[type="file"][multiple][accept="image/*"]', input => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(12 * 1024 * 1024 + 1)], "large.png", { type: "image/png" }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await visible(phone, ".mobile-attach-notice [role=alert]");
+  assert.match(await phone.$eval(".mobile-attach-notice", el => el.textContent), /12 MB/);
+  await phone.tap('[aria-label="Dismiss upload error"]');
+  await choose([paths[0], empty]);
+  await visible(phone, ".mobile-attach-notice [role=alert]");
+  assert.equal(uploads.length, 0, "validate the entire selection before uploading");
+  await phone.tap('[aria-label="Dismiss upload error"]');
+  await choose(paths);
+  await waitForKeys(1);
+  await choose([paths[1]], true);
+  await waitForKeys(2);
+  await choose(paths);
+  await waitForKeys(3);
+  phone.off("response", uploaded);
+  const files = await Promise.all(uploads);
+  assert.equal(files.length, 5, "the same screenshot can be selected again");
+  const expected = [...paths, paths[1], ...paths];
+  for (const [i, file] of files.entries()) {
+    assert(file.path.startsWith(join(dirname(project), ".agent-workbench", "uploads") + sep));
+    assert.deepEqual(await readFile(file.path), await readFile(expected[i]));
+  }
+  const refs = files.map(file => file.reference);
+  assert.deepEqual(keys.map(([type, data]) => [type, data.replace(/^\x1b\[200~|\x1b\[201~$/g, "")]), [
+    ["terminal.input", refs[0] + " " + refs[1] + " "],
+    ["terminal.input", refs[2] + " "],
+    ["terminal.input", refs[3] + " " + refs[4] + " "],
+  ], "insert references in order, without Enter");
+
+  // Fail the second image, then hold the retries until cancellation or a session switch.
+  await phone.evaluate(() => {
+    const fetch = window.fetch;
+    let attempt = 0;
+    window.fetch = (url, options) => {
+      if (!String(url).endsWith("/uploads/images")) return fetch(url, options);
+      if (++attempt === 1) return fetch(url, options);
+      if (attempt === 2) return Promise.resolve(Response.json({ message: "Upload interrupted" }, { status: 503 }));
+      window.pendingUpload = options.signal;
+      return new Promise(resolve => { window.finishUpload = () => resolve(Response.json({ reference: "@/late.png" })); });
+    };
+  });
+  keys.length = 0;
+  await choose(paths);
+  await visible(phone, ".mobile-attach-notice [role=alert]");
+  assert.deepEqual(keys, [], "a failed batch must not insert partial references");
+  for (const action of ['[aria-label="Cancel upload"]', ".mobile-back button"]) {
+    await choose(paths);
+    await phone.waitForFunction(() => window.pendingUpload && !window.pendingUpload.aborted);
+    await fits(".mobile-attach-notice");
+    await phone.tap(action);
+    await phone.waitForFunction(() => window.pendingUpload.aborted);
+    if (action === ".mobile-back button") {
+      const next = '[data-session-id="00000000-0000-4000-8000-000000000005"] .native-session-row-open';
+      await visible(phone, next);
+      await phone.tap(next);
+      await visible(phone, running);
+    }
+    await phone.evaluate(() => window.finishUpload());
+  }
+  await phone.tap(".mobile-back button");
+  await visible(phone, row);
+  assert.deepEqual(keys, [], "a late upload must not type in a terminal");
+}
 async function fits(selector) {
   await visible(phone, selector);
   const [width, left, right, bottom, height] = await phone.$eval(selector, element => {
@@ -559,6 +648,7 @@ try {
   await visible(phone, ".native-project-terminal .terminal-mirror");
   await checkScrollbar(".native-project-terminal .terminal-mirror");
   await fits(".native-project-terminal .mobile-terminal-keys");
+  assert.equal(await phone.$(".native-project-terminal .mobile-attach"), null);
   keys.length = 0;
   await phone.tap('.native-project-terminal [aria-label="ArrowLeft"]');
   await waitForKeys(1);
@@ -582,6 +672,10 @@ try {
     assert.deepEqual(buttons.map(([label]) => label), ["Agent CLI", "Status", "Model", "Shell", "Tools ▾"]);
     assert.equal(new Set(buttons.map(([, top]) => top)).size, 1);
     await fits(".mobile-tools");
+    const bar = await phone.$$eval(".native-session-output .mobile-terminal-keys > button", els =>
+      els.map(el => [el.offsetTop, el.offsetWidth]));
+    assert.equal(bar.length, 7);
+    assert(bar.every(([top, width]) => top === bar[0][0] && width >= 32));
   }
   keys.length = 0;
   await phone.tap(".agent-shortcuts .view-trigger");
@@ -709,7 +803,8 @@ try {
   assert.deepEqual(other.sizes.at(-1), original);
   await phone.waitForFunction(() => document.visibilityState === "visible" && document.hasFocus());
   await phone.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await phone.tap(".mobile-back button");
+  step = "mobile image picker, camera, batch upload and cancellation";
+  await checkImages();
   await visible(phone, row);
   await other.page.bringToFront();
   await other.page.reload();

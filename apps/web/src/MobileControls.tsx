@@ -1,5 +1,5 @@
 import { apiFetch } from "./gatewayAuth";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { mobileTokenKey } from "./mobile";
 import type { WorkspaceView } from "./useWorkspaceNavigation";
 
@@ -7,12 +7,72 @@ const terminalKeys = [
   ["Escape", "Esc"], ["ArrowLeft", "←"], ["ArrowUp", "↑"], ["ArrowDown", "↓"], ["ArrowRight", "→"], ["Enter", "Enter"],
 ] as const;
 export type MobileTerminalKey = typeof terminalKeys[number][0];
+export type AttachImages = (images: File[], signal: AbortSignal, progress: (current: number) => void) => Promise<void>;
 
-export function MobileTerminalKeys({ disabled, send }: { disabled: boolean; send: (key: MobileTerminalKey) => void }) {
-  return <div className="mobile-terminal-keys" role="group" aria-label="Terminal keys">
+export function MobileTerminalKeys({ disabled, send, attach, camera }: {
+  disabled: boolean; send: (key: MobileTerminalKey) => void; attach?: AttachImages; camera?: React.Ref<HTMLInputElement>;
+}) {
+  return <div className="mobile-terminal-keys" data-images={!!attach} role="group" aria-label="Terminal keys">
+    {attach && <MobileImageButton disabled={disabled} attach={attach} camera={camera} />}
     {terminalKeys.map(([key, label]) => <button key={key} type="button" aria-label={key} disabled={disabled}
       className="secondary" onMouseDown={event => event.preventDefault()} onClick={() => send(key)}>{label}</button>)}
   </div>;
+}
+
+function MobileImageButton({ disabled, attach, camera }: { disabled: boolean; attach: AttachImages; camera?: React.Ref<HTMLInputElement> }) {
+  const picker = useRef<HTMLInputElement>(null);
+  const request = useRef<AbortController>(undefined);
+  const [progress, setProgress] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (disabled) {
+      setProgress("");
+      setError("");
+    }
+    return () => {
+      request.current?.abort();
+      request.current = undefined;
+    };
+  }, [disabled]);
+
+  async function select(input: HTMLInputElement) {
+    const images = Array.from(input.files ?? []);
+    input.value = ""; // Allow selecting the same screenshot again.
+    if (!images.length || disabled || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setError("");
+    try {
+      await attach(images, controller.signal, n => setProgress(`Uploading image ${n} of ${images.length}…`));
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Could not attach images.");
+    } finally {
+      if (request.current === controller) {
+        request.current = undefined;
+        if (!controller.signal.aborted) setProgress("");
+      }
+    }
+  }
+
+  return <>
+    <input hidden ref={picker} type="file" accept="image/*" multiple onChange={e => void select(e.currentTarget)} />
+    <input hidden ref={camera} type="file" accept="image/*" capture="environment" disabled={disabled || !!progress}
+      onChange={e => void select(e.currentTarget)} />
+    <button className="secondary mobile-attach" type="button" aria-label="Attach images" disabled={disabled || !!progress}
+      onMouseDown={event => event.preventDefault()} onClick={() => picker.current?.click()}>
+      <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="3" />
+        <circle cx="8.5" cy="9" r="1.5" />
+        <path d="m3.5 17 4-4 3 3 5-6 5.5 6" />
+      </svg>
+    </button>
+    {(progress || error) && <div className="mobile-attach-notice">
+      <span role={error ? "alert" : "status"}>{error || progress}</span>
+      <button type="button" className="secondary" aria-label={error ? "Dismiss upload error" : "Cancel upload"}
+        onClick={() => { request.current?.abort(); request.current = undefined; setProgress(""); setError(""); }}>×</button>
+    </div>}
+  </>;
 }
 
 const session = ["session", "Sessions", "M4 4h16v12H9l-5 4z M8 8h8 M8 12h5"] as const;

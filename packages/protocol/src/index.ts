@@ -661,6 +661,9 @@ export interface CreateSessionDirectoryRequest {
   path: string;
 }
 
+export const MAX_SESSION_IMAGE_UPLOAD_BYTES = 12 * 1024 * 1024;
+export const SESSION_IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/heic", "image/heif"];
+
 export interface UploadSessionImageRequest {
   contentBase64: string;
   fileName?: string;

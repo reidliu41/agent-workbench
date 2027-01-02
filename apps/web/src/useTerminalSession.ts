@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal, type ILinkHandler, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { mobile } from "./mobile";
-import type { MobileTerminalKey } from "./MobileControls";
-import { PROMPT_CONTROL_PATTERN, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
+import type { AttachImages, MobileTerminalKey } from "./MobileControls";
+import { MAX_SESSION_IMAGE_UPLOAD_BYTES, PROMPT_CONTROL_PATTERN, SESSION_IMAGE_TYPES, TERMINAL_SCROLLBACK, TERMINAL_THEME } from "@agent-workbench/protocol";
 import type { ShellLayout, ServerMessage, SessionQuestion, Task, UploadSessionImageResponse } from "@agent-workbench/protocol";
 import { locateTerminalQuestions, readSessionQuestions, type TerminalQuestionEntry } from "./terminalQuestions";
 import { invalidateNativeQuestionNavigation, isPassiveTerminalInput, jumpToNativeQuestion, nativeFindEditing, nativeTranscriptReading } from "./nativeTranscriptNavigation";
@@ -27,6 +27,7 @@ export type CheckNotice = { id: string; action: "requested" | "check" };
 interface TerminalConnection {
   runCommand: (command: MenuAction) => Promise<string | undefined>;
   sendKey: (key: MobileTerminalKey) => void;
+  attachImages: AttachImages;
   reconnect: () => void;
   clear: () => void;
   stop: () => void;
@@ -554,6 +555,26 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       });
     }
 
+    async function uploadImage(image: File, signal?: AbortSignal): Promise<string> {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+        reader.onerror = () => reject(new Error("Could not read the selected image."));
+        reader.readAsDataURL(image);
+      });
+      signal?.throwIfAborted();
+      const response = await apiFetch(token, `/api/sessions/${encodeURIComponent(task.id)}/uploads/images`, {
+        method: "POST", headers: { "content-type": "application/json" }, signal,
+        body: JSON.stringify({ contentBase64, fileName: image.name, mimeType: image.type }),
+      });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null);
+        throw new Error(failure?.message || "Image upload failed. Try again.");
+      }
+      const upload = await response.json() as UploadSessionImageResponse;
+      return upload.reference;
+    }
+
     async function pasteImage(event: ClipboardEvent): Promise<void> {
       if (channel !== "terminal") return;
       const image = [...(event.clipboardData?.items ?? [])].find((item) => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile();
@@ -561,19 +582,8 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       event.preventDefault();
       event.stopImmediatePropagation();
       try {
-        const contentBase64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-          reader.onerror = reject;
-          reader.readAsDataURL(image);
-        });
-        const response = await apiFetch(token, `/api/sessions/${task.id}/uploads/images`, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ contentBase64, fileName: image.name, mimeType: image.type }),
-        });
-        if (!response.ok) throw new Error(await response.text());
-        const upload = await response.json() as UploadSessionImageResponse;
-        if (!disposed) terminal.paste(upload.reference);
+        const reference = await uploadImage(image);
+        if (!disposed) terminal.paste(reference);
       } catch (failure) {
         if (!disposed) setError(failure instanceof Error ? failure.message : String(failure));
       }
@@ -589,6 +599,31 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
       }
     }
     connectionRef.current = {
+      async attachImages(images, signal, progress) {
+        const original = socket;
+        function check() {
+          signal.throwIfAborted();
+          if (disposed || channel !== "terminal" || original !== socket || socket?.readyState !== WebSocket.OPEN || !hasViewport())
+            throw new Error("The session changed. Select your images again.");
+        }
+        for (const image of images) {
+          if (!SESSION_IMAGE_TYPES.includes(image.type)) throw new Error("Choose a PNG, JPEG, WebP, GIF, HEIC or HEIF image.");
+          if (!image.size) throw new Error("The selected image is empty.");
+          if (image.size > MAX_SESSION_IMAGE_UPLOAD_BYTES)
+            throw new Error(`Choose images up to ${MAX_SESSION_IMAGE_UPLOAD_BYTES / 1024 / 1024} MB each.`);
+        }
+        // Encode one image at a time on phones. Keep the prompt untouched until the batch is complete.
+        const references: string[] = [];
+        for (const image of images) {
+          check();
+          progress(references.length + 1);
+          references.push(await uploadImage(image, signal));
+        }
+        check();
+        const text = references.join(" ") + " ";
+        if (new RegExp(PROMPT_CONTROL_PATTERN).test(text)) throw new Error("Invalid image path.");
+        terminal.paste(text);
+      },
       async runCommand(command) {
         // Let xterm finish the current output batch before reading the live prompt.
         if (nativeCodex && (command === "/status" || command === "/model") && writes > 0) {

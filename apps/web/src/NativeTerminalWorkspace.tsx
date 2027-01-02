@@ -309,6 +309,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   const sideOpen = !!panel;
   const toggleSide = () => setPanel(panel ? undefined : "shell");
   const [toolsOpen, setToolsOpen] = useState(false);
+  const camera = useRef<HTMLInputElement>(null);
   function toggleTool(view: StudyView | "Checks" | "Review") {
     setToolsOpen(false);
     setPanel(view === tool ? undefined : view);
@@ -522,6 +523,8 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
                 active={tool === "Checks" || tool === "Review" ? tool : undefined} select={toggleTool} />
               <StudyMenu active={tool === "Checks" || tool === "Review" ? undefined : tool} select={toggleTool} />
             </>}
+            {mobile && toolsOpen && <button type="button" className="secondary compact-button mobile-photo" disabled={status !== "running"}
+              onClick={() => { camera.current?.click(); setToolsOpen(false); }}>Take photo</button>}
             <button aria-label="Toggle shell" aria-expanded={panel === "shell"} className="secondary compact-button" onClick={() => setPanel(panel === "shell" ? undefined : "shell")} type="button">Shell</button>
             {mobile && <button className="secondary mobile-tools" aria-expanded={toolsOpen} type="button" onClick={() => {
               setQuestionsOpen(false);
@@ -583,7 +586,12 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
             </>} />
           </div>
         </div>
-        {mobile && <MobileTerminalKeys disabled={status !== "running"} send={key => connectionRef.current?.sendKey(key)} />}
+        {mobile && <MobileTerminalKeys key={task.id} disabled={status !== "running"} camera={camera}
+          attach={visible && !sideOpen ? (images, signal, progress) => {
+            if (!connectionRef.current) throw new Error("Reconnect the session before attaching images.");
+            return connectionRef.current.attachImages(images, signal, progress);
+          } : undefined}
+          send={key => connectionRef.current?.sendKey(key)} />}
       </section>
       <div aria-label={`Resize ${panel ?? "shell"}`} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(maxShellWidth)}
         aria-valuenow={sideOpen ? Math.round(sideWidth) : 0} className="native-terminal-divider" role="separator" tabIndex={0}

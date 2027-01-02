@@ -6,7 +6,7 @@ import {
 } from "@agent-workbench/protocol";
 import { ApprovalButtons } from "./ApprovalControls";
 import { usePendingCodexApprovals } from "./SessionActivity";
-import type { ApprovalPlan, ApprovalTicket } from "./VoiceApproval";
+import type { ApprovalPlan, ApprovalTicket, ApprovalWarning } from "./VoiceApproval";
 import type { askOnce } from "./voiceSpeech";
 
 function VoiceCountdown({ until }: { until: number }) {
@@ -66,7 +66,7 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
   openSessionTab: (sessionId: string) => boolean;
   onTickets: (tickets?: ReadonlyMap<string, ApprovalTicket>) => void;
   onManual: (threads?: string[]) => void;
-  token: string; prefs: VoicePreferences; sessions: NativeCliSession[]; warn: (message: string) => void;
+  token: string; prefs: VoicePreferences; sessions: NativeCliSession[]; warn: (warning: ApprovalWarning) => void;
   automatic: ReadonlyMap<string, ApprovalPlan>; setAutomatic: (id: string, mode?: ApprovalPlan) => void;
 }) {
   const [current, show] = useState<{ prompt: VoicePrompt; name: string; until?: number; silent?: boolean; review?: boolean }>();
@@ -230,7 +230,10 @@ export default function VoiceListener({ onTickets, onManual, token, prefs, sessi
       onManual(undefined);
       reset();
       for (const id of latest.current.automatic.keys()) setAutomatic(id);
-      if (!document.hidden && !attempt) warn("Approval alerts disconnected. Review requests in Codex until the gateway reconnects.");
+      if (!document.hidden && !attempt) warn({
+        message: "Approval alerts disconnected. Review requests in Codex until the gateway reconnects.",
+        durationMs: 12_000,
+      });
       if (!unauthorized && !document.hidden) retry = window.setTimeout(connect, Math.min(30000, 1500 * 2 ** Math.min(5, attempt++)));
     }
     async function connect() {
