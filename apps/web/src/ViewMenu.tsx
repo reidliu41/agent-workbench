@@ -21,8 +21,8 @@ export function ViewMenu<T extends string>({ label, groupLabel, views, active, s
   </ToolbarMenu>;
 }
 
-export function ToolbarMenu({ label, groupLabel, active, align = "end", className, children }: {
-  label: string; groupLabel: string; active?: string; align?: "start" | "end"; className?: string;
+export function ToolbarMenu({ label, groupLabel, active, align = "end", className, icon, children }: {
+  label: string; groupLabel: string; active?: string; align?: "start" | "end"; className?: string; icon?: React.ReactNode;
   children: (done: () => void) => React.ReactNode;
 }) {
   const trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
@@ -83,7 +83,7 @@ export function ToolbarMenu({ label, groupLabel, active, align = "end", classNam
   }, [open, align]);
 
   return <>
-    <button ref={trigger} type="button" className="secondary compact-button view-trigger" aria-expanded={!!open}
+    <button ref={trigger} type="button" className="secondary compact-button view-trigger" aria-label={icon ? label : undefined} title={icon ? label : undefined} aria-expanded={!!open}
       aria-controls={open ? id : undefined} data-active={active}
       onPointerEnter={event => {
         if (event.pointerType !== "mouse" || event.buttons) return;
@@ -98,8 +98,8 @@ export function ToolbarMenu({ label, groupLabel, active, align = "end", classNam
         if (open === "click") close();
         else setOpen(event.detail === 0 ? "keyboard" : "click");
       }}>
-      {label}
-      <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m1.5 3.5 3.5 3 3.5-3"/></svg>
+      {icon ?? <>{label}
+      <svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m1.5 3.5 3.5 3 3.5-3"/></svg></>}
     </button>
     {/* Let the click finish before focusing a different split pane. React
         forwards portal pointer events to the pane even outside its DOM. */}

@@ -1,0 +1,81 @@
+.docs-frame { height: 100%; min-width: 0; container-type: inline-size; }
+.docs-frame[data-full=true] { position: fixed; inset: 0; z-index: 94; background: var(--aw-background); }
+.docs-frame[data-full=true] .study-docs { max-width: 1080px; margin-inline: auto; }
+dialog.modal.project-docs { padding: 0; height: min(840px,92dvh); width: min(840px,94vw); max-width: 94vw; overflow: hidden; }
+dialog.project-docs[open] { display: block; }
+.study-docs { overflow: hidden; font-size: 14px; line-height: 1.45; }
+.study-docs > header { padding: 10px; gap: 6px; }
+.study-docs > header strong { font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.study-docs .compact-button { font-size: 13px; padding: 5px 9px; min-height: 30px; }
+.study-docs .compact-button svg { display: block; }
+.doc-filters, .doc-discuss { padding: 10px; display: grid; gap: 9px; border-bottom: 1px solid var(--aw-divider); }
+.doc-filters input, .doc-name input { min-width: 0; width: 100%; font-size: 14px; padding: 8px; }
+.doc-bar, .doc-tabs, .doc-info, .doc-card span, .doc-bar label {
+  display: flex; gap: 6px; align-items: center; min-width: 0; flex-wrap: wrap;
+}
+.doc-bar { justify-content: space-between; }
+.doc-tabs { border-radius: 7px; padding: 2px; border: 1px solid var(--aw-divider); gap: 2px; }
+.doc-tabs .secondary { flex: 1; white-space: nowrap; padding: 4px 8px; border-color: transparent; background: transparent; color: var(--aw-secondary); }
+.doc-tabs .secondary:is([aria-pressed=true],:hover), .study-docs footer [aria-pressed=true] { color: var(--aw-accent); background: var(--aw-control-hover); }
+.doc-bar label, .doc-card span, .doc-info, .doc-discuss small { font-size: 12px; color: var(--aw-muted); }
+.study-docs .aw-choice { min-height: 32px; width: auto; min-width: 74px; max-width: 155px; padding: 5px 7px; font-size: 13px; height: 31px; }
+.study-docs .aw-choice span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.study-docs .doc-info .aw-choice { width: auto; min-width: 60px; gap: 4px; }
+.study-docs .doc-info .aw-choice span { display: none; }
+.study-docs .doc-info .aw-choice b { padding: 0; background: transparent; color: inherit; }
+.doc-list, .doc-index, .study-docs .doc-reading { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--aw-border) var(--aw-sidebar); scrollbar-gutter: stable; overscroll-behavior: contain; }
+.doc-list { padding: 10px; flex: 1; min-height: 0; }
+.study-docs button.doc-card {
+  display: grid; width: 100%; text-align: left; padding: 12px; gap: 6px; grid-template-columns: minmax(0,1fr);
+  background: var(--aw-card-fill); border-radius: 8px; margin-bottom: 8px; border-color: var(--aw-divider);
+}
+.study-docs button.doc-card:hover { border-color: var(--aw-border-hover); background: var(--aw-hover); }
+.doc-card strong { font-size: 15px; color: var(--aw-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.doc-card svg { width: 14px; height: 14px; color: var(--aw-accent); }
+.doc-card small, .doc-discuss small { overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.doc-card small { font-size: 13px; font-weight: 400; color: var(--aw-secondary); }
+.doc-card span, .doc-info { font-weight: 450; }
+.doc-card b, .doc-info b { color: var(--aw-mint); background: var(--aw-hover); border-radius: 4px; padding: 2px 6px; }
+.doc-progress { display: inline-flex; gap: 5px; align-items: center; margin-left: auto; font-variant-numeric: tabular-nums; }
+.doc-progress progress { height: 6px; width: 46px; accent-color: var(--aw-accent); }
+.doc-actions, .doc-name, .doc-info, .doc-nav { padding: 6px 10px; border-bottom: 1px solid var(--aw-divider); }
+.doc-name input { flex: 1; }
+.doc-info, .doc-nav { justify-content: flex-start; }
+.doc-info .aw-choice { margin-left: auto; }
+.doc-nav .compact-button { font-size: 12px; min-height: 25px; padding: 3px 7px; }
+.doc-actions .terminal-zoom-controls { align-items: center; height: auto; }
+.doc-actions .terminal-zoom-controls button { width: 24px; height: 24px; padding: 0; }
+.doc-actions .terminal-zoom-controls output { font-size: 12px; }
+.doc-index { border-bottom: 1px solid var(--aw-divider); max-height: 33%; padding: 5px; background: var(--aw-panel); }
+.doc-index button.secondary { width: 100%; text-align: left; display: block; padding: 5px; color: var(--aw-secondary); background: transparent; border: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.doc-index button.secondary:hover { background: var(--aw-hover); color: var(--aw-accent); }
+.doc-reading { padding: 16px 18px 40px; }
+.doc-reading [data-doc-heading] button { padding: 0 6px 0 0; background: transparent; color: var(--aw-mint); font-size: .9em; border: 0; }
+.doc-reading input:not(:disabled) { cursor: pointer; }
+.doc-discuss { border-top: 1px solid var(--aw-divider); grid-template-columns: minmax(0,1fr); max-height: 44%; overflow: auto; }
+.study-docs .doc-discuss textarea { flex: none; min-height: 60px; padding: 7px; border: 1px solid var(--aw-border); border-radius: 6px; }
+.doc-discuss .doc-bar { justify-content: flex-end; }
+.study-docs footer { gap: 6px; flex-wrap: wrap; }
+.study-docs footer button.danger { margin-left: auto; }
+.doc-error { color: var(--aw-warning,#ffd18a); background: var(--aw-panel); padding: 8px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.modal.doc-title-dialog { width: min(480px, calc(100vw - 24px)); color: var(--aw-text); }
+.doc-title-dialog .modal-body { grid-template-columns: minmax(0,1fr); gap: 4px; }
+.doc-title-dialog small { color: var(--aw-mint); }
+.doc-title-dialog p { margin: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.doc-title-dialog .modal-body p { color: var(--aw-secondary); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.doc-title-dialog footer { flex-wrap: wrap; }
+@media (max-width: 440px) {
+  .modal.doc-title-dialog { padding: 14px; gap: 12px; }
+  .modal.doc-title-dialog footer { gap: 6px; }
+  .doc-title-dialog .compact-button { flex: 1 0 auto; padding: 7px; font-size: 12px; }
+}
+.docs-empty { display: grid; justify-items: center; text-align: center; color: var(--aw-mint); padding: 16% 12px; gap: 12px; }
+.docs-empty strong { color: var(--aw-text); font-size: 17px; }
+.docs-empty p { margin: 0; max-width: 36ch; color: var(--aw-secondary); }
+@container (max-width: 390px) {
+  .study-docs .compact-button { padding-inline: 6px; font-size: 12px; }
+  .doc-actions .terminal-zoom-controls button { width: 20px; }
+  .doc-info time { order: 4; flex-basis: 100%; }
+  .doc-reading { padding: 12px; }
+}
+.aw-mobile .study-docs :is(textarea,input) { font-size: 16px; }

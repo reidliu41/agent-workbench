@@ -6,7 +6,7 @@ const preferences = new Set([
   "agent-workbench.note-board-layout", "agent-workbench.sidebar-collapsed", "agent-workbench.answer-line-numbers",
   "agent-workbench.reading-guide", "agent-workbench.trail-color", "agent-workbench.trail-effect",
   "agent-workbench.trail-fade-seconds", "agent-workbench.trail-length-px",
-  "agent-workbench.favorite-folders.v1", "agent-workbench.terminal-zoom", "agent-workbench.shell-zoom", "agent-workbench.pr-zoom",
+  "agent-workbench.favorite-folders.v1", "agent-workbench.terminal-zoom", "agent-workbench.shell-zoom", "agent-workbench.pr-zoom", "agent-workbench.docs-zoom",
   "agent-workbench.terminal-zoom.mobile", "agent-workbench.shell-zoom.mobile",
   "agent-workbench.pr-state", "agent-workbench.pr-sort", "agent-workbench.pr-filter-order",
   "agent-workbench.session-summary-expanded", "agent-workbench.project-terminal-width",

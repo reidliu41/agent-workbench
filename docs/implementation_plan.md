@@ -36,6 +36,7 @@ The package check compares the dry-run file list against the public allowlist. I
 | Mix | `npm run smoke:mix` |
 | Public PR browser and session links | `node --import tsx scripts/pulls-browser-check.mjs` |
 | Side Chat, lessons and notes | `npm run smoke:side-chat`, `npm run smoke:learn`, `node --import tsx scripts/study-notes-smoke.mjs` |
+| Study Docs, CLI commands, saved replies, plan progress and versions | `npm run smoke:docs` uses temporary profiles, a local CLI fixture, a real PTY and desktop and mobile Chromium views. Run `npm run smoke:backup` for snapshot and restore coverage. |
 | Capture and backup | `npm run smoke:capture`, `npm run smoke:backup` |
 | Packaged CLI, managed restarts, HTTPS and mobile services | `npm run smoke:cli`, `npm run smoke:mobile` |
 | Earlier task execution and queue | `npm run smoke` |

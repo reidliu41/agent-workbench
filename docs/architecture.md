@@ -14,7 +14,7 @@ flowchart TB
     subgraph Host["Workbench machine"]
       Gateway["Fastify routes and WebSocket handlers"] --> HostState["Session host"]
       Gateway --> PR["Public PR reader and local cache"]
-      Gateway --> Files["Notes, Skills, Capture and Backup"]
+      Gateway --> Files["Notes, Docs, Skills, Capture and Backup"]
       HostState --> Core["Orchestrator and catalog"]
       HostState --> Term["TerminalManager and Shell layouts"]
       HostState --> Activity["Activity center"]
@@ -50,9 +50,16 @@ The table lists representative routes implemented in `apps/server/src`. The shar
 | Agent CLI and Shell | `/ws`, `/api/sessions/:id/shell/layout`, `/api/sessions/:id/shell/selection` | Stream terminal data, manage the layout and check a command's destination. |
 | Activity and approvals | `/ws?activity=1`, `/api/activity`, `/ws/voice` | Send activity metadata, update read and mute state, and handle eligible Codex decisions. |
 | Mix | `/api/mix/:id`, `/ws/mix/:id` | Read and update rooms, then follow replies. |
+| Study Docs | `/api/docs`, `/api/docs/mode`, `/api/docs/:id`, `aw docs` | Save completed text, manage revisions and read scoped previews. The CLI and gateway share a local SQLite index and immutable Markdown files. |
 | Side Chat and Study | `/ws/side-chat/:id`, `/api/sessions/:id/learn/:requestId`, `/api/sessions/:id/study-note`, `/api/sessions/:id/study-notes` | Sample a Codex thread, match a lesson reply or manage session notes. The original single-note route stays available. The collection serves short previews and loads extra files by ID. |
 | Pull requests | `/api/pr/list`, `/api/pr/detail`, `/api/pr/review-status`, `/api/pr/tags`, `/api/pr/link` | Read public PR data and maintain local tags and links. |
 | Media and export | `/api/captures`, `/api/backups/:agent` | Manage the gallery and build private archives on demand. |
+
+## Saving a session answer
+
+The web app loads the Docs reader on demand. With automatic saving off, the gateway has no Docs activity subscription. Enabling a session uses existing activity transitions. A working session followed by a completion can trigger an offer or a bounded read of the native transcript. The reader examines at most the last 4 MiB of Codex or Claude Code JSONL, starting with 64 KiB. OpenCode uses public text parts in its local v2 database. Saving does not inject commands into the terminal.
+
+The local `aw docs` commands share the same storage implementation. A short-lived filename notifies the gateway of CLI writes or an explicit open request. The gateway forwards the document ID to matching connected sessions using `docs.notice`. No document contents travel in the notification. Readers can refresh the list if a notification is missed. Explicit discussion uses the existing checked prompt path.
 
 ## Loading a pull request
 

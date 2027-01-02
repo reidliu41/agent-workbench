@@ -1,4 +1,7 @@
 import { constants, createWriteStream } from "node:fs";
+import Database from "better-sqlite3";
+import { docFolder } from "./documents.js";
+import { SESSION_UUID } from "../security/sessionId.js";
 import { lstat, open, readdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -124,6 +127,28 @@ export async function createBackup(directory: string, store: string, browser: st
     }
   }
 
+  // Follow the index snapshot, excluding unpublished or retired versions.
+  async function documentFiles(snapshot: string) {
+    const db = new Database(snapshot, { readonly: true, fileMustExist: true });
+    try {
+      db.pragma("trusted_schema = OFF");
+      const base = join(dirname(store), "docs/projects");
+      const checked = new Set<string>();
+      for (const row of db.prepare("SELECT project,file FROM docs JOIN revisions USING(id)").iterate()) {
+        const { project, file: id } = row as { project: string; file: string };
+        if (!SESSION_UUID.test(id)) throw new Error("Invalid document file");
+        const dir = docFolder(project);
+        if (!checked.has(dir)) {
+          if (!(await info(base))?.isDirectory() || !(await info(join(base, dir)))?.isDirectory()) {
+            throw new Error("Document directory unavailable");
+          }
+          checked.add(dir);
+        }
+        await file(join(base, dir, id + ".md"), "workbench/docs/projects/" + dir + "/" + id + ".md", true);
+      }
+    } finally { db.close(); }
+  }
+
   async function database(source: string, name: string, agent?: "codex" | "opencode") {
     signal.throwIfAborted();
     const stat = await info(source);
@@ -134,6 +159,7 @@ export async function createBackup(directory: string, store: string, browser: st
     const sql = await snapshotDatabase(source, snapshot, signal, agent);
     await file(snapshot, name, true, true);
     if (sql) await text(agent + "/restore.sql", sql);
+    if (name === "workbench/docs/index.sqlite") await documentFiles(snapshot);
     await unlink(snapshot);
   }
 
@@ -146,6 +172,10 @@ export async function createBackup(directory: string, store: string, browser: st
     await database(store + ".note-board.sqlite", "workbench/store.json.note-board.sqlite");
     await database(store + ".pr.sqlite", "workbench/store.json.pr.sqlite");
     await tree(join(dirname(store), "notes"), "workbench/notes", /^(codex|claude|opencode|brainstorm-mix)\/[\w-]+(?:\.md|\/(?:index\.json|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.md))$/, 2);
+    const docs = join(dirname(store), "docs");
+    if ((await info(docs))?.isDirectory() && (await info(join(docs, "index.sqlite")))?.isFile()) {
+      await database(join(docs, "index.sqlite"), "workbench/docs/index.sqlite");
+    }
     if (await folder(captures, "workbench/captures")) {
       await database(join(captures, "captures.sqlite"), "workbench/captures/captures.sqlite");
       await tree(captures, "workbench/captures", /^(codex|claude|opencode|local)\/[\w-]+\/[\da-f-]+\/((screenshot|comparison|preview)\.png|recording\.webm)$/, 3);

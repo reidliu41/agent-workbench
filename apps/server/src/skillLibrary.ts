@@ -44,7 +44,11 @@ export class NativeSkillLibrary {
   // Reuse personal profile resolution, symlink checks and atomic revision-checked saves.
   // Never adopt a same-name skill or overwrite edits, even on Repair.
   async captureSkill(backend: SkillBackendId, template: string, enabled: boolean, mode: "check" | "sync" | "install"): Promise<CaptureSkill> {
-    const task = { backendId: backend }, name = "aw-capture";
+    return this.bundledSkill("aw-capture", backend, template, enabled, mode);
+  }
+
+  async bundledSkill(name: "aw-capture" | "aw-docs", backend: SkillBackendId, template: string, enabled: boolean, mode: "check" | "sync" | "install"): Promise<CaptureSkill> {
+    const task = { backendId: backend };
     const location = (await this.locations(task))[0]!;
     const result = (state: CaptureSkill["state"]) => ({ backend, state });
     try {
@@ -149,7 +153,7 @@ export class NativeSkillLibrary {
           try { return await this.read(location, entry.name, task.backendId as SkillBackendId); } catch { skipped++; }
         }));
         skills.push(...batch.filter((entry): entry is NativeSkill => Boolean(entry) &&
-          !(entry?.name === "aw-capture" && managed(entry.content))));
+          !((entry?.name === "aw-capture" || entry?.name === "aw-docs") && managed(entry.content))));
       }
     }
     return { backendId: task.backendId as SkillBackendId, locations: locations.map(({ base: _base, parts: _parts, ...location }) => location),

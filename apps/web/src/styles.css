@@ -7191,7 +7191,28 @@ small {
   border-color: var(--aw-border-hover);
   color: var(--aw-accent);
 }
-.view-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
+.terminal-question-actions button.view-trigger {
+  background: #22302bf5; border: 1px solid var(--aw-border); color: var(--aw-text);
+  display: grid; place-items: center; height: 25px; width: 28px; padding: 0;
+}
+.terminal-question-actions button.view-trigger:is(:hover,[aria-expanded=true],[data-active]) {
+  color: var(--aw-accent); border-color: var(--aw-mint); background: var(--aw-hover);
+}
+.terminal-question-actions button.view-trigger[data-active=notice]::after {
+  content: ""; position: absolute; width: 7px; height: 7px; margin: -18px 0 0 22px;
+  border-radius: 50%; background: var(--aw-accent);
+}
+.view-menu.docs-menu { width: 206px; }
+.doc-offer {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  font-size: 13px; color: var(--aw-text); background: var(--aw-panel);
+  border-bottom: 1px solid var(--aw-divider);
+}
+.native-terminal-cli > .doc-offer {
+  position: absolute; top: 8px; left: 8px; z-index: 9;
+  border: 1px solid var(--aw-border); border-radius: 7px;
+}
+.view-trigger[aria-expanded=true]:not([aria-label="Document actions"]) svg { transform: rotate(180deg); }
 .view-menu {
   position: fixed;
   z-index: 100;

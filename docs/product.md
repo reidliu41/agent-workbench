@@ -47,6 +47,7 @@ A **Graph handoff** passes a report to another existing Codex or Claude conversa
 
 - **Side Chat** lets you ask about a passage without moving the main reading position. It requires an eligible running Codex Auto session. Copy important answers to Notes before leaving the pane.
 - **Study → Learn** pairs drawings with text and optional narration. Choose the depth, pause for a question or correct a drawing. The lesson library belongs to this browser.
+- **Study → Docs** keeps versioned plans and answers on the host. Use **Save last answer** or enable automatic saving for the current session. Select a paragraph to discuss it with the same CLI. Browse across sessions in **Projects → Docs**.
 - **Study → Notes** saves Markdown on the host. Wait for **Saved on disk** before closing.
 - **Select commands** opens an editable Shell preview after rectangle selection. Check both the command and the destination. Another viewer may be using that shell.
 - **Capture** records a local preview in a fresh browser. Review the result in the session gallery. Use sample data for evidence you plan to share.

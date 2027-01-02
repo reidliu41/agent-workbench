@@ -1,5 +1,7 @@
 export * from "./events/eventBus.js";
 export * from "./storage/captures.js";
+export * from "./storage/documents.js";
+export * from "./integrations/documentReply.js";
 export { createBackup } from "./storage/backup.js";
 export { mixProxyKeys } from "./mix/mixNetwork.js";
 export * from "./git/gitClient.js";

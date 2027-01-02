@@ -1006,10 +1006,13 @@ export interface ActivityUpdate {
   removed?: string[];
 }
 
+export * from "./documents.js";
+
 export interface ServerMessage {
+  doc?: import("./documents.js").DocNotice;
   shellLayout?: import("./shellLayout.js").ShellLayout;
   paneId?: string;
-  type: "shell.layout" | "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "session.activity" | "activity.center" | "capture.ready" | "error";
+  type: "shell.layout" | "event" | "task.updated" | "backend.updated" | "terminal.output" | "terminal.status" | "shell.output" | "shell.status" | "session.activity" | "activity.center" | "capture.ready" | "docs.notice" | "error";
   error?: string;
   event?: AgentEvent;
   task?: Task;

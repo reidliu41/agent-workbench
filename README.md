@@ -54,6 +54,8 @@ Prompts and saved commands each support **Pin to top**. In Prompts, the small pi
 
 ### Study
 
+Use **Study → Docs → Save last answer** to keep a plan beside the session that produced it. Read it section by section, check off steps or select a passage and send a question back to the same CLI.
+
 Open **Study → Learn** in a session, choose **Quick**, and ask “What is an AI agent?” Click **Teach me** to follow a three-step whiteboard lesson and try the quiz.
 
 <picture>
@@ -393,7 +395,7 @@ On desktop, drag the thin scrollbar at the right of each session or click the tr
 
 On desktop, click the triangle on the sidebar divider to hide the sidebar. Click it again at the left edge to restore it. The browser remembers this choice across views and reloads.
 
-Reloading a session in the same tab restores the open **Shell**, **Learn**, **Notes** or linked PR panel in each pane. Collapsed panels stay closed. Mix also remembers whether you were viewing the discussion or its notes.
+Reloading a session in the same tab restores the open **Shell**, **Learn**, **Notes**, **Docs** or linked PR panel in each pane. Collapsed panels stay closed. Mix also remembers whether you were viewing the discussion or its notes.
 
 **Compare sessions on desktop.** Open a session, then drag another sidebar card onto the workspace or choose **Open to the right** from its menu. Repeat to add equal-width panes. Click a pane to select it. A normal sidebar click replaces the selected pane or focuses the session if it is already open. Use **×** beside a pane’s menu to close just that view. The CLI keeps running. Reloading the same tab restores the layout, and sharing the link opens only the selected session.
 
@@ -536,9 +538,36 @@ This requires a running **Codex CLI** session using **Auto**, a shared daemon su
 </details>
 
 <details>
-<summary>Study · visual lessons and Markdown notes</summary>
+<summary>Study · documents, visual lessons and Markdown notes</summary>
 
 Open **Study** beside **Shell** in a Codex, Claude Code or OpenCode session. Hover or click on desktop. On mobile, tap **Tools → Study**.
+
+**Docs** keeps versioned Markdown on the Workbench host. Open the document icon beside the terminal zoom controls on desktop to save the last completed answer, save selected text or append a selection to an existing document. Appending opens an editable draft. Click **Save** to commit the change. The original conversation stays intact.
+
+- **Save last answer** reads the native assistant text. Saving the same reply again opens its existing document. If the CLI has no compatible completed message, use a selection or paste Markdown into **+ New**.
+- Keep multiple documents in one session. When creating a document, an exact Markdown match with a current document in that session opens the existing copy, even under a different title. Whitespace and line endings count. If only the title matches, choose **Update existing** to add a version, **Save as new** to get a numbered title such as `Plan (2)`, or **Cancel** to keep editing. Unattended auto-save keeps distinct replies under numbered titles. Documents in other sessions stay separate.
+- Browse **This session**, **Project** or **All**. Search matches the title, type and first 400 characters. **Projects** also offers **Docs** on expanded folders, with a link back to the source session. A project groups sessions with the same working directory.
+- Use **Contents** to jump to headings, fold a section, zoom, or switch between **Preview**, **Raw** and **Edit**. The browser tab remembers the open document and reading position. Save drafts before reloading. **Edit** also changes the title and type. Choose **Plan** for interactive Markdown task lists such as `- [ ] Compare the alternatives`.
+- Each save, task toggle or restore creates a version. The version menu retains the latest 20. Restoring creates a new version and stale edits require reconciliation. **Export .md** downloads the displayed revision. Deleting a document removes its saved history.
+- Select a passage and choose **Discuss selection**, or use **Discuss** for the beginning of the document. Review the question before clicking **Send to session**. This sends the excerpt, title, ID and version with your question to the active CLI. The CLI can read more with `aw docs read`. **Copy** is available while the CLI is busy.
+- **Auto-save** defaults to **Off** per session. **Ask first** offers to save the latest reply. **Plans and reports** uses local title keywords and Markdown task lists. **All replies** saves each detected completion. These modes depend on the CLI reporting activity and persisting a readable reply. They do not backfill history. Check the library for important replies.
+
+AW syncs its bundled `aw-docs` skill into existing personal CLI profiles and installs it when launching a supported agent for the first time. It preserves custom files. A running CLI may need to reopen to discover the skill. Try “Save your last answer in AW Docs and open it” or “Find the migration plan and explain step two.” The agent decides whether to invoke a skill. Explicit commands work in an AW shell when `aw` is on `PATH`.
+
+```sh
+aw docs save-last --open
+aw docs list --scope session
+aw docs search "migration"
+printf '%s\n' '# Migration plan' '' '- [ ] Check compatibility' | aw docs create --kind Plan --open
+aw docs read "$id"
+aw docs open "$id"
+printf '%s\n' '- [ ] Verify the result' | aw docs append "$id" --revision 1
+aw docs update "$id" --revision 2 < revised.md
+```
+
+If a title matches but the content differs, `create` and `save-last` stop and report the matching ID and version. Retry the same input with `--as-new` or `--update <id> --revision <n>`. For `save-last`, include the reported `--reply-key <key>` to confirm the reply is still current.
+
+Use the ID returned by `create` or `search` and the latest version from `read`. The CLI defaults to project scope for lists and searches. Saving and browsing require no additional model service. Discussion uses the session's existing agent and its normal usage limits. Documents are shared with anyone who can access this Workbench. Each version can hold up to 2 MiB. **Settings → Backup** includes the index, Markdown versions and automatic saving preferences.
 
 **Notes** lists this session’s Markdown files, most recently saved first by default. The first time you open Notes, the top card starts in **Edit**. Click a card to expand or collapse it in place. Collapsed cards show up to two lines. Open several cards to compare notes. **+ New** starts a blank note with a unique name such as `Notes-2`.
 
@@ -708,6 +737,7 @@ npm run smoke:handoffs
 npm run smoke:handoffs:claude
 npm run smoke:mix
 npm run smoke:backup
+npm run smoke:docs
 node --import tsx scripts/study-notes-smoke.mjs
 node --import tsx scripts/pulls-browser-check.mjs
 ```
@@ -772,14 +802,14 @@ The [architecture and code map](docs/architecture.md) explains how the React des
 
 ## Storage and backup
 
-The default AW catalog is `~/.agent-workbench/store.json`. Activity, PRs, Mix, Note Board, Study notes and Capture have separate files. Native histories live in CLI profiles. Learn lessons and selected preferences live in the browser. See the [storage and recovery map](docs/data_model.md) for paths, custom locations and backup coverage.
+The default AW catalog is `~/.agent-workbench/store.json`. Activity, PRs, Mix, Note Board, Study notes, Docs and Capture have separate files. Native histories live in CLI profiles. Learn lessons and selected preferences live in the browser. See the [storage and recovery map](docs/data_model.md) for paths, custom locations and backup coverage.
 
 <details>
 <summary>Download and restore a private backup</summary>
 
 Save pending edits and let active tasks finish for the most consistent snapshot. Click **Settings → Backup → Download backup**. On supported browsers over HTTPS or localhost, choose a file name and folder on the device running the browser. Cancelling the picker leaves the backup unstarted. The suggested name starts with the selected agent and uses the browser’s local time down to the second, for example `codex-2026-12-20-07-14-08.tar.gz`. Each download covers **all supported agents** on this Workbench machine.
 
-- The archive includes Workbench metadata, saved model and reasoning effort settings, recent activity history, read status, muted sessions, prompts, shell commands, boards, graphs, PR tags, cache and session links, Mix, Markdown notes, captures, saved Codex and Claude Code transcripts, OpenCode session data and personal `SKILL.md` files.
+- The archive includes Workbench metadata, saved model and reasoning effort settings, recent activity history, read status, muted sessions, prompts, shell commands, boards, graphs, PR tags, cache and session links, Mix, Markdown notes, Study Docs and retained versions, captures, saved Codex and Claude Code transcripts, OpenCode session data and personal `SKILL.md` files.
 - Learn lessons and selected preferences, including sidebar visibility, PR filters and mobile zoom, come from this browser at this address. That browser data goes to your Workbench gateway for packaging.
 - Dedicated login and configuration files, project folders, running terminals and unsaved drafts are excluded. The archive is **unencrypted**. Messages, images and commands may contain sensitive information. Use a trusted connection and store the file privately.
 - If the browser cannot open a system save dialog, as on a plain HTTP LAN address, the same click downloads the finished archive using the browser’s download settings.

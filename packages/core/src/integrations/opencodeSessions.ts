@@ -107,6 +107,33 @@ export function openCodeAssistantText(id: string): string[] {
   });
 }
 
+// Docs only imports public text parts from one assistant message. Do not
+// truncate an answer, join adjacent turns or use the provider message body.
+export function openCodeDocument(id: string, working = false, until?: number) {
+  validateId(id);
+  return read<{ text: string; key: string; at: number } | undefined>(undefined, (db, table) => {
+    if (table !== "session_v2" || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_part'").get()) return;
+    // A skill invoked by an active turn should see the previous reply.
+    const before = working ? " AND seq < (SELECT max(seq) FROM session_message WHERE session_id=? AND type='user')" : "";
+    const args: (string | number)[] = working ? [id, id] : [id];
+    if (until !== undefined) args.push(until);
+    const message = db.prepare("SELECT id,time_created FROM session_message WHERE session_id=? AND type='assistant'" + before +
+      (until === undefined ? "" : " AND time_created<=?") + " ORDER BY seq DESC LIMIT 1")
+      .get(...args) as { id: string; time_created: number } | undefined;
+    if (!message) return;
+    const parts = db.prepare(`SELECT CASE WHEN json_valid(data) THEN substr(json_extract(data,'$.text'),1,2097153) END AS body
+      FROM session_part WHERE session_id=? AND message_id=? AND type='text' ORDER BY ordinal`).iterate(id, message.id);
+    const values: string[] = [];
+    let size = 0;
+    for (const part of parts) {
+      const text = (part as { body: unknown }).body;
+      if (typeof text !== "string" || (size += Buffer.byteLength(text)) > 2097152) return;
+      values.push(text);
+    }
+    if (size) return { text: values.join("\n"), key: message.id, at: message.time_created };
+  });
+}
+
 export function openCodeSessionWorking(id: string): boolean {
   if (!OPENCODE_SESSION_ID.test(id)) return false;
   try {

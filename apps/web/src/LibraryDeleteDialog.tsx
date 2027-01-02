@@ -2,7 +2,7 @@ import React, { useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
 export function LibraryDeleteDialog({ kind, title, children, busy, ready = true, error, onCancel, onDelete }: {
-  kind: "prompt" | "skill" | "command" | "note"; title: string; children: React.ReactNode;
+  kind: "prompt" | "skill" | "command" | "note" | "document"; title: string; children: React.ReactNode;
   busy: boolean; ready?: boolean; error?: string;
   onCancel: () => void; onDelete: () => void;
 }): React.JSX.Element {

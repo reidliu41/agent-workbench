@@ -72,6 +72,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
   const [questionEntries, setQuestionEntries] = useState<TerminalQuestionEntry[]>([]);
   const [clipboardState, setClipboardState] = useState<TerminalClipboardState>();
   const [selection, setSelection] = useState<TerminalTextSelection>();
+  const [docNotice, setDocNotice] = useState<ServerMessage["doc"]>();
   const [textSelection, setTextSelection] = useState<TerminalTextSelection>();
   const [selectionBox, setSelectionBox] = useState<TerminalSelectionBox>();
   const [selectionError, setSelectionError] = useState<string>();
@@ -470,6 +471,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
         if (message.taskId && message.taskId !== task.id) return;
         if (message.paneId && message.paneId !== (paneId ?? "main")) return;
         if (message.type === "shell.layout" && message.shellLayout) layoutRef.current?.(message.shellLayout);
+        if (message.type === "docs.notice" && channel === "terminal") setDocNotice(message.doc);
         if (message.type === "capture.ready" && channel === "terminal") setCaptureVersion(version => version + 1);
         if (message.type === `${channel}.output` && typeof message.data === "string") {
           writes++;
@@ -781,7 +783,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
 
   useEffect(() => { connectionRef.current?.setFontSize(fontSize); }, [fontSize]);
 
-  return { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, cwd, error, isAtBottom, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError };
+  return { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, docNotice, setDocNotice, cwd, error, isAtBottom, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError };
 }
 
 function isTerminalReply(data: string): boolean {

@@ -33,7 +33,7 @@ const local = { version: 1, settings: [
     ["agent-workbench.note-board-layout","stacked"],
     ["agent-workbench.pr-state","merged"], ["agent-workbench.pr-sort","updated"],
     ["agent-workbench.pr-filter-order",'["tags","state","labels","sort"]'],
-    ["agent-workbench.pr-zoom","120"], ["agent-workbench.sidebar-collapsed","true"],
+    ["agent-workbench.docs-zoom","110"], ["agent-workbench.pr-zoom","120"], ["agent-workbench.sidebar-collapsed","true"],
   ],
   rooms: [["task", { positions: { lesson: 2 }, active: "lesson" }]],
   lessons: [[["task", "lesson"], { ...example(), id: "lesson" }]] };
@@ -54,6 +54,17 @@ try {
   await put("state/aw.json.activity.json", JSON.stringify({ history:[activity], muted:[] }));
   await put("state/notes/codex/test.md", "# Saved note\n笔记");
   await put("state/notes/claude/test.md", "# Another agent");
+  const { DocumentStore } = await import("../packages/core/src/storage/documents.ts");
+  const docs = new DocumentStore(path("state/docs"));
+  const owner = { backend:"codex", session:randomUUID(), project:root };
+  const doc = await docs.save(owner, { text:"# Study plan" });
+  assert.equal((await docs.save(owner, { text:"# Study plan" }, "same-reply")).id, doc.id);
+  await docs.save(owner, { id:doc.id, version:1, text:"# Updated study plan" });
+  docs.configure(owner,"plans");
+  docs.close();
+  const [docFolder] = await readdir(path("state/docs/projects"));
+  await put("state/docs/projects/" + docFolder + "/" + randomUUID() + ".md", excluded);
+  await put("state/docs/projects/private.md", excluded);
   const extraNote = randomUUID();
   const noteList = JSON.stringify([{id:"main", name:"Intro", position:0}, {id:extraNote, name:"Examples", pinned:true, position:-1}]);
   await put("state/notes/codex/test/index.json", noteList);
@@ -173,6 +184,15 @@ try {
   await restored.init();
   assert.deepEqual(JSON.parse(restored.snapshot()), { history:[{...activity,read:true,muted:true}], muted:["codex:test"] });
   await restored.close();
+  assert.match(guide, /Study Docs/);
+  const index = new Database(join(folder,"workbench/docs/index.sqlite"), { readonly:true });
+  const versions = index.prepare("SELECT file FROM revisions WHERE id=? ORDER BY version").all(doc.id);
+  assert.equal(index.prepare("SELECT id FROM reply_links").get().id,doc.id);
+  assert.equal(index.prepare("SELECT mode FROM policies").get().mode,"plans");
+  index.close();
+  const projects = "workbench/docs/projects/";
+  const [project] = await readdir(join(folder, projects));
+  assert.deepEqual(await Promise.all(versions.map(v => saved(projects + project + "/" + v.file + ".md"))),["# Study plan","# Updated study plan"]);
   assert.equal(await saved("workbench/notes/codex/test.md"),"# Saved note\n笔记");
   assert.equal(await saved("workbench/notes/claude/test.md"),"# Another agent");
   assert.equal(await saved("workbench/notes/codex/test/index.json"),noteList);

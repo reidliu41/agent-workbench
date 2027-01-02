@@ -18,7 +18,7 @@ export function useTerminalZoom(storageKey: string, defaultZoom = 120) {
 export function TerminalZoomControls({ zoom, setZoom, target = "Terminal" }: {
   zoom: number;
   setZoom: React.Dispatch<React.SetStateAction<number>>;
-  target?: "Terminal" | "Shell" | "PR";
+  target?: "Terminal" | "Shell" | "PR" | "Docs";
 }): React.JSX.Element {
   const label = target === "Terminal" ? "Zoom" : target + " zoom";
   return <div role="group" aria-label={target + " zoom"} className="terminal-zoom-controls">

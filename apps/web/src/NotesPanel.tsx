@@ -14,13 +14,13 @@ import "./notes.css";
 
 // Render only known Markdown tokens. HTML stays literal outside the note
 // toolbar's palette, and images become links without requesting resources.
-function render(tokens: Token[], formatted: boolean): React.ReactNode {
-  const children = (items: Token[]) => render(items, formatted);
-  const nodes = tokens.map((token, i) => <React.Fragment key={i}>{renderToken(token as MarkedToken, children)}</React.Fragment>);
+export function render(tokens: Token[], formatted: boolean, checkbox?: (checked: boolean) => React.ReactNode): React.ReactNode {
+  const children = (items: Token[]) => render(items, formatted, checkbox);
+  const nodes = tokens.map((token, i) => <React.Fragment key={i}>{renderToken(token as MarkedToken, children, checkbox)}</React.Fragment>);
   return formatted && tokens.some(t => t.type === "html") ? styleNoteTokens(tokens, nodes) : nodes;
 }
 
-function renderToken(token: MarkedToken, render: (items: Token[]) => React.ReactNode): React.ReactNode {
+function renderToken(token: MarkedToken, render: (items: Token[]) => React.ReactNode, checkbox?: (checked: boolean) => React.ReactNode): React.ReactNode {
   switch (token.type) {
     case "space": case "def": return null;
     case "html": case "escape": return token.text;
@@ -37,7 +37,7 @@ function renderToken(token: MarkedToken, render: (items: Token[]) => React.React
     case "blockquote": return <blockquote>{render(token.tokens)}</blockquote>;
     case "list": return token.ordered ? <ol start={Number(token.start)}>{render(token.items)}</ol> : <ul>{render(token.items)}</ul>;
     case "list_item": return <li className={token.task ? "task" : undefined}>{render(token.tokens)}</li>;
-    case "checkbox": return <input type="checkbox" disabled checked={token.checked} />;
+    case "checkbox": return checkbox?.(token.checked) ?? <input type="checkbox" disabled checked={token.checked} />;
     case "link": case "image": {
       const label = token.type === "image" ? token.text || token.href : render(token.tokens);
       return /^(https?:\/\/|mailto:)/i.test(token.href)

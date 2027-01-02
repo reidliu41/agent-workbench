@@ -27,6 +27,7 @@ import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { readLessonReply } from "./learnReplies.js";
 import { registerPullRequests } from "./pullRequests.js";
 import { registerNoteBoard } from "./noteBoard.js";
+import { registerDocuments } from "./documents.js";
 import { registerStudyNotes } from "./studyNotes.js";
 import { registerBackups, type BackupState } from "./backups.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
@@ -250,7 +251,7 @@ export async function prepareGateway(
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { backup: 1, backupProgress: 1, mix: 1, learn: 1, studyNotes: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, shellPanes: terminals.shellLayouts ? 1 : undefined, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
+    features: { docs: 1, backup: 1, backupProgress: 1, mix: 1, learn: 1, studyNotes: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, shellPanes: terminals.shellLayouts ? 1 : undefined, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
     storagePath: store.path,
   }));
 
@@ -558,6 +559,10 @@ export async function prepareGateway(
   const saveSessionNotes = registerStudyNotes(app, store.path, sessionTask, (id, text) => orchestrator.updateSessionNotes(id, text));
   const pulls = registerPullRequests(app, store.path);
   const captures = await registerCaptures(app, store.path, skills, sessionTask, item => terminals.captureReady(item.backend, item.session));
+  const docSkills = typeof skills.bundledSkill !== "function" && typeof skills.captureSkill === "function"
+    ? new NativeSkillLibrary(options.skillHome) : skills;
+  const docs = await registerDocuments(app, store.path, docSkills,
+    sessionTask, center, (backend, session, doc) => TerminalManager.documentNotice(terminals, backend, session, doc));
   app.get("/api/sessions/:id/skills", async (request, reply) => {
     reply.header("cache-control", "no-store");
     return skills.list(await sessionTask((request.params as { id: string }).id));
@@ -1434,7 +1439,11 @@ export async function prepareGateway(
   });
 
   return { app, activate() {
-    terminals.captures = captures;
+    docs.activate();
+    terminals.docsRoot = docs.root;
+    terminals.captures = { ...captures, async beforeLaunch(backend) {
+      await Promise.all([captures.beforeLaunch(backend), docs.beforeLaunch(backend)]);
+    } };
     if (managed) TerminalManager.upgradeSizing(terminals);
   } };
 }
@@ -1470,7 +1479,7 @@ function normalizeApiError(error: unknown, token: string): WorkbenchApiError {
     };
   }
 
-  if ((code === "PULL_ERROR" || code === "NOTE_BOARD_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR" || code === "SESSION_FILE_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
+  if ((code === "DOC_ERROR" || code === "PULL_ERROR" || code === "NOTE_BOARD_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR" || code === "SESSION_FILE_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
   if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
   if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
   if (rawMessage.startsWith("Missing required field:")) {
@@ -1598,6 +1607,14 @@ class TerminalManager {
     host.viewportSizing = true;
   }
   private viewportSizing = true;
+
+  docsRoot?: string;
+  static documentNotice(host: TerminalManager, backend: string, session: string, doc: ServerMessage["doc"]) {
+    for (const [key, { channel, task }] of host.sessions) {
+      if (channel === "agent" && task.backendId === backend && task.agentSessionId === session)
+        host.broadcast(key, { type: "docs.notice", taskId: task.id, doc });
+    }
+  }
 
   captureReady(backend: string, session: string) {
     for (const [key, handle] of this.sessions) {
@@ -2148,6 +2165,7 @@ class TerminalManager {
         ...env,
         AGENT_WORKBENCH_SESSION_ID: task.id,
         AGENT_WORKBENCH_AGENT_SESSION_ID: task.agentSessionId ?? "",
+        ...(this.docsRoot && nativeWorkspace ? { AGENT_WORKBENCH_DOCS_DIR: this.docsRoot } : {}),
         ...(this.captures && nativeWorkspace ? {
           AGENT_WORKBENCH_CAPTURE_BACKEND: task.backendId,
           AGENT_WORKBENCH_CAPTURE_DIR: this.captures.root,

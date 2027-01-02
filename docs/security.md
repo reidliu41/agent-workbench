@@ -58,6 +58,8 @@ Native CLIs use the providers and credentials configured on the host. Mix, Side 
 
 The PR workspace sends anonymous read requests to GitHub for public repository data. Repository names, numbers and remote filter terms can appear in those requests. Local tags and session links stay in AW. Capture targets a loopback web preview in a fresh browser. Use test content and inspect the resulting images or video before sharing.
 
+**Study Docs** stores Markdown and retained versions in the shared Workbench data directory. Session and project filters organize this data. Everyone with access to the gateway can browse all documents. Automatic saving is opt-in per session. An answer may contain private values from your project. Discussing a selection sends that excerpt to the active CLI under its normal provider configuration.
+
 **Backups are unencrypted.** The archive can contain conversation text, file paths, notes, saved commands, media and browser preferences. Store it privately and restore only trusted archives. AW excludes dedicated login files, but user content can contain secrets. Git ignore rules cannot remove data from an existing commit.
 
 [Data map and recovery](data_model.md) · [Connection commands](../README.md#features) · [Runtime](architecture.md)

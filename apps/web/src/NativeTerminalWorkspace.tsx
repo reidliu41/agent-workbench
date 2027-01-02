@@ -35,6 +35,8 @@ import { linkPull, type Api } from "./pulls/api";
 const PullDetail = React.lazy(() => import("./pulls/Detail").then(m=>({default:m.Detail})));
 const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
 const LearnPanel = React.lazy(() => import("./learn/LearnPanel"));
+import type { DocDraft, DocsRequest } from "./DocsPanel";
+const DocsPanel = React.lazy(() => import("./DocsPanel"));
 const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
 const terminalZoomKey = "agent-workbench.terminal-zoom";
@@ -272,7 +274,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   const pull = selected && typeof selected === "object"
     ? links.find(link => link.repo === selected.repo && link.number === selected.number) : undefined;
   const panel = pull ? "PR" : selected === "shell" ? selected
-    : supportsSkills && (selected === "Notes" || selected === "Learn") ? selected : undefined;
+    : supportsSkills && (selected === "Notes" || selected === "Learn" || selected === "Docs") ? selected : undefined;
   function setPanel(next?: SessionPanel) {
     selectPanel(next);
     panelMemory.save(next);
@@ -286,7 +288,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
     setPanel("shell");
   }
   const [studyWidth, setStudyWidth] = useState<number | undefined>(() => {
-    if (mobile || panel !== "Notes") return;
+    if (mobile || (panel !== "Notes" && panel !== "Docs")) return;
     try {
       const width = Number(sessionStorage.getItem("aw.notes.width." + task.id));
       if (Number.isFinite(width) && width >= 300) return width;
@@ -311,7 +313,19 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
-  const { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, docNotice, setDocNotice, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const docDraft = useRef<DocDraft>(undefined);
+  const [docRequest, setDocRequest] = useState<DocsRequest>();
+  const offerSave = docNotice?.action === "ask" || docNotice?.action === "failed";
+  function openDocs(request?: DocsRequest) {
+    setDocNotice(undefined);
+    setDocRequest(request);
+    setPanel("Docs");
+  }
+  useEffect(() => {
+    if (!visible || !docNotice || offerSave) return;
+    if (panel === "Docs" || (!panel && docNotice.action === "open")) openDocs(docNotice);
+  }, [visible, docNotice, panel, offerSave]);
   const [initial, setInitial] = useState<string>();
   const [manual, setManual] = useState(false);
   const [pullError, setPullError] = useState("");
@@ -352,7 +366,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
 
   useEffect(() => {
     // Keep the same line wrapping on reload. Never freeze the responsive default.
-    if (mobile || panel !== "Notes" || dragging || studyWidth === undefined) return;
+    if (mobile || (panel !== "Notes" && panel !== "Docs") || dragging || studyWidth === undefined) return;
     try { sessionStorage.setItem("aw.notes.width." + task.id, String(studyWidth)); }
     catch { /* Tab storage is optional. */ }
   }, [task.id, panel, dragging, studyWidth]);
@@ -475,6 +489,11 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
         <div aria-label="Session terminal output" className="native-terminal-output" ref={outputRef}>
           <div className="native-terminal-cli">
           <div className="native-terminal-surface" ref={containerRef} />
+          {offerSave && panel !== "Docs" && <div className="doc-offer" role="status">
+            <span>{docNotice.action === "failed" ? "Auto-save failed" : "Save reply to Docs?"}</span>
+            <button className="compact-button" onClick={() => openDocs({ action: "last" })}>{docNotice.action === "failed" ? "Retry" : "Save"}</button>
+            <button className="secondary compact-button" onClick={() => setDocNotice(undefined)}>Skip</button>
+          </div>}
           <TerminalCommandSelector enabled={selectingCommands} box={selectionBox} error={selectionError}
             onStart={(x, y) => connectionRef.current?.startCommandSelection(x, y)} onMove={(x, y) => connectionRef.current?.moveCommandSelection(x, y)}
             onFinish={(x, y) => { const done = connectionRef.current?.finishCommandSelection(x, y) ?? false; if (done) setSelectingCommands(false); return done; }}
@@ -491,6 +510,20 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
                 unavailable={features.sideChat !== 1 ? "Restart the Workbench gateway when it is safe to interrupt running tasks."
                   : network && network !== "auto" ? "Side Chat requires a Codex session with Connection set to Auto."
                   : status !== "running" ? "Reconnect Codex to ask a side question." : undefined} />}
+              {supportsSkills && !mobile && features.docs === 1 && <ToolbarMenu
+                label="Document actions"
+                groupLabel="Document actions" className="docs-menu" active={docNotice ? "notice" : panel === "Docs" ? "docs" : undefined}
+                icon={<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M4 2h8l4 4v12H4zM12 2v5h4M7 10h6m-6 4h4"/></svg>}>
+                {done => {
+                  const text = terminalRef.current?.getSelection() || selection?.text;
+                  return <>
+                    <button onClick={() => { done(); openDocs({ action: "last" }); }}>Save last answer</button>
+                    <button disabled={!text} onClick={() => { done(); if (text) openDocs({ action: "selection", text }); }}>Save selected text</button>
+                    <button disabled={!text} onClick={() => { done(); if (text) openDocs({ action: "append", text }); }}>Append to document…</button>
+                    <button onClick={() => { done(); openDocs(docNotice?.id ? { action: "open", id: docNotice.id } : undefined); }}>Open Docs</button>
+                  </>;
+                }}
+              </ToolbarMenu>}
               {!mobile && task.backendId === "codex" && <AnswerLineToggle task={task} terminal={terminalRef} token={token}
                 visible={visible && !selectingCommands && !agentMenu} />}
               {!mobile && supportsSkills && <ReadingGuideToggle task={task} surface={containerRef}
@@ -546,7 +579,18 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
       </aside>}
       {study && visible && <aside aria-label={study} className={`native-project-terminal ${study === "Learn" ? "learn-panel" : "notes-panel"}`}>
         <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close {study}</button>}>
-          {study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} memory={noteView} /> :
+          {study === "Docs" ? features.docs === 1 ?
+            <DocsPanel key={task.id} taskId={task.id} api={api} close={toggleSide} request={docRequest} memory={docDraft}
+              offer={offerSave ? docNotice.action : undefined} dismissOffer={() => setDocNotice(undefined)}
+              consume={() => setDocRequest(undefined)} discuss={async (text, signal) => {
+                if (!connectionRef.current || status !== "running") throw new Error("Reconnect the agent before sending.");
+                if (selectingCommands || agentMenu) throw new Error("Close the CLI menu or finish selecting commands first.");
+                await connectionRef.current.sendCheckedPrompt(text, signal);
+                if (mobile) toggleSide();
+              }} /> :
+            <div><button className="secondary" onClick={toggleSide}>Close Docs</button>
+              {!features.pending && <p className="empty">Update the gateway to use Docs.</p>}</div> :
+          study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} memory={noteView} /> :
           features.pending ? <button className="secondary" onClick={toggleSide}>Close Learn</button> :
           <LearnPanel key={task.id} taskId={task.id} token={token} enabled={features.learn === 1}
             codex={task.backendId === "codex" ? { shared: !network || network === "auto", running: status === "running", sample: features.sideChat === 1 } : undefined}

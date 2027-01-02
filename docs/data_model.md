@@ -16,6 +16,7 @@ The active store factory creates a `LocalStore`. The default catalog path is `~/
 | `S.note-board.sqlite` | Personal notes, custom columns, checklists, updates and session references | `workbench/store.json.note-board.sqlite` |
 | `D/notes/<backend>/<session-id>.md` | First Markdown note for a native session | `workbench/notes/` |
 | `D/notes/<backend>/<session-id>/` | Additional Markdown files and the `index.json` list of IDs, titles, pins and manual positions | `workbench/notes/` |
+| `D/docs/index.sqlite` and `D/docs/projects/<folder-hash>/<uuid>.md` | Study Docs metadata, version history, automatic saving modes and Markdown | `workbench/docs/` |
 | `D/captures/` or `AGENT_WORKBENCH_CAPTURE_DIR` | Capture settings, index, pins, previews, images and recordings | `workbench/captures/` |
 | `~/.agent-workbench/{uploads,patches,snapshots,reports}/` | Clipboard images and artifacts from earlier workflows | Matching image, patch and Markdown files only |
 | `~/.agent-workbench/gateway-service.env` | Managed service configuration, including private connection data | Excluded |
@@ -44,6 +45,10 @@ Writes to the catalog are queued in the process. AW writes a temporary file and 
 
 **Study notes.** The gateway derives each path from the task. An absent index implies the original note with ID `main`. An empty array records the deletion of all cards. Mix keeps its original note on the task. Extra notes use server-generated UUIDs as filenames. Renaming, pinning and ordering change only the index. Pinned cards appear first. Each group uses manual positions when set and falls back to the last save time. The card list reads up to 768 bytes from each Markdown file. Expanding a card loads its full content. Saves include the previous content revision. A conflicting write returns HTTP 409 so the user can preserve a draft. The limit is 8 MiB per file. Open an old browser note at its original address to migrate it.
 
+**Study Docs.** Documents retain the original agent, native session ID and resolved working directory. Session and project filters select from a shared host library. The CLI and gateway write a new Markdown file before publishing its checksum and metadata in a SQLite transaction. Edits check the current version. The last 20 revisions are retained. The backup uses its database snapshot to identify the files to include. Restore the tree together with private permissions on every directory. Use the editor or `aw docs update` to change a document so its checksum stays current.
+
+On creation, SQLite matches the current revision's exact Markdown checksum within the same agent, session and working directory. Source fingerprints and additional `reply_links` preserve the association after edits. Title matching trims outer spaces and ignores ASCII case. A title conflict requires an explicit update with the current version or a separate numbered document. Unattended saving uses the numbered option. The transaction repeats these checks to handle simultaneous saves from different clients.
+
 ## Native profiles
 
 | Agent | Default source | Files eligible for export |
@@ -61,7 +66,7 @@ An exported Skill includes its top-level `SKILL.md`. Back up any supporting scri
 | Learn lessons, annotations and progress | IndexedDB `aw-learn-v1`, stores `lessons` and `rooms`. Included in `browser.json` for the exporting browser and origin. |
 | Favorites, session opening options, card expansion, sidebar visibility, PR filters and order, desktop and mobile zoom, approval preferences | Selected localStorage keys in `apps/web/src/browserBackup.ts`. Browser restore adds missing entries and preserves existing values. |
 | Login tokens, pending prompt transfers, Shell focus and unsent input | Excluded from browser export. A different device or address may need a new connection. |
-| Study Notes card expansion, view modes, reading positions, text selections and panel width, plus the open desktop Questions list | Tab-scoped sessionStorage. Contains IDs and view state only. Excluded from browser export. Markdown files remain on the Workbench host. |
+| Study Docs selection and reading position, Study Notes card expansion, view modes, reading positions, text selections and panel width, plus the open desktop Questions list | Tab-scoped sessionStorage. Contains IDs and view state only. Excluded from browser export. Markdown files remain on the Workbench host. |
 | Side Chat exchanges and temporary Auto Yes choices | Held by the current UI. Reloading clears them. |
 | Terminal screens, Shell layouts and names, running jobs and pending decisions | Live host state. A managed router reload can retain it. A full shutdown ends processes. Mix can recover saved discussion state. |
 

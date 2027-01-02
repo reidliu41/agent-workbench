@@ -40,6 +40,7 @@
 .project-count { margin-left: auto; background: var(--aw-background); padding: 0 6px; border-radius: 6px; }
 .project-heading :is(.project-pin,.project-new) { width: 26px; justify-content: center; color: var(--aw-muted); }
 .project-pin svg, .project-open > svg { width: 14px; height: 14px; flex: none; }
+.project-heading .project-docs-open { font-size: 12px; color: var(--aw-mint); }
 .project-heading .project-new { font-size: 20px; line-height: 1; color: var(--aw-mint); }
 .project-pin[aria-pressed=true], .project-working, .project-open > svg { color: var(--aw-accent); }
 .project-heading button:hover { color: var(--aw-accent); }

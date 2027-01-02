@@ -11,6 +11,8 @@ import { sessionKey } from "./useSessionPanes";
 import { useSessionSearch } from "./useSessionSearch";
 import "./projects.css";
 
+const ProjectDocs = React.lazy(() => import("./DocsPanel").then(module => ({ default: module.ProjectDocs })));
+
 interface Folder {
   path: string;
   name: string;
@@ -64,6 +66,7 @@ interface Props {
 }
 
 export default function ProjectBrowser({ api, backends, catalogs, active, canSplit, drag, refresh, onMenu, onOpen, onNew }: Props) {
+  const [docs, setDocs] = useState<string>();
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [pins, setPins] = useState(new Set<string>());
@@ -102,6 +105,7 @@ export default function ProjectBrowser({ api, backends, catalogs, active, canSpl
   }
 
   return <>
+    {docs && <React.Suspense fallback={null}><ProjectDocs project={docs} api={api} close={() => setDocs(undefined)} /></React.Suspense>}
     <AgentSelector filter backends={backends} value={filter} onChange={id => { setFilter(id); setAdding(undefined); setLimits(new Map()); }} />
     <input type="search" aria-label="Search projects and sessions" className="session-search" maxLength={SEARCH_QUERY_LIMIT}
       placeholder="Search projects and sessions…" value={query} onChange={event => { setQuery(event.target.value); setExpanded(new Map()); setLimits(new Map()); }} />
@@ -147,6 +151,8 @@ export default function ProjectBrowser({ api, backends, catalogs, active, canSpl
               <ProjectActivity sessions={group.sessions} waiting={hasApproval} />
               <span className="project-count">{group.sessions.length}</span>
             </button>
+            {isOpen && path && <button className="project-docs-open" type="button" title="Project documents"
+              aria-label={"Documents in " + path} onClick={() => setDocs(path)}>Docs</button>}
             <button type="button" className="project-pin" aria-pressed={pinned} title={pinned ? "Unpin project" : "Pin project"}
               aria-label={(pinned ? "Unpin " : "Pin ") + path} disabled={!path || saving} onClick={() => void pin(path, !pinned)}><PinIcon /></button>
             <button type="button" className="project-new" aria-label={"New session in " + path} title="New session here" disabled={!path}
