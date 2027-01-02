@@ -11,6 +11,7 @@ import {
   type PullPage,
   type PullSection,
   type PullItem,
+  type PullRef,
   type PullRow,
   type PullReview,
   type LinkedPull,
@@ -106,15 +107,16 @@ function row({ repo, number, title, state, author, eventAt, review, reviewChecke
   };
 }
 
-export function registerPullRequests(app: FastifyInstance, storePath: string) {
+// Both the gateway and review CLI use the same overview cache and schema.
+// Opening a local draft must not mark a PR read or request its other tabs.
+function pullLibrary(file: string, readOnly = false) {
   const githubGet = createGitHubReader();
-  const file = storePath + ".pr.sqlite";
   let active: Database.Database | undefined;
-  const db = () => (active ??= openDatabase(file));
-  registerPullTags(app, db);
   const onDisk = existsSync(file);
+  const db = () => (active ??= readOnly && onDisk
+    ? new Database(file, { readonly: true, fileMustExist: true, timeout: 500 })
+    : openDatabase(file));
   const available = () => !!active || onDisk;
-  app.addHook("onClose", async () => active?.close());
   const loading = new Map<string, Promise<Snapshot<unknown>>>();
   function cached<T>(path: string): Snapshot<T> | undefined {
     const row = db().prepare("SELECT data,checked FROM cache WHERE path=?").get(path) as Stored | undefined;
@@ -123,6 +125,12 @@ export function registerPullRequests(app: FastifyInstance, storePath: string) {
   function load<T>(path: string, live: boolean | "replace", normalize: (value: unknown, more: boolean) => T): Promise<Snapshot<T>> {
     const hit = !live && cached<T>(path);
     if (hit) return Promise.resolve({ ...hit, fromCache: true });
+    // Cached CLI listings never need a writable connection. Upgrade only on a cache miss or refresh.
+    if (active?.readonly) {
+      active.close();
+      active = undefined;
+      readOnly = false;
+    }
     const existing = loading.get(path);
     if (existing) return existing as Promise<Snapshot<T>>;
     const entry = db().prepare("SELECT etag FROM cache WHERE path=?").get(path) as Pick<Stored, "etag"> | undefined;
@@ -159,11 +167,45 @@ export function registerPullRequests(app: FastifyInstance, storePath: string) {
       )
       .run(repo, Date.now());
   const pathFor = (repo: string, number: number) => "/repos/" + repo + "/pulls/" + number;
+  const head = async ({ repo, number }: PullRef, live = false) =>
+    (await load(pathFor(repo, number), live, (value) => overview(repo, number, value))).data;
+  function link({ repo, number }: PullRef, backendId: string, sessionId: string) {
+    return db().prepare("INSERT OR IGNORE INTO links(repo,number,backendId,sessionId) VALUES(?,?,?,?)")
+      .run(repo, number, backendId, sessionId);
+  }
+  return { db, available, cached, load, pathFor, head, link, remember, updateRepo, githubGet, close: () => active?.close() };
+}
 
+export function reviewLibrary(file: string, listing: boolean) {
+  const { db, available, cached, pathFor, head, link, remember, updateRepo, close } = pullLibrary(file, listing);
+  return {
+    db, head, close,
+    links(backendId: string, sessionId: string) {
+      if (!available()) return [];
+      return db().prepare("SELECT repo,number FROM links WHERE backendId=? AND sessionId=? ORDER BY rowid DESC")
+        .all(backendId, sessionId) as PullRef[];
+    },
+    cachedHead(ref: PullRef) {
+      return available() ? cached<PullOverview>(pathFor(ref.repo, ref.number))?.data : undefined;
+    },
+    linkDraft(pull: PullOverview, backendId: string, sessionId: string) {
+      if (link(pull, backendId, sessionId).changes) {
+        remember(pull);
+        updateRepo(pull.repo);
+      }
+    }
+  };
+}
+
+export function registerPullRequests(app: FastifyInstance, storePath: string) {
+  const file = storePath + ".pr.sqlite";
+  const { db, available, cached, load, pathFor, head, link, remember, updateRepo, githubGet, close } = pullLibrary(file);
+  registerPullTags(app, db);
+  app.addHook("onClose", async () => { close(); });
   registerReviewDrafts(app,{
-    db,
+    db, session,
     target: q=>({repo:repository(q),number:numberOf(q.number)}),
-    head: async ({repo,number},live)=>(await load(pathFor(repo,number),live,value=>overview(repo,number,value))).data,
+    head,
     files: async (pull,page)=>(await load(sectionPath(pull,"files",page),!pull.baseSha,
       (value,more)=>({items:entries("files",value),more}))).data,
     comments: pull=>cached<PullPage<PullEntry>>(sectionPath(pull,"inline",1))?.data.items ?? [],
@@ -436,7 +478,7 @@ export function registerPullRequests(app: FastifyInstance, storePath: string) {
         updateRepo(repo);
         if (typeof q.folder === "string" && q.folder.length <= 4096)
           db().prepare("UPDATE repos SET folder=? WHERE repo=?").run(q.folder, repo);
-        db().prepare("INSERT OR IGNORE INTO links(repo,number,backendId,sessionId) VALUES(?,?,?,?)").run(repo, number, agent, id);
+        link({repo, number}, agent, id);
       })();
     }
     return linksFor(agent, id);
@@ -445,8 +487,10 @@ export function registerPullRequests(app: FastifyInstance, storePath: string) {
   // Reading and deleting native sessions must keep working even if the
   // optional local PR database is missing or unreadable.
   return {
-    links(agent: string, id: string) {
+    links(agent: string, id: string, fromDraft = false) {
       try {
+        // The first draft may have created the database after this gateway started.
+        if (fromDraft && !available() && existsSync(file)) db();
         return linksFor(agent, id);
       } catch {
         app.log.warn("Could not read PR links.");

@@ -3,9 +3,11 @@ import {
   parsePull,
   pullUrl,
   reviewStages,
+  reviewVersionLimit,
   type PullRef,
   type ReviewDraft,
   type ReviewLocation,
+  type ReviewOriginal,
   type ReviewResult,
   type ReviewText,
   type ReviewVersion,
@@ -118,7 +120,7 @@ export default function ReviewPanel(props: Props) {
                   }
                 }}
               >
-                {request?.text && <small>Link once to draft a comment from your selection.</small>}
+                {request?.text && <small>{request.original ? "Link to save the exact selection locally." : "Link once to draft a comment from your selection."}</small>}
                 <input
                   autoFocus
                   aria-label="Link review PR"
@@ -126,7 +128,7 @@ export default function ReviewPanel(props: Props) {
                   value={input}
                   onChange={(e) => type(e.target.value)}
                 />
-                <button disabled={linking || !input.trim()}>{linking ? "Linking…" : "Link PR"}</button>
+                <button disabled={linking || !input.trim()}>{linking ? "Linking…" : request?.original ? "Link & save original" : "Link PR"}</button>
               </form>
             )}
             {error && <p role="alert">{error}</p>}
@@ -149,7 +151,8 @@ function DraftList({
   const prompt = useReviewPrompt(api, !!session);
   const [library, setLibrary] = useState<Library>();
   const [open, expand] = useState("");
-  const [editor, edit] = useState<{ initial: ReviewText; draft?: ReviewDraft }>();
+  const [editor, edit] = useState<{ initial: ReviewText | ReviewVersion; draft?: ReviewDraft }>();
+  const [originals, offer] = useState<{ options: ReviewOriginal[]; draft?: ReviewDraft }>();
   const [history, versions] = useState<ReviewVersion[]>();
   const [custom, setCustom] = useState<"Discuss" | "Custom">();
   const [question, ask] = useState("");
@@ -191,6 +194,7 @@ function DraftList({
       else el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 10;
     });
   function focus(id = "") {
+    offer(undefined);
     setFallback(undefined);
     expand(id);
     edit(undefined);
@@ -264,10 +268,11 @@ function DraftList({
         }
     );
   }
-  async function save(content: ReviewText, signal: AbortSignal, draft?: ReviewDraft) {
+  async function save(content: ReviewText, signal: AbortSignal, draft?: ReviewDraft, original?: { originalSha?: string }) {
     const { item } = await post<{ item: ReviewDraft }>(
       "",
-      { content, source, sha: library?.sha, baseSha: library?.baseSha, ...(draft && selection(draft)) },
+      { content: plain(content), source, sha: library?.sha, baseSha: library?.baseSha, ...(draft && selection(draft)),
+        ...(original && { original: true, originalSha: original.originalSha }) },
       signal
     );
     merge(item);
@@ -277,8 +282,33 @@ function DraftList({
     tell(
       !draft && items.some((d) => d.id === item.id)
         ? "Already saved. Opened the matching comment."
-        : "Saved locally · v" + item.version
+        : original ? "Original saved locally." : "Saved locally · v" + item.version
     );
+  }
+  function saveSelection(body: string) {
+    const title = body.trim().split("\n", 1)[0]!.slice(0, 72);
+    void run("Saving…", signal => save({ ...blank, title, body }, signal, undefined, {}));
+  }
+  async function fromOriginal(signal: AbortSignal, latestOnly = false, draft?: ReviewDraft) {
+    if (!source) return false;
+    const path = query("review/originals", { ...refOf(target), ...source, latest: latestOnly ? 1 : undefined });
+    const options = await api<ReviewOriginal[]>(path, { signal });
+    if (signal.aborted) return true;
+    if (!options.length) return false;
+    if (options.length === 1) {
+      await save(options[0]!, signal, draft, options[0]);
+    } else {
+      offer({ options, draft });
+      tell("Choose the original comment to save.");
+    }
+    return true;
+  }
+  function keepOriginal(draft?: ReviewDraft) {
+    focus(draft?.id);
+    scrollTo();
+    void run("Reading discussion…", async signal => {
+      if (!await fromOriginal(signal, false, draft)) tell("No labelled comment found. Select the text and click Save as is.");
+    });
   }
   function draftComment(
     instruction = "Use the latest finding in our discussion.",
@@ -290,6 +320,8 @@ function DraftList({
     if (draft && (draft.sha !== library.sha || draft.baseSha !== library.baseSha))
       return fail("Check the updated location in Edit before refining.");
     void run("Preparing comment…", async (signal) => {
+      const writing = prompt.read();
+      if (!draft && !quote && !writing.template && !writing.extra && !useTerminal && await fromOriginal(signal, true)) return;
       const item = await generate(
         useTerminal ? { ...session, sample: false } : session,
         target,
@@ -298,7 +330,7 @@ function DraftList({
         instruction,
         quote,
         draft,
-        prompt.read()
+        writing
       ).catch((e) => {
         if (session.sample && !useTerminal && !signal.aborted) setFallback({ instruction, draft, quote });
         throw e;
@@ -316,7 +348,7 @@ function DraftList({
   const seen = useRef<ReviewRequest>(undefined);
   useEffect(() => {
     if (!library || !request || seen.current === request || request.id || busy || checking) return;
-    if (request.text && prompt.blocked) return;
+    if (request.text && !request.original && prompt.blocked) return;
     seen.current = request;
     consume?.();
     if (editor || submit) {
@@ -325,6 +357,7 @@ function DraftList({
     }
     focus();
     if (request.line) edit({ initial: request.line });
+    else if (request.original && request.text) saveSelection(request.text);
     else if (request.text) draftComment("Review the selected passage in context.", undefined, request.text);
   }, [library, request, busy, checking, prompt.blocked]);
 
@@ -339,13 +372,13 @@ function DraftList({
     return data.locations;
   }
   useEffect(() => {
-    if (!current || location || editor || submit || checking) return;
+    if (!current?.line || current.sha !== library?.sha || current.baseSha !== library.baseSha || location || editor || submit || checking) return;
     const ctrl = new AbortController();
     void check([current], false, ctrl.signal).catch((e) => {
       if (!ctrl.signal.aborted) fail(messageOf(e));
     });
     return () => ctrl.abort();
-  }, [current?.id, current?.version, location, !!editor, submit, checking]);
+  }, [current?.id, current?.version, library?.sha, library?.baseSha, location, !!editor, submit, checking]);
   function change(
     d: ReviewDraft,
     update: { stage?: ReviewDraft["stage"]; pinned?: boolean; remove?: boolean },
@@ -402,7 +435,8 @@ function DraftList({
         code={
           draft && draft.path === editor.initial.path && draft.line === editor.initial.line ? location?.context : undefined
         }
-        old={draft && (draft.sha !== library?.sha || draft.baseSha !== library?.baseSha)}
+        old={draft && (draft.sha !== library?.sha || draft.baseSha !== library?.baseSha ||
+          ("sha" in editor.initial && (editor.initial.sha !== library?.sha || editor.initial.baseSha !== library?.baseSha)))}
         save={(v) => void run("Saving…", (signal) => save(v, signal, draft))}
         cancel={() => edit(undefined)}
       />
@@ -437,7 +471,7 @@ function DraftList({
           <div className="rv-detail">
             <div className="rv-row rv-info">
               <span>
-                {stamp(d.updated)} · v{d.version}
+                {stamp(d.updated)} · v{d.version}{d.version > 1 ? " · Latest" : ""}
               </span>
               {d.source && (
                 <span title={d.source.sessionId}>
@@ -445,12 +479,12 @@ function DraftList({
                 </span>
               )}
               <span data-ok={!old && location?.state === "Verified"}>
-                {old ? "Outdated" : (location?.state ?? (error ? "Unchecked" : "Checking…"))}
+                {!d.line ? "Needs location" : old ? "Outdated" : (location?.state ?? (error ? "Unchecked" : "Checking…"))}
               </span>
             </div>
             {location?.context && <pre>{location.context}</pre>}
-            {(old || location?.reason) && (
-              <p className="rv-warning">{old ? "PR changed. Review the new diff before saving again." : location?.reason}</p>
+            {(!d.line || old || location?.reason) && (
+              <p className="rv-warning">{!d.line ? "Use Edit to choose a file and line before posting." : old ? "PR changed. Review the new diff before saving again." : location?.reason}</p>
             )}
             {location?.similar && <p className="rv-warning">A cached GitHub comment matches the line or text.</p>}
             {editor?.draft ? (
@@ -476,10 +510,10 @@ function DraftList({
                   {session && (
                     <ChoiceSelect
                       label="Refine comment"
-                      disabled={prompt.blocked}
                       value=""
-                      choices={refinements.map((name) => ({ id: name, name }))}
+                      choices={[...(!prompt.blocked && d.line ? refinements : []), "Use original"].map((name) => ({ id: name, name }))}
                       onChange={(value) => {
+                        if (value === "Use original") return keepOriginal(d);
                         if (value === "Custom") {
                           setCustom("Custom");
                           ask("");
@@ -495,20 +529,6 @@ function DraftList({
                       Refine
                     </ChoiceSelect>
                   )}
-                  <button
-                    className="secondary"
-                    onClick={() =>
-                      history
-                        ? versions(undefined)
-                        : void run("Loading history…", async (signal) =>
-                            versions(
-                              await api<ReviewVersion[]>(query("review", { ...refOf(target), history: d.id }), { signal })
-                            )
-                          )
-                    }
-                  >
-                    History
-                  </button>
                 </div>
                 {custom && session && (
                   <form
@@ -554,28 +574,10 @@ function DraftList({
                     </button>
                   </form>
                 )}
-                {history && (
-                  <div className="rv-history">
-                    {history.map((v) => (
-                      <details key={v.version}>
-                        <summary>
-                          v{v.version} · {stamp(v.updated)} · {v.title}
-                        </summary>
-                        <code>{lineLabel(v)}</code>
-                        <p className="rv-body">{v.body}</p>
-                        {v.version !== d.version && (
-                          <button className="secondary" onClick={() => edit({ initial: v, draft: d })}>
-                            Restore in editor
-                          </button>
-                        )}
-                      </details>
-                    ))}
-                  </div>
-                )}
                 <div className="rv-row">
                   <ChoiceSelect
                     label="Draft status"
-                    choices={reviewStages.map((name) => ({ id: name, name }))}
+                    choices={reviewStages.filter(name => d.line || name !== "Ready").map((name) => ({ id: name, name }))}
                     value={d.stage}
                     onChange={(stage) => change(d, { stage: stage as ReviewDraft["stage"] })}
                   />
@@ -618,11 +620,43 @@ function DraftList({
                         {items.some((x) => x.id !== d.id && !inactive(x)) ? "Added & next" : "Mark added"}
                       </button>
                     ) : (
-                      <button disabled={old || location?.state === "Invalid"} onClick={() => copyAndOpen(d)}>
+                      <button disabled={!d.line || old || location?.state === "Invalid"} onClick={() => copyAndOpen(d)}>
                         Copy & Open GitHub ↗
                       </button>
                     ))}
                 </div>
+                {d.version > 1 && (
+                  <div key={d.version} className="rv-history" role="group" aria-label="Previous versions">
+                    {Array.from({ length: Math.min(d.version, reviewVersionLimit) - 1 }, (_, index) => {
+                      const n = d.version - 1 - index;
+                      const v = history?.find(row => row.version === n);
+                      return (
+                        <details key={n} onToggle={e => {
+                          if (!e.currentTarget.open || history) return;
+                          void run("Loading history…", async signal => {
+                            const rows = await api<ReviewVersion[]>(query("review", { ...refOf(target), history: d.id }), { signal });
+                            if (!signal.aborted) versions(rows);
+                          });
+                        }}>
+                          <summary>v{n} · {v ? stamp(v.updated) + " · " + v.title : n === 1 ? "Original" : "Previous version"}</summary>
+                          {v && <>
+                            <code>{lineLabel(v)}</code>
+                            <p className="rv-body">{v.body}</p>
+                            <div className="rv-row">
+                              <button className="secondary" onClick={() => void run("Copying…", async () => {
+                                await copyText(v.body);
+                                tell("Copied v" + n + ".");
+                              })}>Copy v{n}</button>
+                              <button className="secondary" onClick={() => edit({ initial: v, draft: d })}>
+                                Restore in editor
+                              </button>
+                            </div>
+                          </>}
+                        </details>
+                      );
+                    })}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -637,6 +671,16 @@ function DraftList({
         <div className="rv-row rv-actions">
           {session && (
             <button
+              title="Save the original recommended comment from this session without rewriting"
+              disabled={!library || !!busy || !!editor || checking}
+              onClick={() => keepOriginal()}
+            >
+              Save original
+            </button>
+          )}
+          {session && (
+            <button
+              className="secondary"
               disabled={!library || !!busy || !!editor || checking || prompt.blocked}
               title={session.sample ? "Draft from this conversation" : "Ask the running session to save a local draft"}
               onClick={() => {
@@ -722,6 +766,15 @@ function DraftList({
           />
         ) : (
           <fieldset disabled={!!busy || checking}>
+            {originals?.options.map(item => (
+              <article key={item.key} className="rv-card rv-detail">
+                <code>{lineLabel(item)}</code>
+                <p className="rv-body">{item.body}</p>
+                <button onClick={() => void run("Saving…", signal => save(item, signal, originals.draft, item))}>
+                  Save this comment
+                </button>
+              </article>
+            ))}
             {editing()}
             {library && !items.length && !editor && (
               <div className="rv-empty">

@@ -16,7 +16,11 @@ export interface DocConflict {
   replyKey?: string;
 }
 export interface DocPage { items: DocSummary[]; more: boolean; mode: DocMode }
-export interface DocNotice { id?: string; action: "review" | "check" | "open" | "changed" | "ask" | "failed" }
+export interface DocNotice {
+  id?: string;
+  action: "review" | "check" | "open" | "changed" | "ask" | "failed";
+  links?: import("./pulls.js").LinkedPull[];
+}
 
 // Keep the exact source offsets, including CRLF. Never rewrite code samples.
 export function docTasks(text: string) {

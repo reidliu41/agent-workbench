@@ -13,8 +13,12 @@ export function query(path: string, values: object) {
 
 export async function linkPull(api: Api, link: PullLink & { folder?: string; unlink?: boolean }) {
   const links = await api<LinkedPull[]>("/api/pr/link", { method: "POST", body: JSON.stringify(link) });
-  window.dispatchEvent(new CustomEvent(linkChanged, { detail: { backendId: link.backendId, sessionId: link.sessionId, links } }));
+  notifyPullLinks(link.backendId, link.sessionId, links);
   return links;
+}
+
+export function notifyPullLinks(backendId: string, sessionId: string, links: LinkedPull[]) {
+  window.dispatchEvent(new CustomEvent(linkChanged, { detail: { backendId, sessionId, links } }));
 }
 
 export const refOf = ({ repo, number }: PullRef): PullRef => ({ repo, number });

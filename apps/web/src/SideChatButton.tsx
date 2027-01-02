@@ -13,11 +13,11 @@ interface Props {
   dismiss: (value: undefined) => void;
   unavailable?: string;
   selectionOnly?: boolean;
-  onReview?: (text:string)=>void;
+  onReview?: (text: string, original: boolean) => void;
 }
 
 function AskSelection({ host, selection, ask, dismiss, review }: {
-  host: HTMLElement; selection: TerminalTextSelection; ask?: () => void; review?: () => void; dismiss: () => void;
+  host: HTMLElement; selection: TerminalTextSelection; ask?: () => void; review?: (original: boolean) => void; dismiss: () => void;
 }) {
   const button = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -42,7 +42,10 @@ function AskSelection({ host, selection, ask, dismiss, review }: {
     {ask && <button type="button" onClick={ask}>
     <span className="side-symbol" aria-hidden="true"/>Ask in Side Chat
     </button>}
-    {review && <button type="button" onClick={review}>Review</button>}
+    {review && <>
+      <button type="button" title="Draft a review from this selection" onClick={() => review(false)}>Review</button>
+      <button type="button" title="Save the selected text to Review without rewriting" onClick={() => review(true)}>Save as is</button>
+    </>}
   </div>;
 }
 
@@ -62,7 +65,7 @@ export function SideChatButton({ taskId, token, host, visible, selection, dismis
     </button>}
     {area && createPortal(<>
       {selection && visible && (onReview || (!selectionOnly && !unavailable)) && <AskSelection host={area} selection={selection} dismiss={clear}
-        review={onReview && (() => {clear();onReview(selection.text);})}
+        review={onReview && ((original) => { clear(); onReview(selection.text, original); })}
         ask={selectionOnly || unavailable ? undefined : () => { setQuote(selection); clear(); setMode("open"); }} />}
       {mode && <Suspense fallback={null}>
         <SideChatWindow taskId={taskId} token={token} host={area} visible={visible && open}

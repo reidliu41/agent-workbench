@@ -317,7 +317,13 @@
 }
 .rv-history {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+}
+.rv-history:not(:has(details[open])) {
+  max-height: 10em;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .rv-history details {
   padding: 7px;
@@ -327,7 +333,14 @@
 .rv-history summary {
   color: var(--aw-mint);
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: .94em;
 }
+.rv-history summary:hover { color: var(--aw-accent); }
+.rv-history details[open] summary { white-space: normal; margin-bottom: 6px; }
+.rv-history .rv-body { margin-block: 8px; }
 .rv-empty {
   text-align: center;
   justify-items: center;

@@ -556,7 +556,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
             actions={<>
               {(task.backendId === "codex" || (supportsSkills && features.review === 1 && textSelection)) && <SideChatButton
-                selectionOnly={task.backendId !== "codex"} onReview={features.review === 1 ? text=>openReview({text}) : undefined} key={task.id} taskId={task.id} token={token} host={outputRef}
+                selectionOnly={task.backendId !== "codex"} onReview={features.review === 1 ? (text, original) => openReview({ text, original }) : undefined} key={task.id} taskId={task.id} token={token} host={outputRef}
                 selection={textSelection} dismiss={setTextSelection} visible={visible && !selectingCommands && !(mobile && sideOpen)}
                 unavailable={features.sideChat !== 1 ? "Restart the Workbench gateway when it is safe to interrupt running tasks."
                   : network && network !== "auto" ? "Side Chat requires a Codex session with Connection set to Auto."

@@ -13,6 +13,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { selectWorkspaceView } from "./workspace-views.mjs";
 import { generate, suggestPull, parseLocation } from "../apps/web/src/review/model.ts";
 import { locateReview } from "../apps/server/src/reviewDrafts.ts";
+import { extractReviewOriginals } from "../packages/core/src/integrations/reviewOriginals.ts";
 
 assert.equal(suggestPull("PR: https://github.com/sample/scheduler/pull/42/files"), "sample/scheduler#42");
 assert.equal(suggestPull("sample/scheduler#1 and sample/scheduler#2"), "");
@@ -65,6 +66,19 @@ assert.equal(locate({ line: 89 }).state, "Invalid");
 assert.equal(locate({ line: 90 }).state, "Invalid");
 assert.equal(locate({ sha: baseSha }).state, "Outdated");
 const template = "用中文提问，说明具体风险。";
+const agreed = "The `queue` grows before the check.\n\nWhat happens to the last task?\n\nCould we check first?";
+const proposal = (revision) => [
+  "[scheduler](https://github.com/" + repo + "/blob/" + revision + "/" + path + "#L14)",
+  "标在这里：", "```ts", "checkLimit();", "```", "**推荐英文 Comment：**", "",
+  ...agreed.split("\n").map(s => s ? "> " + s : ">"), "", "中文意思：", "> This translation must stay out.",
+].join("\n");
+const transcript = (...answers) => writeFile(thread.path, answers.map(last_agent_message => JSON.stringify({
+  type: "event_msg", payload: { type: "task_complete", last_agent_message },
+})).join("\n") + "\n");
+assert.deepEqual(extractReviewOriginals("A quote\n> unrelated", ref), []);
+assert.deepEqual(extractReviewOriginals("```md\nRecommended comment:\n> nested\n```", ref), []);
+assert.equal(extractReviewOriginals("Final comment:\n```markdown\nHi `there`\n```", ref)[0].body, "Hi `there`");
+assert.equal(extractReviewOriginals(proposal(sha), ref)[0].body, agreed);
 const extra = "Use two sentences only.";
 let terminalPrompt;
 await generate(
@@ -131,6 +145,7 @@ let app, browser, page;
 try {
   await mkdir(socketDir);
   await writeFile(state, JSON.stringify({ threads: [thread] }));
+  await transcript("Discuss the queue.");
   await writeFile(
     command,
     (await readFile(new URL("fixtures/codex-cli.mjs", import.meta.url), "utf8")).replace("0.174.0", "0.179.0"),
@@ -226,13 +241,95 @@ try {
     await page.getByRole("option", { name, exact: true }).click();
   };
   const terminal = page.locator(".xterm-screen");
-  async function reviewSelection() {
+  // Exercise the packaged CLI in a separate process. The first PR has never
+  // been opened in the gateway. Only anonymous overview reads are allowed.
+  const fixture = join(root, "overview.mjs");
+  const requests = join(root, "reads.txt");
+  await writeFile(fixture, `
+    import { appendFileSync } from "node:fs";
+    import assert from "node:assert/strict";
+    globalThis.fetch = async (input, init = {}) => {
+      assert.equal(init.method ?? "GET", "GET");
+      assert.equal(new Headers(init.headers).has("authorization"), false);
+      assert.ok(["43", "44"].some(n => input === "https://api.github.com/repos/sample/scheduler/pulls/" + n));
+      const number = Number(input.split("/").pop());
+      appendFileSync(${JSON.stringify(requests)}, String(number) + "\\n");
+      return Response.json({ number, title: "Test revision", state: "open",
+        head: { sha: "a".repeat(40) }, base: { sha: "b".repeat(40) }, changed_files: 1 });
+    };
+  `);
+  const cli = (args, input) =>
+    JSON.parse(
+      execFileSync(process.execPath, ["--import", fixture, "dist/cli/index.js", "review", ...args], {
+        input, encoding: "utf8", stdio: "pipe",
+        env: { HOME: root, PATH: process.env.PATH, CODEX_THREAD_ID: thread.id, AGENT_WORKBENCH_STORE_PATH: store,
+          CODEX_CLI_COMMAND: command, AGENT_WORKBENCH_TEST_CODEX_STATE: state, CODEX_HOME: root },
+      })
+    );
+  const draft = (title) => JSON.stringify({ ...example, title });
+  const third = "https://github.com/" + repo + "/pull/43/files";
+  const fourth = repo + "#44";
+  const saveArgs = (pr, head = sha) => ["save", "--pr", pr, "--sha", head];
+  const linked = () => api("links?backendId=codex&sessionId=" + thread.id).then(response => response.json());
+  assert.deepEqual(cli(["list"]).links, []);
+  assert.throws(() => cli(saveArgs("#43"), draft("Unqualified")));
+  assert.throws(() => cli(saveArgs(third), JSON.stringify({ ...example, line: 0 })));
+  await assert.rejects(readFile(requests), { code: "ENOENT" });
+  const autoDraft = cli(saveArgs(third), draft("First discussion"));
+  assert.equal(autoDraft.stage, "Draft");
+  await rv.getByText("First discussion", { exact: true }).waitFor();
+  await rv.getByText("Verified", { exact: true }).waitFor();
+  await page.locator(".pr-session-links").getByText(/#43/).waitFor();
+  assert.equal(cli(["list"]).items[0].id, autoDraft.id);
+  await shot(rv, "auto-link");
+  const initial = cli(["list", "--pr", fourth]);
+  assert.equal(initial.linked, false);
+  assert.equal(initial.sha, sha);
+  assert.throws(() => cli(saveArgs(fourth, baseSha), draft("Outdated")));
+  assert.throws(() => cli([...saveArgs(fourth), "--id", autoDraft.id, "--revision", "1"], draft("Wrong PR")));
+  assert.deepEqual((await linked()).map(p => p.number), [43]);
+  const next = cli(saveArgs(fourth), draft("Second discussion"));
+  await rv.getByText("Second discussion", { exact: true }).waitFor();
+  await rv.getByText("Verified", { exact: true }).waitFor();
+  assert.equal(await rv.getByLabel("Review pull request", { exact: true }).getAttribute("value"), fourth);
+  assert.equal(cli(["list"]).links.length, 2);
+  assert.throws(() => cli(["save", "--sha", sha], draft("Ambiguous")));
+  assert.equal(cli(saveArgs(fourth), draft("Second discussion")).id, next.id);
+  assert.equal(cli(["list", "--pr", fourth]).items.length, 1);
+  assert.deepEqual((await linked()).map(p => p.number), [44, 43]);
+  assert.equal(await readFile(requests, "utf8"), "43\n44\n");
+  assert.equal(cli(["list", "--pr", third, "--refresh"]).items[0].id, autoDraft.id);
+  assert.equal(await readFile(requests, "utf8"), "43\n44\n43\n");
+  assert.equal(writes.length, 0);
+  assert.equal(auth.length, 0);
+  await click("Close review");
+  await rv.waitFor({ state: "hidden" });
+  await transcript(proposal(sha));
+  assert.throws(() => cli(["save", "--pr", third], draft("Missing revision")));
+  assert.throws(() => cli(["save", "--pr", third, "--sha", baseSha, "--original"]));
+  const directStart = performance.now();
+  const direct = cli(["save", "--pr", third, "--original"]);
+  assert.equal(direct.needsLocation, false);
+  await rv.getByText("Verified", { exact: true }).waitFor();
+  assert.equal(await rv.locator(".rv-body").textContent(), agreed);
+  console.log("One CLI command to visible original in closed Review panel (ms)", Math.round(performance.now() - directStart));
+  assert.equal(calls.length, 0);
+  assert.equal(await readFile(requests, "utf8"), "43\n44\n43\n");
+  await click("Close review");
+  await transcript("Discuss the queue.");
+  for (const n of [43, 44]) {
+    assert.equal((await api("link", { repo, number: n, backendId: "codex", sessionId: thread.id, unlink: true })).status, 200);
+  }
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".xterm-rows")?.textContent.includes("SESSION"));
+  console.log("CLI first-save linking, cached reads, revision checks, ambiguity and live panel selection passed.");
+  async function reviewSelection(action = "Review") {
     const { x, y } = await terminal.boundingBox();
     await page.mouse.move(x + 2, y + 2);
     await page.mouse.down();
     await page.mouse.move(x + 64, y + 2, { steps: 10 });
     await page.mouse.up();
-    await click("Review", page.locator(".side-ask"));
+    await click(action, page.locator(".side-ask"));
   }
   await reviewSelection();
   await rv.getByLabel("Link review PR").fill("https://github.com/" + repo + "/pull/42");
@@ -266,14 +363,16 @@ try {
   await choose("Refine comment", "Shorter");
   await rv.getByText("Check the limit first?", { exact: true }).waitFor();
   assert.ok(calls.at(-1).includes(extra) && calls.at(-1).includes(template));
-  await click("History");
-  await rv.locator(".rv-history details").nth(1).waitFor();
-  assert.equal(await rv.locator(".rv-history details").count(), 2);
+  const versions = rv.getByRole("group", { name: "Previous versions" });
+  assert.equal(await versions.locator("details").count(), 1);
+  assert.equal(await versions.locator("details[open]").count(), 0);
+  assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").filter(r => r.name.includes("&history=")).length), 0);
   await rv.locator(".rv-history summary").last().click();
+  await click("Copy v1");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), example.body);
   await click("Restore in editor");
   assert.equal(await rv.getByLabel("Review comment").inputValue(), example.body);
   await click("Cancel");
-  await click("History");
   await choose("Draft status", "Ready");
   await rv.getByText("1 ready", { exact: false }).waitFor();
   assert.equal(await rv.getByText("Review & submit").count(), 0);
@@ -284,6 +383,9 @@ try {
   const list = async () => (await (await api("review" + q)).json()).items;
   const first = (await list())[0];
   assert.equal(first.version, 3);
+  assert.equal(await versions.locator("details").count(), 2);
+  assert.equal(await versions.locator("details[open]").count(), 0);
+  await shot(rv, "review-versions");
   assert.equal((await api("review" + q, { id: first.id, revision: 1, stage: "Added" })).status, 409);
   const popup = page.waitForEvent("popup");
   await click("Copy & Open GitHub ↗");
@@ -338,14 +440,6 @@ try {
   await click("Delete draft");
   await rv.locator(".rv-card-title").nth(1).waitFor({ state: "detached" });
   await click("Close review");
-  const cli = (args, input) =>
-    JSON.parse(
-      execFileSync(process.execPath, ["--import", "tsx", "apps/cli/src/index.ts", "review", ...args], {
-        input,
-        encoding: "utf8",
-        env: { HOME: root, PATH: process.env.PATH, CODEX_THREAD_ID: thread.id, AGENT_WORKBENCH_STORE_PATH: store },
-      })
-    );
   assert.equal(cli(["list"]).items.length, 1);
   const second = cli(
     ["save", "--sha", sha],
@@ -373,6 +467,85 @@ try {
   await shot(rv, "review-cards");
   await choose("Review prompt", "Default · English");
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), promptKey), null);
+  const callCount = calls.length;
+  await transcript(proposal(baseSha), "The review panel is open.");
+  const originalList = cli(["list", "--discussion"]).originals;
+  assert.equal(originalList.length, 1);
+  assert.equal(originalList[0].body, agreed);
+  const saveOriginal = ["save", "--sha", sha, "--original", originalList[0].key];
+  assert.throws(() => cli([...saveOriginal, "--id", second.id, "--revision", "1"]));
+  const start = performance.now();
+  await click("Save original");
+  await rv.getByText("Outdated", { exact: true }).waitFor();
+  console.log("Original click to visible local draft (ms)", Math.round(performance.now() - start));
+  assert.equal(await rv.locator(".rv-body").textContent(), agreed);
+  assert.equal(await rv.getByText("Copy & Open GitHub ↗").isDisabled(), true);
+  const kept = (await list())[0];
+  assert.deepEqual([kept.sha, kept.path, kept.line, kept.body], [baseSha, path, 14, agreed]);
+  assert.equal((await list()).find(d => d.id === second.id).revision, 2);
+  await shot(rv, "review-original");
+  const dedup = cli(saveOriginal);
+  assert.equal(dedup.needsLocation, true);
+  assert.equal(dedup.id, kept.id);
+  assert.equal(cli(["save", "--original"]).id, kept.id);
+  await rv.getByText("Outdated", { exact: true }).waitFor();
+  await transcript(proposal(sha));
+  assert.throws(() => cli(saveOriginal));
+  await click("From discussion");
+  await rv.getByText("Verified", { exact: true }).waitFor();
+  assert.equal(await rv.locator(".rv-body").textContent(), agreed);
+  await click("Copy");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), agreed);
+  await transcript(proposal(sha) + "\n\nRecommended comment:\n> A different finding.");
+  assert.throws(() => cli(["save", "--sha", sha, "--original"]));
+  await click("Save original");
+  await rv.getByText("Choose the original comment to save.").waitFor();
+  assert.equal(await rv.getByText("Save this comment", { exact: true }).count(), 2);
+  await transcript(proposal(sha), "Checking https://github.com/" + repo + "/pull/333");
+  assert.deepEqual(cli(["list", "--discussion"]).originals, []);
+  await transcript("A discussion without a proposed comment.");
+  await click("Save original");
+  await rv.getByText(/No labelled comment/).waitFor();
+  await click("Close review");
+  const selectedStart = performance.now();
+  await reviewSelection("Save as is");
+  await rv.getByText(/Use Edit to choose a file/).waitFor();
+  console.log("Selection to visible local draft (ms)", Math.round(performance.now() - selectedStart));
+  const captured = (await list())[0];
+  assert.match(captured.body, /^SESS/);
+  assert.equal(captured.line, 0);
+  assert.equal((await api("review" + q, { id: captured.id, revision: 1, stage: "Ready" })).status, 400);
+  assert.equal(await rv.getByText("Copy & Open GitHub ↗").isDisabled(), true);
+  await click("Edit");
+  assert.equal(await rv.getByLabel("Review comment").inputValue(), captured.body);
+  await rv.getByLabel("File path").fill(path + ":14");
+  await rv.getByLabel("File path").press("Tab");
+  await click("Save draft");
+  await rv.getByText("Verified", { exact: true }).waitFor();
+  await transcript(proposal(sha));
+  const revise = ["save", "--original", "--id", captured.id, "--revision"];
+  assert.equal(cli([...revise, "2"]).version, 3);
+  await rv.getByText(/v3 · Latest/).waitFor();
+  assert.equal(await rv.locator(".rv-detail > .rv-body").textContent(), agreed);
+  assert.equal(await versions.locator("details").count(), 2);
+  assert.equal(await versions.locator("details[open]").count(), 0);
+  await versions.locator("summary").first().click();
+  await click("Copy v2");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), captured.body);
+  assert.equal(cli([...revise, "3"]).version, 3);
+  await transcript(proposal(sha).replace("check first?", "check before enqueueing?"));
+  await choose("Refine comment", "Use original");
+  await rv.getByText(/v4 · Latest/).waitFor();
+  assert.equal(await rv.locator(".rv-detail > .rv-body").textContent(), agreed.replace("check first?", "check before enqueueing?"));
+  assert.equal(await versions.locator("details[open]").count(), 0);
+  await transcript("A discussion without a proposed comment.");
+  assert.equal(calls.length, callCount);
+  assert.equal(writes.length, 0);
+  // Keep later batch, stale location and mobile scenarios independent of these cards.
+  for (const d of await list()) {
+    if (![second.id, first.id].includes(d.id))
+      assert.equal((await api("review" + q, { id: d.id, revision: d.revision, remove: true })).status, 200);
+  }
   await click("Close review");
   await selectWorkspaceView(page, "Settings");
   const toggle = page.getByRole("switch", { name: "Enable GitHub submission" });

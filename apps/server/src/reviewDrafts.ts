@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type Database from "better-sqlite3";
-import { ReviewStore, reviewError, type ReviewChange } from "@agent-workbench/core";
+import { ReviewStore, reviewError, reviewOriginals, type ReviewChange } from "@agent-workbench/core";
 import {
   pullUrl,
   type PullEntry,
@@ -13,10 +13,13 @@ import {
   type ReviewSubmission,
 } from "@agent-workbench/protocol";
 import { registerReviewConnection } from "./githubReview.js";
+import { transcriptPath } from "./sessionHandoffs.js";
 
 type Query = Record<string, unknown>;
 export function locateReview(draft: ReviewDraft, head: PullOverview, patch?: string): ReviewLocation {
   const fallback = pullUrl(draft) + "/files";
+  if (!draft.line || !draft.path)
+    return { state: "Invalid", url: fallback, reason: "Choose a file and line in Edit before posting." };
   if (draft.sha !== head.sha || draft.baseSha !== head.baseSha)
     return { state: "Outdated", url: fallback, reason: "Revision changed. Check the new diff and save the location again." };
   const invalid: ReviewLocation = {
@@ -59,6 +62,7 @@ export function locateReview(draft: ReviewDraft, head: PullOverview, patch?: str
 interface Sources {
   db: () => Database.Database;
   target: (query: Query) => PullRef;
+  session: (query: Query) => readonly [string, string];
   head: (ref: PullRef, live: boolean) => Promise<PullOverview>;
   files: (pull: PullOverview, page: number) => Promise<{ items: PullEntry[]; more: boolean }>;
   comments: (pull: PullOverview) => PullEntry[];
@@ -73,6 +77,19 @@ export function registerReviewDrafts(app: FastifyInstance, src: Sources) {
     if (sending.has(key(ref))) reviewError("This review is being sent.", 409);
   };
   const route = "/api/pr/review";
+  app.get<{ Querystring: Query }>(route + "/originals", async ({ query }, reply) => {
+    reply.header("cache-control", "private, no-store");
+    const ref = src.target(query);
+    const [backend, id] = src.session(query);
+    try {
+      const path = backend === "codex" || backend === "claude" ? await transcriptPath(id, backend) : undefined;
+      return await reviewOriginals(ref, backend, id, path, query.latest === "1");
+    } catch (error) {
+      // A new session without a transcript can still draft from its live context.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      reviewError("Could not read this discussion. Select the comment and use Save as is.", 409);
+    }
+  });
   app.get<{ Querystring: { id: string } }>(route + "/target", async ({ query }) => {
     store();
     const ref =
@@ -117,7 +134,7 @@ export function registerReviewDrafts(app: FastifyInstance, src: Sources) {
   }
   async function verify(ref: PullRef, drafts: ReviewDraft[], live: boolean) {
     const head = await src.head(ref, live);
-    const paths = new Set(drafts.filter((d) => d.sha === head.sha && d.baseSha === head.baseSha).map((d) => d.path));
+    const paths = new Set(drafts.filter((d) => d.line && d.sha === head.sha && d.baseSha === head.baseSha).map((d) => d.path));
     const patches = new Map<string, string>();
     for (let i = 1; paths.size && i <= 30; i++) {
       const page = await src.files(head, i);

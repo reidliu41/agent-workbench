@@ -1,6 +1,7 @@
 import type { PullRef } from "./pulls.js";
 
 export const reviewStages = ["Draft", "Discussing", "Ready", "Added", "Submitted", "Dismissed"] as const;
+export const reviewVersionLimit = 20;
 export type ReviewStage = (typeof reviewStages)[number];
 export interface ReviewText {
   title: string;
@@ -9,6 +10,10 @@ export interface ReviewText {
   side: "LEFT" | "RIGHT";
   line: number;
   start?: number;
+}
+export interface ReviewOriginal extends ReviewText {
+  key: string;
+  originalSha?: string;
 }
 export interface ReviewVersion extends ReviewText {
   sha: string;

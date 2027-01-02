@@ -9,7 +9,7 @@ import {
 } from "@agent-workbench/protocol";
 import { sampleSession } from "../sampleSession";
 
-export type ReviewRequest = { text?: string; id?: string; line?: ReviewText };
+export type ReviewRequest = { text?: string; original?: boolean; id?: string; line?: ReviewText };
 export type Session = {
   id: string;
   prompt?: string;
@@ -23,6 +23,7 @@ export type Library = { sha: string; baseSha?: string; items: ReviewDraft[] };
 export const keyOf = (ref: PullRef) => ref.repo + "#" + ref.number;
 export const selection = ({ id, revision }: ReviewDraft) => ({ id, revision });
 export function lineLabel({ path, line, start, side }: ReviewText) {
+  if (!line) return "Needs location";
   return path + " · " + (side === "LEFT" ? "−" : "") + "L" + (start ? start + "–" : "") + line;
 }
 export function plain({ path, line, start, side, title, body }: ReviewText): ReviewText {
@@ -72,7 +73,8 @@ export async function generate(
         JSON.stringify(writing) +
         "\n"
       : " ";
-  const question = guidance + " PR " + target + " at " + sha + "." + preferences + instruction;
+  const preserve = draft ? "" : " If a final comment was agreed, keep its exact Markdown, language, paragraphs and target unless explicitly asked to rewrite. Never substitute a different file or line. Leave an uncertain location unset.";
+  const question = guidance + preserve + " PR " + target + " at " + sha + "." + preferences + instruction;
   const material = JSON.stringify({ selection: quote, comment: draft && plain(draft) });
   if (material.length > SIDE_QUOTE_LIMIT) throw new Error("Select a shorter passage, or use Edit for a long comment.");
   if (!session.sample) {

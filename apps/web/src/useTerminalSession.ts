@@ -1,4 +1,5 @@
 import { apiFetch, LoginError, openSocket } from "./gatewayAuth";
+import { notifyPullLinks } from "./pulls/api";
 import { useEffect, useRef, useState } from "react";
 import { Terminal, type ILinkHandler, type IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -486,7 +487,10 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
         if (message.type === "shell.layout" && message.shellLayout) layoutRef.current?.(message.shellLayout);
         if (message.type === "docs.notice" && channel === "terminal") {
           if (message.doc?.action === "check" && message.doc.id) setCheckNotice({ action: "check", id: message.doc.id });
-          else if (message.doc?.action === "review" && message.doc.id) setReviewNotice({id:message.doc.id});
+          else if (message.doc?.action === "review" && message.doc.id) {
+            if (message.doc.links) notifyPullLinks(task.backendId, task.agentSessionId ?? task.id, message.doc.links);
+            setReviewNotice({id:message.doc.id});
+          }
           else setDocNotice(message.doc);
         }
         if (message.type === "capture.ready" && channel === "terminal") setCaptureVersion(version => version + 1);

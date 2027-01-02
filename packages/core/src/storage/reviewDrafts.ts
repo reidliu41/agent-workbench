@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import {
   reviewStages,
+  reviewVersionLimit,
   type PullRef,
   type ReviewDraft,
   type ReviewVersion,
@@ -13,11 +14,14 @@ import {
 export function reviewError(message: string, statusCode = 400): never {
   throw Object.assign(new Error(message), { statusCode, code: "PULL_ERROR" });
 }
-export function reviewText(input: ReviewText): ReviewText {
+export function reviewText(input: ReviewText, original = false): ReviewText {
   const valid = (s: string, n: number) => typeof s === "string" && !!s.trim() && s.length <= n && !s.includes("\0");
   if (!input || !valid(input.title, 160) || !valid(input.body, 16000))
     reviewError("Enter a short title and a comment (up to 16,000 characters).");
   const { path, line, start, side } = input;
+  // Only an explicit local capture may be saved before a line is chosen.
+  if (original && path === "" && line === 0 && start === undefined && side === "RIGHT")
+    return { title: input.title.trim(), body: input.body, path, line, side };
   if (!valid(path, 1024) || /[\x00-\x1f\x7f]/.test(path) || path.split("/").some((p) => !p || p === "." || p === ".."))
     reviewError("Enter the exact file path relative to the repository.");
   if (
@@ -29,7 +33,7 @@ export function reviewText(input: ReviewText): ReviewText {
     reviewError("Check the side, first and last line.");
   return {
     title: input.title.trim(),
-    body: input.body.trim(),
+    body: original ? input.body : input.body.trim(),
     path,
     line,
     side,
@@ -39,6 +43,8 @@ export function reviewText(input: ReviewText): ReviewText {
 
 export type ReviewChange = Partial<ReviewSelection> & {
   content?: ReviewText;
+  original?: boolean;
+  originalSha?: string;
   stage?: ReviewStage;
   pinned?: boolean;
   remove?: boolean;
@@ -102,32 +108,35 @@ export class ReviewStore {
         let data: ReviewDraft;
         if (change.content) {
           if (!base || !/^[a-f0-9]{40,64}$/.test(base.sha)) reviewError("Open this PR to load its revision first.");
-          const content = reviewText(change.content);
+          const original = change.original === true;
+          const content = reviewText(change.content, original);
+          const anchor = original && change.originalSha;
+          if (anchor && (typeof anchor !== "string" || !/^[a-f0-9]{40,64}$/.test(anchor)))
+            reviewError("Invalid original revision.");
+          // An old link must remain visibly outdated even if the same line
+          // number also happens to be present in today's diff.
+          const outdated = anchor && anchor !== base.sha;
           const id = old?.id ?? randomUUID();
           const version: ReviewVersion = {
             ...content,
             version: (old?.version ?? 0) + 1,
             updated,
-            sha: base.sha,
-            baseSha: base.baseSha,
+            sha: anchor || base.sha,
+            baseSha: outdated ? undefined : base.baseSha,
           };
+          const same = (d: ReviewDraft) =>
+            d.path === content.path && d.line === content.line && d.side === content.side &&
+            d.start === content.start && d.body === content.body &&
+            d.sha === version.sha && d.baseSha === version.baseSha;
+          if (old && original && same(old)) return old;
           if (!old) {
             const list = this.list(ref);
-            const duplicate = list.find(
-              (d) =>
-                d.path === content.path &&
-                d.line === content.line &&
-                d.side === content.side &&
-                d.start === content.start &&
-                d.body === content.body &&
-                d.sha === base.sha &&
-                d.baseSha === base.baseSha
-            );
+            const duplicate = list.find(same);
             if (duplicate) return duplicate;
             if (list.length >= 250) reviewError("Remove old drafts before adding more to this PR.");
           }
           this.db.prepare("INSERT INTO review_versions VALUES(?,?,?)").run(id, version.version, JSON.stringify(version));
-          this.db.prepare("DELETE FROM review_versions WHERE id=? AND version<=?").run(id, version.version - 20);
+          this.db.prepare("DELETE FROM review_versions WHERE id=? AND version<=?").run(id, version.version - reviewVersionLimit);
           data = {
             ...version,
             repo: ref.repo,
@@ -139,6 +148,7 @@ export class ReviewStore {
             revision: (old?.revision ?? 0) + 1,
           };
         } else {
+          if (old && !old.line && change.stage === "Ready") reviewError("Choose a file and line in Edit first.");
           if (
             !old ||
             !((change.stage && reviewStages.includes(change.stage)) || typeof change.pinned === "boolean") ||

@@ -26,6 +26,7 @@ import { SHELL_SELECTION_LIMIT, VOICE_WINDOW_MS, type ShellSelectionTarget, type
 import { codexBrowserEnvironment } from "./codexBrowserEnvironment.js";
 import { readLessonReply } from "./learnReplies.js";
 import { registerPullRequests } from "./pullRequests.js";
+export { reviewLibrary } from "./pullRequests.js";
 import { registerNoteBoard } from "./noteBoard.js";
 import { registerDocuments } from "./documents.js";
 import { registerStudyNotes } from "./studyNotes.js";
@@ -564,7 +565,10 @@ export async function prepareGateway(
   const docSkills = typeof skills.bundledSkill !== "function" && typeof skills.captureSkill === "function"
     ? new NativeSkillLibrary(options.skillHome) : skills;
   const docs = await registerDocuments(app, store.path, docSkills,
-    sessionTask, center, (backend, session, doc) => TerminalManager.documentNotice(terminals, backend, session, doc));
+    sessionTask, center, (backend, session, doc) => {
+      if (doc.action === "review") doc.links = pulls.links(backend, session, true);
+      TerminalManager.documentNotice(terminals, backend, session, doc);
+    });
   app.get("/api/sessions/:id/skills", async (request, reply) => {
     reply.header("cache-control", "no-store");
     return skills.list(await sessionTask((request.params as { id: string }).id));

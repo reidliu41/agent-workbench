@@ -1399,11 +1399,14 @@ label.stack-session-choice { align-items: start; border-radius: 5px; cursor: poi
 .native-terminal-output .side-ask {
   padding: 0;
   gap: 0;
+  max-width: calc(100% - 8px);
+  flex-wrap: wrap;
   position: absolute;
   z-index: 10;
   box-shadow: 0 4px 16px #0009;
   font-size: 13px;
-  height: 31px;
+  height: auto;
+  min-height: 31px;
   color: var(--aw-accent);
 }
 
