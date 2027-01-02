@@ -244,6 +244,7 @@ function App(): React.JSX.Element {
   const sideClass = view === "notes" ? "with-note-session" : "with-pr-session";
   const mixed = split && panes.some(p => p.session.backendId !== backendId);
   const activeKey = sidePane ? sessionKey(sidePane.session) : sessionId && backendId + ":" + sessionId;
+  const mobilePanel = mobile && activeKey && navigation.ui.panels?.[activeKey] ? navigation.panelMemory(activeKey) : undefined;
   const canSplit = !mobile && view === "session" && Boolean(sessionId && panes.length);
   const drag = usePaneDrag(canSplit, panes.map(p => sessionKey(p.session)), session => openSession(session, true));
   const activePane = panes.find(p => sessionKey(p.session) === activeKey);
@@ -541,8 +542,11 @@ function App(): React.JSX.Element {
       </WorkspaceSidebar>
       <section className={sidePane ? "native-main-panel " + sideClass : "native-main-panel"}>
         {mobile && view === "session" && sessionId && <header className="mobile-session-bar">
-          <div className="mobile-back"><button type="button" className="secondary" onClick={() => navigation.navigate({ view: "session", sessionId: undefined, returnView: undefined })}>
-            <span aria-hidden="true">‹</span> {projects ? "Projects" : "Sessions"}
+          <div className="mobile-back"><button type="button" className="secondary" onClick={() => {
+            if (mobilePanel) mobilePanel.save(undefined);
+            else navigation.navigate({ view: "session", sessionId: undefined, returnView: undefined });
+          }}>
+            <span aria-hidden="true">‹</span> {mobilePanel ? (mix ? "Discussion" : "Agent CLI") : projects ? "Projects" : "Sessions"}
           </button></div>
           <strong>{backends.find(item => item.id === backendId)?.name ?? backendId}</strong>
           {activity}

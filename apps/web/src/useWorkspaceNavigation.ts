@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PullRef, SessionBoardColumn } from "@agent-workbench/protocol";
+import { mobile } from "./mobile";
 import type { StudyView } from "./StudyMenu";
 
 export type WorkspaceView = "session" | "settings" | "board" | "graph" | "notes" | "prs";
@@ -14,8 +15,17 @@ export interface WorkspaceRoute {
 export interface BoardViewport { left: number; columns: Partial<Record<SessionBoardColumn, number>> }
 export type SessionPanel = "shell" | "Checks" | "Review" | StudyView | PullRef;
 export interface PanelMemory {
-  initial?: SessionPanel;
+  panel?: SessionPanel;
   save: (panel?: SessionPanel) => void;
+}
+// Full-screen panels follow Back/Forward. Desktop panes keep independent local state.
+export function useSessionPanel(memory: PanelMemory) {
+  const [local, setLocal] = useState(memory.panel);
+  function select(panel?: SessionPanel) {
+    if (!mobile) setLocal(panel);
+    memory.save(panel);
+  }
+  return [mobile ? memory.panel : local, select] as const;
 }
 interface WorkspaceUI {
   search: string;
@@ -23,7 +33,7 @@ interface WorkspaceUI {
   paneIds?: string[];
   panels?: Record<string, SessionPanel>;
 }
-interface HistoryEntry { id: string; ui: WorkspaceUI }
+interface HistoryEntry { id: string; ui: WorkspaceUI; panelKey?: string }
 const stateKey = "agentWorkbenchNavigation";
 let sequence = 0;
 const newId = () => `${Date.now().toString(36)}-${++sequence}`;
@@ -58,6 +68,9 @@ function initialEntry(): HistoryEntry {
 function saveEntry(entry: HistoryEntry, url = window.location.href): void {
   window.history.replaceState({ ...window.history.state, [stateKey]: entry }, "", url);
 }
+function mobileSession(route: WorkspaceRoute) {
+  return mobile && route.view === "session" && route.sessionId ? route.backendId + ":" + route.sessionId : undefined;
+}
 
 export function useWorkspaceNavigation() {
   const [route, setRoute] = useState(readRoute);
@@ -65,13 +78,27 @@ export function useWorkspaceNavigation() {
   const current = useRef({ route, entry });
   const snapshots = useRef(new Map([[entry.id, entry.ui]]));
   const [, renderUI] = useState(0);
+  const closingPanel = useRef(false);
 
   useEffect(() => {
     // Keep the initial backend explicit even if another tab changes its preference.
-    saveEntry(current.current.entry, routeUrl(current.current.route).href);
+    const { entry, route } = current.current;
+    const key = mobileSession(route);
+    // Older tabs saved a full-screen panel directly over the session entry.
+    if (key && entry.ui.panels?.[key] && (entry.panelKey !== key || window.history.length === 1)) {
+      const panels = { ...entry.ui.panels };
+      delete panels[key];
+      saveEntry({ id: newId(), ui: { ...entry.ui, panels } }, routeUrl(route).href);
+      entry.panelKey = key;
+      window.history.pushState({ ...window.history.state, [stateKey]: entry }, "");
+    } else saveEntry(entry, routeUrl(route).href);
     const persist = () => saveEntry(current.current.entry);
     const visibility = () => { if (document.visibilityState === "hidden") persist(); };
     const pop = () => {
+      closingPanel.current = false;
+      // Panel entries are saved immediately. Discard their in-memory copies when
+      // leaving so repeated open/close cycles don't retain discarded forward entries.
+      if (current.current.entry.panelKey) snapshots.current.delete(current.current.entry.id);
       const target = initialEntry();
       target.ui = snapshots.current.get(target.id) ?? target.ui;
       current.current = { route: readRoute(), entry: target };
@@ -102,6 +129,8 @@ export function useWorkspaceNavigation() {
       ui = { ...ui, paneIds: remaining.length > 1 ? remaining : undefined, panels };
     }
     const target: HistoryEntry = { id: options.replace ? current.current.entry.id : newId(), ui };
+    const panelKey = current.current.entry.panelKey;
+    if (options.replace && panelKey && panelKey === mobileSession(next)) target.panelKey = panelKey;
     window.history[options.replace ? "replaceState" : "pushState"]({ ...window.history.state, [stateKey]: target }, "", url);
     snapshots.current.set(target.id, target.ui);
     current.current = { route: next, entry: target };
@@ -129,21 +158,38 @@ export function useWorkspaceNavigation() {
     return ids?.includes(key) ? ids : [key];
   }, []);
   const getEntryId = useCallback(() => current.current.entry.id, []);
-  // Save only the panel identity alongside the existing per-tab split layout.
-  // The pane owns rendering. No app-wide update or history write on resize.
+  // Give a mobile panel one history entry, with the same URL and mounted terminal.
+  // Switching tools replaces that entry. Closing it returns to the original session.
   function panelMemory(key: string): PanelMemory {
     return {
-      initial: current.current.entry.ui.panels?.[key],
+      panel: current.current.entry.ui.panels?.[key],
       save(panel) {
-        const target = current.current.entry;
-        if (target.ui.panels?.[key] === panel) return;
+        const { entry: target, route } = current.current;
+        const previous = target.ui.panels?.[key];
+        if (previous === panel) return;
+        const fullScreen = mobileSession(route) === key;
+        if (fullScreen && !panel && target.panelKey === key) {
+          if (!closingPanel.current) {
+            closingPanel.current = true;
+            window.history.back();
+          }
+          return;
+        }
         const panels = { ...target.ui.panels };
         if (panel) panels[key] = panel;
         else delete panels[key];
-        target.ui = { ...target.ui, panels };
-        snapshots.current.set(target.id, target.ui);
-        // On reload the browser can snapshot this entry before pagehide.
-        saveEntry(target);
+        const ui = { ...target.ui, panels };
+        if (fullScreen && !previous && panel) {
+          saveEntry(target);
+          const next = { id: newId(), ui, panelKey: key };
+          window.history.pushState({ ...window.history.state, [stateKey]: next }, "");
+          current.current.entry = next;
+        } else {
+          target.ui = ui;
+          saveEntry(target);
+        }
+        snapshots.current.set(current.current.entry.id, ui);
+        if (mobile) renderUI(value => value + 1);
       },
     };
   }

@@ -4,7 +4,7 @@ import type { MixAction, MixJob, MixMember, MixMemberOptions, MixMessage, MixMod
 import { MixAvatar, MixMembers } from "./MixMembers";
 import { RichMessage } from "./RichMessage";
 import { mobile } from "./mobile";
-import type { PanelMemory } from "./useWorkspaceNavigation";
+import { useSessionPanel, type PanelMemory } from "./useWorkspaceNavigation";
 
 type Props = {
   panelMemory: PanelMemory;
@@ -123,10 +123,10 @@ export default function MixWorkspace({ id, visible, title, api, token, notes, on
   const [connected, setConnected] = useState(false);
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [showNotes, toggleNotes] = useState(panelMemory.initial === "Notes");
+  const [panel, setPanel] = useSessionPanel(panelMemory);
+  const showNotes = panel === "Notes";
   function setShowNotes(open: boolean) {
-    toggleNotes(open);
-    panelMemory.save(open ? "Notes" : undefined);
+    setPanel(open ? "Notes" : undefined);
   }
   const [showTeam, setShowTeam] = useState(!mobile);
   const [editor, setEditor] = useState<Editor>();

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Task } from "@agent-workbench/protocol";
-import type { PanelMemory, SessionPanel } from "./useWorkspaceNavigation";
+import { useSessionPanel, type PanelMemory } from "./useWorkspaceNavigation";
 import type { NoteView } from "./noteView";
 import { rememberShell } from "./shellFocus";
 import { PromptLibrary } from "./PromptLibrary";
@@ -276,16 +276,12 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   const draggingRef = useRef(false);
   const [zoom, setZoom] = useTerminalZoom(mobile ? terminalZoomKey + ".mobile" : terminalZoomKey, mobile ? 100 : 120);
   const [links, updatePull] = useLinkedPulls(task);
-  const [selected, selectPanel] = useState(panelMemory.initial);
+  const [selected, setPanel] = useSessionPanel(panelMemory);
   // Resolve saved PRs against today's links before opening any detail view.
   const pull = selected && typeof selected === "object"
     ? links.find(link => link.repo === selected.repo && link.number === selected.number) : undefined;
   const panel = pull ? "PR" : selected === "shell" ? selected
     : supportsSkills && (selected === "Notes" || selected === "Learn" || selected === "Docs" || selected === "Checks" || selected === "Review") ? selected : undefined;
-  function setPanel(next?: SessionPanel) {
-    selectPanel(next);
-    panelMemory.save(next);
-  }
   const [revealShell, setRevealShell] = useState<{ id: string }>();
   function showCommandShell(id?: string) {
     if (id) {
