@@ -261,6 +261,11 @@ try {
   await approval.waitFor();
   assert.equal(await checks.getByRole("list",{name:"Files to commit"}).locator("li").count(),2);
   assert.equal(await checks.getByRole("list",{name:"Excluded changes"}).locator("li").count(),2);
+  assert.deepEqual(await checks.locator(".check-plan ul").first().locator("code strong").allTextContents(),["example.txt","package.json"]);
+  await checks.locator('b[data-kind="M"][title="Modified"]').waitFor();
+  const fonts = await checks.locator(".check-review :is(code, textarea, pre)").evaluateAll(elements =>
+    elements.map(el => getComputedStyle(el).fontFamily + " " + getComputedStyle(el).fontSize));
+  assert.equal(new Set(fonts).size,1);
   await checks.getByText("Staged part only").waitFor();
   assert.ok((await checks.locator(".check-review pre").innerText()).includes(" push "));
   assert.equal(git("--git-dir="+remote,"branch","--list"),"");
@@ -559,6 +564,10 @@ try {
   await mobileDev.getByRole("button",{name:"Checks",exact:true}).tap();
   const mobileChecks = phone.locator(".commit-checks");
   await mobileChecks.getByText(/Pushed to origin/).waitFor();
+  await mobileChecks.locator(".check-files summary").tap();
+  await mobileChecks.locator(".check-changes code strong").first().waitFor();
+  assert.ok(await mobileChecks.locator(".check-changes").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await mobileChecks.locator(".check-files summary").tap();
   await mobileChecks.locator(".check-help summary").tap();
   await mobileChecks.getByRole("button",{name:"Save changes"}).waitFor();
   assert.equal(await mobileChecks.getByLabel("Performance limit in milliseconds").inputValue(),"5000");

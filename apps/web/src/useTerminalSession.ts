@@ -651,6 +651,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
         }
         const cursor = terminal.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[";
         const arrow = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D" };
+        ime.forgetWord();
         interactiveInput(key === "Enter" ? "\r" : key === "Escape" ? "\x1b" : cursor + arrow[key]);
       },
       startCommandSelection: (x, y) => selectionReader?.start(x, y),

@@ -13,6 +13,7 @@ const labels = { running:"Checking", blocked:"Needs attention", ready:"Ready for
 const icons = { running:"", waiting:"", failed:"×", passed:"✓", skipped:"–", warning:"!" };
 
 function Summary({ report }: { report: CommitReport }) {
+  const [showFiles, setShowFiles] = useState(false);
   const finished = report.steps.filter(step => step.state !== "waiting" && step.state !== "running").length;
   const active = report.steps.find(step => step.state === "running");
   const warnings = report.steps.filter(step => step.state === "warning").length;
@@ -28,10 +29,13 @@ function Summary({ report }: { report: CommitReport }) {
         e.currentTarget.closest(".check-scroll")?.querySelector(".check-review")?.scrollIntoView({ block: "start" })}>Review files & command ↓</button>}
       {!!(warnings || skipped) && <small>{warnings} to review · {skipped} skipped</small>}
     </div>
-    {report.files.length > 0 && report.state !== "ready" && <details className="check-files">
+    {report.files.length > 0 && report.state !== "ready" && <details className="check-files"
+      onToggle={e => setShowFiles(e.currentTarget.open)}>
       <summary>{report.files.length} {report.scope === "staged" ? "staged" : "working tree"} files</summary>
       <small>{report.root}</small>
-      <ul>{report.files.map(path => <li key={path}>{path}</li>)}</ul>
+      {showFiles && <ul className="check-changes" aria-label="Changed files">
+        {report.files.map((path, i) => fileRow(path, report.fileKinds?.[i]))}
+      </ul>}
     </details>}
     {report.scope === "staged" && (report.unstaged > 0 || report.untracked > 0) &&
       <small>Excluded · {report.unstaged} unstaged · {report.untracked} untracked</small>}
@@ -49,25 +53,32 @@ function Summary({ report }: { report: CommitReport }) {
 }
 
 const changeNames: Record<string,string> = { A:"Added", M:"Modified", D:"Deleted", T:"Type changed", "?":"Untracked" };
-function ReviewFiles({ report }: { report: CommitReport }) {
+function fileRow(path: string, kind?: string, partial?: boolean) {
+  const name = path.lastIndexOf("/") + 1;
+  return <li key={path}>
+    <b data-kind={kind} title={kind && changeNames[kind]}>{kind ?? "·"}</b>
+    <code>{path.slice(0, name)}<strong>{path.slice(name)}</strong></code>
+    {partial && <small>Staged part only</small>}
+  </li>;
+}
+
+const ReviewFiles = React.memo(function ReviewFiles({ report }: { report: CommitReport }) {
   const excluded = report.excluded ?? [];
   const other = new Set(excluded.map(item => item.path));
-  function file(path: string, kind?: string, partial?: boolean) {
-    return <li key={path}>
-      <b data-kind={kind} title={kind && changeNames[kind]}>{kind ?? "·"}</b>
-      <code>{path}</code>{partial && <small>Staged part only</small>}
-    </li>;
-  }
   return <div className="check-plan">
     <strong>To commit · {report.files.length}</strong>
     <small>{report.root} · {report.branch}</small>
-    <ul aria-label="Files to commit">{report.files.map((path,i)=>file(path,report.fileKinds?.[i],other.has(path)))}</ul>
+    <ul className="check-changes" aria-label="Files to commit">
+      {report.files.map((path, i) => fileRow(path, report.fileKinds?.[i], other.has(path)))}
+    </ul>
     {!!excluded.length && <>
       <strong>Not included · {excluded.length}</strong>
-      <ul aria-label="Excluded changes">{excluded.map(row=>file(row.path,row.kind))}</ul>
+      <ul className="check-changes" aria-label="Excluded changes">
+        {excluded.map(row => fileRow(row.path, row.kind))}
+      </ul>
     </>}
   </div>;
-}
+});
 
 function Review({ report, approve, busy }: { report: CommitReport; approve: (text: string) => void; busy: boolean }) {
   const [message, setMessage] = useState(report.message);

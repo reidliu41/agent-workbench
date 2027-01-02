@@ -724,6 +724,50 @@ try {
   await fits(".native-terminal-cli .xterm-screen");
   await fits(".mobile-terminal-keys");
   await shot("keyboard");
+  step = "mixed keyboard completes English words once and preserves intentional repeats";
+  keys.length = 0;
+  await phone.$eval(".native-session-output .xterm-helper-textarea", async el => {
+    const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+    function input(data, type = "insertText", replace = false) {
+      if (replace) el.select();
+      el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, inputType: type, data }));
+      el.setRangeText(data, el.selectionStart, el.selectionEnd, "end");
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: type, data }));
+    }
+    function compose(data) {
+      el.select();
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: el.value }));
+      el.value = data;
+      el.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data }));
+      el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data }));
+    }
+    el.focus();
+    input("中文"); await tick();
+    for (const letter of "hig") { input(letter); await tick(); }
+    input("high", "insertReplacementText", true);
+    input(" "); await tick();
+    for (const letter of "hig") input(letter);
+    // A mixed keyboard can erase only 'ig' before inserting 'high'.
+    for (const value of ["hi","h"]) {
+      el.value = value;
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+    }
+    input("high"); input(" "); await tick();
+    input("he"); await tick();
+    compose("hello"); await tick();
+    input(" "); await tick();
+    input("h"); input("high"); input(" "); await tick();
+    for (const letter of "book") input(letter);
+    input(" "); await tick();
+    input("h"); await tick();
+    compose("好"); await tick();
+  });
+  await waitForKeys(26);
+  const draft = keys.reduce((text, [,data]) => {
+    for (const ch of data) text = ch === "\x7f" ? text.slice(0, -1) : text + ch;
+    return text;
+  }, "");
+  assert.equal(draft, "中文high high hello hhigh book 好");
   await viewport(412, 825);
   await phone.reload();
   await visible(phone, running);

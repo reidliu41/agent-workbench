@@ -1,8 +1,14 @@
 import type { Terminal } from "@xterm/xterm";
+import { mobile } from "./mobile";
+
+const mobileWord = /^[a-zA-Z]{1,32}$/;
+const wordIdleMs = 8000;
+const replacementBurstMs = 100;
 
 interface Composition {
   prefix: string;
   suffix: string;
+  sentWord?: string;
 }
 interface PendingComposition extends Composition {
   value: string;
@@ -19,6 +25,7 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
   let compositionTimer: number | undefined, diffTimer: number | undefined, cleanupTimer: number | undefined;
   let imeDiff: { value: string } | undefined;
   let committedValue: string | undefined;
+  let deleting: { word: string; at: number } | undefined;
   let keyEvent: KeyboardEvent | undefined, keyText: string | undefined;
   let ownedFocus = Boolean(textarea && document.activeElement === textarea), nativeFocusStale = false, disposed = false;
   const mac = /Mac/.test(navigator.platform);
@@ -54,18 +61,82 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
     diffTimer = undefined; imeDiff = undefined;
   }
   function cleanupCommittedValue(): void {
-    if (disposed || cleanupTimer !== undefined) return;
+    if (disposed) return;
+    if (cleanupTimer !== undefined) {
+      if (!mobile) return;
+      window.clearTimeout(cleanupTimer);
+    }
+    // Mixed-language keyboards can select and complete a Latin word on a later
+    // keystroke. Keep just that short edit available to the keyboard, never
+    // delay sending it to the terminal or keep the rest of the prompt.
+    const keepWord = mobile && committedValue && mobileWord.test(committedValue);
     // Wait for the browser's DOM edit; never clear a newer or unfinished edit.
     cleanupTimer = window.setTimeout(() => {
       cleanupTimer = undefined;
       if (!textarea || composition || pending || imeDiff || terminal.options.screenReaderMode) return;
       if (committedValue !== undefined && textarea.value === committedValue) {
-        textarea.value = ""; committedValue = "";
+        textarea.value = ""; committedValue = ""; deleting = undefined;
       }
-    }, 0);
+    }, keepWord ? wordIdleMs : 0);
+  }
+  function forgetWord(): void {
+    if (!mobile || !textarea || composition || pending || !committedValue || terminal.options.screenReaderMode) return;
+    if (textarea.value === committedValue) textarea.value = "";
+    committedValue = undefined; deleting = undefined;
+  }
+  function mobileBackspace(count: number): boolean {
+    if (!textarea || !committedValue || composition || pending || terminal.options.screenReaderMode ||
+        !mobileWord.test(committedValue) || count > committedValue.length) return false;
+    const remaining = committedValue.slice(0, -count);
+    // Physical Backspace is handled by xterm before the DOM edit. A software
+    // keyboard can instead send only a deleteContentBackward after the edit.
+    if (textarea.value !== committedValue && textarea.value !== remaining) return false;
+    const at = performance.now();
+    const word = deleting && at - deleting.at < replacementBurstMs ? deleting.word : committedValue;
+    deleting = remaining ? { word, at } : undefined;
+    if (textarea.value !== remaining) textarea.value = remaining;
+    committedValue = remaining;
+    cleanupCommittedValue();
+    return true;
+  }
+  function insertedText(text: string, value: string, previous?: string, replaced = false): string {
+    if (!mobile) return text;
+    const erased = deleting;
+    deleting = undefined;
+    if (!previous || !text || !mobileWord.test(previous)) return text;
+    // Some keyboards erase the suffix and immediately insert the full
+    // candidate: hig -> h -> hhigh. Others replace that range in one edit.
+    // Require the full original word, not just a repeated initial.
+    const kept = value.length - text.length;
+    const erasedSuffix = erased && performance.now() - erased.at < replacementBurstMs &&
+      erased.word.startsWith(previous) && text.startsWith(erased.word) && value === previous + text;
+    const replacedSuffix = kept > 0 && kept < previous.length && text.startsWith(previous) &&
+      value === previous.slice(0, kept) + text;
+    if ((erasedSuffix || replacedSuffix) && textarea?.value === value) {
+      textarea.value = text;
+      trace?.("mobile-replace-suffix");
+      return text.slice(previous.length);
+    }
+    // A whole-word completion 'hig' -> 'high' only adds 'h'. An ordinary
+    // append ('h' + 'high') has no overlap, so keep every letter.
+    if (kept < previous.length && value.startsWith(previous) && value.endsWith(text)) {
+      trace?.("mobile-word-completion");
+      return value.slice(previous.length);
+    }
+    // A selected Latin preedit can also be replaced with a Chinese candidate.
+    // Only mirror an explicit full replacement of the confirmed word.
+    if (replaced && text === value && !value.startsWith(previous)) {
+      return "\x7f".repeat(previous.length) + text;
+    }
+    return text;
   }
   const sent = terminal.onData((data) => {
-    if (!textarea || !data || data.startsWith("\x1b") || (data.length === 1 && /[\x00-\x1f\x7f]/.test(data))) return;
+    if (!textarea || !data) return;
+    if (mobile && data[0] === "\x7f" && /^\x7f+$/.test(data) && mobileBackspace(data.length)) return;
+    if (data.startsWith("\x1b") || (data.length === 1 && /[\x00-\x1f\x7f]/.test(data))) {
+      forgetWord();
+      return;
+    }
     // Uppercase letters/spaces can have both a physical key send and an input
     // event. Only synchronous keyboard sends own the latter notification.
     if (keyEvent?.eventPhase) keyText = (keyText ?? "") + data;
@@ -87,7 +158,9 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
     compositionTimer = undefined;
     // When another composition has already started, use this commit's own
     // snapshot rather than accidentally consuming the next preedit.
-    const text = !readCurrent && !edit.finalInput ? edit.data : compositionText(edit, readCurrent && textarea ? textarea.value : edit.value);
+    const value = readCurrent && textarea ? textarea.value : edit.value;
+    const committed = !readCurrent && !edit.finalInput ? edit.data : compositionText(edit, value);
+    const text = insertedText(committed, value, edit.sentWord, !edit.prefix && !edit.suffix);
     if (text) { trace?.("commit-composition"); terminal.input(text, true); }
     cleanupCommittedValue();
   }
@@ -111,7 +184,10 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
     event.stopImmediatePropagation();
     finishComposition(false); clearDiff();
     syncInputPosition();
-    composition = { prefix: textarea.value.slice(0, textarea.selectionStart), suffix: textarea.value.slice(textarea.selectionEnd) };
+    composition = {
+      prefix: textarea.value.slice(0, textarea.selectionStart), suffix: textarea.value.slice(textarea.selectionEnd),
+      sentWord: mobile && textarea.value === committedValue ? committedValue : undefined,
+    };
     committedValue = undefined; keyText = undefined;
     view?.classList.add("active"); if (view) view.textContent = "";
   };
@@ -138,6 +214,13 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
       if (pending) { pending.value = textarea.value; pending.finalInput = true; }
       return;
     }
+    if (mobile && !edit.isComposing && edit.inputType === "deleteContentBackward" && committedValue &&
+        mobileWord.test(committedValue) && committedValue.startsWith(textarea.value) && textarea.value.length < committedValue.length) {
+      event.stopImmediatePropagation();
+      clearDiff();
+      terminal.input("\x7f".repeat(committedValue.length - textarea.value.length), true);
+      return;
+    }
     if (!commit || edit.isComposing || !edit.data) return;
     event.stopImmediatePropagation();
     clearDiff();
@@ -149,7 +232,8 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
     } else {
       // OS input-source shortcuts can consume keyup outside Chrome. A committed
       // DOM edit remains valid even if xterm's legacy keydown flag is still set.
-      trace?.("committed-browser-input"); terminal.input(edit.data, true);
+      const text = insertedText(edit.data, textarea.value, committedValue, edit.inputType === "insertReplacementText");
+      if (text) { trace?.("committed-browser-input"); terminal.input(text, true); }
     }
   };
   const blurred = (event: Event) => {
@@ -158,7 +242,7 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
     // text. Unconfirmed/cancelled preedit is discarded rather than submitted.
     finishComposition(false); flushDiff();
     composition = undefined; hideComposition();
-    keyEvent = undefined; keyText = undefined; committedValue = undefined;
+    keyEvent = undefined; keyText = undefined; committedValue = undefined; deleting = undefined;
   };
   const rememberFocus = (event: FocusEvent) => {
     if (event.target === textarea) { ownedFocus = true; nativeFocusStale = false; syncInputPosition(); }
@@ -205,6 +289,7 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
 
   return {
     syncInputPosition,
+    forgetWord,
     hasPendingInput: () => Boolean(composition || pending || imeDiff),
     handleKey(event: KeyboardEvent): boolean {
       if (disposed) return false;
@@ -243,7 +328,7 @@ export function createTerminalImeGuard(terminal: Terminal, trace?: (decision: st
       disposed = true;
       if (compositionTimer !== undefined) window.clearTimeout(compositionTimer);
       if (cleanupTimer !== undefined) window.clearTimeout(cleanupTimer);
-      clearDiff(); composition = undefined; pending = undefined; committedValue = undefined; keyEvent = undefined; keyText = undefined;
+      clearDiff(); composition = undefined; pending = undefined; committedValue = undefined; deleting = undefined; keyEvent = undefined; keyText = undefined;
       hideComposition(); sent.dispose(); render.dispose();
       element?.removeEventListener("compositionstart", start, true);
       element?.removeEventListener("compositionupdate", update, true);
