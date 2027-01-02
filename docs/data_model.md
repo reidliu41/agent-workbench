@@ -23,6 +23,8 @@ The active store factory creates a `LocalStore`. The default catalog path is `~/
 
 For example, setting the store path to `/data/aw/catalog.json` places PR data at `/data/aw/catalog.json.pr.sqlite` and notes in `/data/aw/notes/`. Archive paths still use `store.json`. Follow the custom path instructions in the archive when restoring.
 
+**Settings → Uploaded screenshots** scans `~/.agent-workbench/uploads/<project>/<task-id>/` on demand. Project choices correspond to upload folder names, which can be shared by projects with the same name. The age filter uses the file modification time at the scan. The gateway keeps up to three previews in memory for five minutes each. Confirmation applies only to unchanged clipboard images from that preview. Cleanup skips links and leaves folders, messages and Capture files in place. Download a backup first if you want to keep a copy of the images.
+
 ### Catalog relationships
 
 - A project records a directory. A task references its project and backend. For a native session, `agentSessionId` links to the original CLI conversation, and `worktreePath` records its working directory. See [session identities](session_native_direction.md#which-id-should-i-use).
@@ -39,7 +41,7 @@ Writes to the catalog are queued in the process. AW writes a temporary file and 
 
 **Mix.** `rooms` holds state and catalog metadata. `messages` is indexed by room and sequence. `member_defaults` stores connection and model choices. A room update can append messages and advance the queue in one transaction. The catalog can show counts without reading every message. Existing discussion events can populate a room on first open.
 
-**PR.** `repos` holds folder and label selections. `pulls` holds list metadata, GitHub review status and viewing history. `cache` holds response data, validators and timestamps. `links` pairs a repository and PR number with a backend and session ID. `pr_tags` defines names and icons. `pr_tag_links` assigns them to PRs. Deleting the database also loses personal tags and links.
+**PR.** `repos` holds folder and label selections. `pulls` holds list metadata, GitHub review status and viewing history. `cache` holds response data, validators and timestamps. `links` pairs a repository and PR number with a backend and session ID. `pr_tags` defines names and icons. `pr_tag_links` assigns them to PRs. `review_drafts` indexes local cards by repository and PR number. Each card records its file, diff side, line or range, revisions, stage, pin and optional originating session. `review_versions` retains the latest 20 saved texts and locations per card. A revision counter guards concurrent edits. Deleting the database also loses personal tags, links and review drafts. GitHub authorization stays out of this file.
 
 **Note Board** uses one database per Workbench store, created on first use. The `columns` and `notes` tables preserve display order. Each note stores its Markdown, priority, due date, checklist, pin and optional session references. The `comments` table stores dated updates. New notes and edits move to the front of the column below pinned cards. When an older database first gains pin support, each column is ordered once by the most recent update. The browser stores the layout in `agent-workbench.note-board-layout`. Deleting a note removes its updates and links. Session history and Study notes have independent lifetimes.
 

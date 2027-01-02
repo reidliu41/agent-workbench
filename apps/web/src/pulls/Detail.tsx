@@ -17,6 +17,9 @@ import { type Api, linkChanged, linkPull, messageOf, query, refOf } from "./api"
 import { SessionPicker, StartDialog } from "./Dialogs";
 import "./pulls.css";
 
+import type { ReviewRequest, Session as ReviewSession } from "../review/model";
+const ReviewPanel = React.lazy(()=>import("../review/ReviewPanel"));
+
 const sections = {
   Overview: [],
   Files: ["files"],
@@ -66,7 +69,7 @@ function Entry({ entry, section, split }: { entry: PullEntry; section: PullSecti
     </>
   );
   return section === "files" ? (
-    <details className="pr-file" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+    <details data-file={entry.name} className="pr-file" onToggle={(e) => setExpanded(e.currentTarget.open)}>
       <summary>
         {title} <b>+{entry.additions}</b> <i>−{entry.deletions}</i>
       </summary>
@@ -250,6 +253,7 @@ function LinkedSessions({ api, item, actions }: { api: Api; item: PullDetails; a
 }
 
 export function Detail({
+  session,
   api,
   target,
   close,
@@ -260,8 +264,10 @@ export function Detail({
   target: PullRef;
   close: () => void;
   actions?: Actions;
+  session?: ReviewSession;
   onRead?: (item: PullDetails) => void;
 }) {
+  const [drafts, showDrafts] = useState<ReviewRequest>();
   const [item, setItem] = useState<PullDetails>();
   const [tab, setTab] = useState<Tab>("Overview");
   const [split, setSplit] = useState(false);
@@ -324,8 +330,22 @@ export function Detail({
       setPending(false);
     };
   }, [api, repo, number, pull, busy, tab, warnings]);
+  function draftLine(event:React.MouseEvent) {
+    const cell=(event.target as HTMLElement).closest<HTMLElement>(".pr-line-number");
+    const path=cell?.closest<HTMLElement>("[data-file]")?.dataset.file;
+    if (!cell || !path || !cell.textContent) return;
+    const before=cell.dataset.kind==="-";
+    const line=Number(!before&&cell.dataset.kind===" " ? cell.parentElement?.querySelectorAll(".pr-line-number")[1]?.textContent : cell.textContent);
+    if(line>0)showDrafts({line:{path,line,title:"",body:"",side:before?"LEFT":"RIGHT"}});
+  }
   return (
-    <section ref={detailRef} className="pr-detail" aria-label="Pull request details">
+    <>
+    {drafts && <div className="pr-review-host">
+      <React.Suspense fallback={<p>Opening review…</p>}>
+        <ReviewPanel session={session} key={repo+number} api={api} links={[target]} request={drafts} close={()=>showDrafts(undefined)}/>
+      </React.Suspense>
+    </div>}
+    <section hidden={!!drafts} ref={detailRef} className="pr-detail" aria-label="Pull request details">
       <header className="pr-top">
         <Source href={pullUrl(target)}>
           <span>{repo}</span> #{number} ↗
@@ -336,6 +356,7 @@ export function Detail({
           </span>
         )}
         <span className="pr-spacer" />
+        <button className="secondary" title="Review drafts" onClick={()=>showDrafts({})}>Review</button>
         <button
           className="secondary"
           disabled={busy || pending}
@@ -409,9 +430,10 @@ export function Detail({
               ))}
             </div>
           ) : null}
-          <div className="pr-content" key={tab}>
+          <div className="pr-content" key={tab} onClick={tab==="Files"?draftLine:undefined}>
             {tab === "Files" && item.parts.files && (
               <div className="pr-diff-mode" role="group" aria-label="Diff view">
+                <small>Click a line number to comment</small>
                 <button className="secondary" aria-pressed={!split} onClick={() => setSplit(false)}>
                   Unified
                 </button>
@@ -432,5 +454,6 @@ export function Detail({
         </>
       )}
     </section>
+    </>
   );
 }

@@ -1,0 +1,427 @@
+.rv-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  background: var(--aw-background);
+  color: var(--aw-text);
+  font-size: calc(14px * var(--pr-scale, 1));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.rv-panel > header,
+.rv-panel > footer {
+  padding: 10px 12px;
+  background: var(--aw-card-fill);
+  border-bottom: 1px solid var(--aw-divider);
+}
+.rv-panel > header strong {
+  font-size: 1.26em;
+}
+.rv-panel > header .rv-close {
+  margin-left: auto;
+  width: 30px;
+}
+.rv-panel > header .aw-choice {
+  flex: 1;
+  min-width: 80px;
+}
+.rv-panel a,
+.rv-settings a {
+  color: var(--aw-mint);
+  font-weight: 650;
+  text-decoration: none;
+}
+.rv-panel a:hover,
+.rv-settings a:hover {
+  text-decoration: underline;
+  color: var(--aw-accent);
+}
+.rv-panel .rv-target {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.rv-panel > footer {
+  border-top: 1px solid var(--aw-divider);
+  border-bottom: 0;
+  font-size: 0.91em;
+}
+.rv-panel > footer span {
+  margin-right: auto;
+}
+.rv-row,
+.rv-settings header,
+.rv-settings h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.rv-panel > header {
+  flex-wrap: nowrap;
+}
+.rv-row.rv-end {
+  justify-content: flex-end;
+}
+.rv-panel .rv-actions {
+  padding: 10px 12px 0;
+}
+.rv-prompt:not([hidden]) {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px 0;
+  max-height: 36%;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.rv-prompt .rv-row {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.rv-prompt strong {
+  font-size: 0.91em;
+  color: var(--aw-secondary);
+}
+.rv-prompt .aw-choice {
+  min-width: 0;
+  flex: 1;
+}
+.rv-prompt pre {
+  max-height: 7.5em;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.rv-prompt small button {
+  margin-left: 7px;
+}
+.rv-panel .rv-prompt textarea {
+  min-height: 34px;
+  min-width: 0;
+  max-height: 8em;
+  font-size: 0.94em;
+  line-height: 1.45;
+}
+.rv-panel .rv-prompt textarea:focus,
+.rv-panel .rv-prompt textarea:not(:placeholder-shown) {
+  min-height: 4.1em;
+}
+.rv-actions > button:last-child {
+  margin-left: auto;
+}
+.rv-panel button:not(.rv-card-title) {
+  min-height: 30px;
+  padding: 5px 10px;
+  width: auto;
+  max-width: 100%;
+  font-size: 0.92em;
+  line-height: 1.35;
+}
+.rv-panel .aw-choice {
+  gap: 6px;
+  height: auto;
+  margin: 0;
+}
+.rv-panel .aw-choice > svg {
+  width: 14px;
+  height: 14px;
+}
+.rv-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--aw-border) var(--aw-sidebar);
+  min-height: 0;
+  flex: 1;
+  padding: 12px;
+}
+.rv-scroll fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+}
+.rv-panel p,
+.rv-panel small,
+.rv-settings p {
+  margin: 0;
+}
+.rv-panel p {
+  color: var(--aw-secondary);
+}
+.rv-panel small,
+.rv-panel code,
+.rv-info {
+  font-size: 0.88em;
+  color: var(--aw-muted);
+}
+.rv-panel code {
+  font-family: ui-monospace, monospace;
+}
+.rv-card,
+.rv-auth,
+.rv-empty,
+.rv-scroll fieldset > .rv-editor {
+  border: 1px solid var(--aw-divider);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--aw-card-fill);
+}
+.rv-card[data-open="true"] {
+  border-color: var(--aw-border);
+}
+.rv-panel .rv-card-title {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  background: transparent;
+  color: var(--aw-text);
+  padding: 10px;
+  border: 0;
+  font-size: 1em;
+  box-shadow: none;
+  white-space: normal;
+  line-height: 1.45;
+}
+.rv-panel .rv-card-title:enabled:hover {
+  background: var(--aw-hover);
+}
+.rv-panel .rv-card-title:disabled {
+  opacity: 1;
+}
+.rv-card-title span:first-child {
+  color: var(--aw-mint);
+}
+.rv-card-title code,
+.rv-card-title strong {
+  display: block;
+}
+.rv-card-title code {
+  font-weight: 500;
+  margin-top: 2px;
+}
+.rv-card-title small {
+  padding: 2px 7px;
+  border-radius: 12px;
+  background: var(--aw-panel);
+  border: 1px solid var(--aw-divider);
+  font-size: 0.8em;
+}
+.rv-card-title [data-stage="Ready"],
+.rv-panel [data-ok="true"] {
+  color: var(--aw-accent);
+}
+.rv-card-title [data-stage="Added"],
+.rv-card-title [data-stage="Submitted"] {
+  color: var(--aw-mint);
+  background: var(--aw-hover);
+}
+.rv-card-title [data-stage="Discussing"] {
+  color: #abd6f7;
+}
+.rv-detail,
+.rv-editor,
+.rv-submit,
+.rv-auth,
+.rv-empty {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.rv-detail {
+  padding: 10px 12px;
+  border-top: 1px solid var(--aw-divider);
+  background: var(--aw-sidebar);
+}
+.rv-info span:last-child {
+  margin-left: auto;
+}
+.rv-panel pre {
+  color: var(--aw-mint);
+  font:
+    0.91em/1.5 ui-monospace,
+    monospace;
+  background: var(--aw-background);
+  border-left: 2px solid var(--aw-mint);
+  padding: 8px 10px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rv-panel .rv-body {
+  white-space: pre-wrap;
+  display: block;
+  color: var(--aw-text);
+  user-select: text;
+}
+.rv-note {
+  padding: 8px 12px 0;
+  font-size: 0.9em;
+  color: var(--aw-mint);
+}
+.rv-note button {
+  margin-left: 8px;
+}
+.rv-panel .rv-warning,
+.rv-panel [role="alert"],
+.rv-settings [role="alert"] {
+  color: #ffd497;
+}
+.rv-send {
+  border-top: 1px solid var(--aw-divider);
+  padding-top: 10px;
+}
+.rv-send a {
+  margin-right: auto;
+}
+.rv-panel .rv-editor,
+.rv-panel .rv-submit {
+  gap: 8px;
+}
+.rv-scroll fieldset > .rv-editor,
+.rv-auth {
+  padding: 12px;
+}
+.rv-panel textarea,
+.rv-panel input:not([type="checkbox"]),
+.rv-auth input {
+  font: inherit;
+  color: inherit;
+  background: var(--aw-field);
+  min-width: 0;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--aw-border);
+  border-radius: 6px;
+}
+.rv-panel textarea {
+  resize: vertical;
+  min-height: 70px;
+}
+.rv-range {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: 1.5fr 1fr 1fr;
+}
+.rv-range .aw-choice {
+  min-width: 0;
+}
+.rv-history {
+  display: grid;
+  gap: 6px;
+}
+.rv-history details {
+  padding: 7px;
+  background: var(--aw-panel);
+  border-radius: 5px;
+}
+.rv-history summary {
+  color: var(--aw-mint);
+  cursor: pointer;
+}
+.rv-empty {
+  text-align: center;
+  justify-items: center;
+  padding: 24px 16px;
+}
+.rv-empty strong {
+  font-size: 1.12em;
+}
+.rv-empty svg,
+.rv-settings svg {
+  color: var(--aw-mint);
+}
+.rv-empty form {
+  width: 100%;
+}
+.rv-select {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  background: var(--aw-card-fill);
+  border-radius: 7px;
+}
+.rv-select input {
+  flex: none;
+}
+.rv-settings {
+  display: grid;
+  gap: 8px;
+}
+.rv-settings header {
+  justify-content: space-between;
+}
+.rv-settings h3 {
+  margin: 0;
+}
+.rv-settings p,
+.rv-settings small {
+  color: var(--aw-secondary);
+  line-height: 1.55;
+}
+.rv-settings button[role="switch"] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.rv-switch {
+  border: 1px solid var(--aw-border);
+  border-radius: 14px;
+  background: var(--aw-background);
+  width: 26px;
+  height: 16px;
+  padding: 2px;
+}
+.rv-switch::before {
+  display: block;
+  content: "";
+  background: var(--aw-muted);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+[aria-checked="true"] .rv-switch {
+  border-color: var(--aw-accent);
+}
+[aria-checked="true"] .rv-switch::before {
+  background: var(--aw-accent);
+  transform: translateX(10px);
+}
+.rv-auth code {
+  font-size: 1.1rem;
+  letter-spacing: 0.12em;
+  color: var(--aw-accent);
+}
+.rv-auth input {
+  flex: 1 1 200px;
+}
+@container (max-width:400px) {
+  .rv-panel .rv-scroll {
+    padding: 8px;
+  }
+  .rv-panel .rv-detail {
+    padding: 9px;
+  }
+  .rv-row {
+    gap: 5px;
+  }
+  .rv-panel button:not(.rv-card-title) {
+    padding: 5px 7px;
+  }
+}
+.aw-mobile .rv-panel button:not(.rv-card-title) {
+  min-height: 35px;
+}
+.aw-mobile .rv-panel :is(textarea, input) {
+  font-size: 16px;
+}

@@ -374,9 +374,22 @@ Open **PR → + Repo** and enter a public GitHub repository or its URL. A fresh 
 - Use **Link existing** or **… → Link PR** on a session. Open its PR badge to read alongside the terminal. Select the session name to open it, or use **×** to unlink it and keep the conversation.
 - **+ New session** lets you select an agent, a working folder and an optional prompt. Check the prompt before choosing **Create and send**. If Workbench cannot verify an empty CLI input, check the terminal and insert the draft manually. Linking alone never sends a prompt.
 - On desktop, open a linked session or choose **+ New session** with the default opening options. The PR list stays on the left, details stay in the middle and the interactive session opens on the right. You can expand or collapse the Sessions sidebar independently. Drag either divider to resize. Closing the session pane or switching PRs keeps the session running and linked.
-- Workbench makes anonymous, read-only requests to GitHub from the gateway. GitHub may include extra fields in search and lookup responses. Workbench discards the body until you open the PR. Reopening shows saved details first and checks for changes. Tabs reuse loaded results. There is no background polling.
+- Browsing uses anonymous, read-only GitHub requests from the gateway. GitHub may include extra fields in search and lookup responses. Workbench discards the body until you open the PR. Reopening shows saved details first and checks for changes. Tabs reuse loaded results. There is no background polling.
 - Workbench prioritizes titles when GitHub's search quota runs low. If GitHub reports a reset time, the list keeps cached data visible and shows when it will retry. Workbench retries once after the reset while the same list is visible. Changing filters or leaving the PR workspace cancels the retry.
-- The SQLite file beside the store (`store.json.pr.sqlite` by default) holds cached PR data, viewing history, tags, label selections and links. These are shared by clients of the same gateway and included in private backups.
+- The SQLite file beside the store (`store.json.pr.sqlite` by default) holds cached PR data, viewing history, tags, label selections, links and review drafts. These are shared by clients of the same gateway and included in private backups.
+
+### Draft a review from a session
+
+**Set your writing preferences.** In **Dev → Review**, choose a saved **Prompt** and use **Preview** to read it. This browser remembers the choice for new panels, including when you select terminal text and click **Review**. **Additional instructions** apply to drafts and refinements while this panel stays open. They take precedence over the template. **Refine → Custom** takes priority for a single edit. Choose **Default · English** to clear the saved choice. If you delete the selected prompt, pick another or return to the default before generating.
+
+1. Select a passage in a native session and click **Review**, or open **Dev → Review → From discussion**. AW uses the linked public PR. If needed, confirm a suggested PR, paste its URL or enter `owner/repo#123`. Choose the target when multiple PRs are linked.
+2. Work on one finding at a time. **Discuss** sends the finding to the same terminal. After the discussion, choose **Refine → From discussion**, or use **Edit**. Each saved edit returns the card to **Draft**. **History** lets you restore an earlier version in the editor. The latest 20 versions stay on the Workbench machine.
+3. For a manual comment, click a line number in **PR → Files**, or use **+ Manual** and paste a location such as `src/queue.ts:13-14`. Select **Before −** for removed lines. Save with **Ctrl/⌘ + Enter**. All sessions linked to that PR share saved cards.
+4. **Copy & Open GitHub** copies the comment and checks the latest revision before jumping to the diff. On GitHub, click the line's **+**, paste and add the comment. Back in AW, click **Mark added** or **Added & next**. This is a local checklist. AW cannot see what you pasted. If pop-ups are blocked, use **Files ↗**. A changed revision requires checking the new location and saving again.
+
+This default workflow needs no GitHub connection in AW. Posting on the GitHub website requires signing in there. Drafting from discussion uses the existing session and may consume its normal quota. Supported sessions can answer separately. Other sessions receive an explicit request to save locally using the bundled `aw-review` skill. Manual edits use neither.
+
+**Optional batch submission.** From HTTPS or localhost, enable **Settings → PR reviews → GitHub submission** and connect a trusted GitHub OAuth app with device flow enabled. Use its public client ID in Settings or configure `AGENT_WORKBENCH_GITHUB_CLIENT_ID` on the gateway. Never enter an app secret. The `public_repo` grant allows writes beyond reviews. Mark comments **Ready**, then choose **Review & submit**. Check the account, selected comments, action and summary before confirming. **Save GitHub drafts** creates a pending review. **Comment**, **Approve PR** and **Request changes** publish a review. If delivery is uncertain, check GitHub before retrying.
 
 </details>
 
@@ -534,6 +547,41 @@ Click **Side Chat** beside the zoom controls, or select terminal text and click 
 Drag the title bar or resize from the bottom right. **Esc** minimizes the window while an answer continues. **Stop** cancels just that answer. Closing the window also stops a pending answer. Reopen it to continue, or choose **+ New** to clear the side conversation. The last 30 exchanges stay in memory while the pane is mounted. Reloading or removing the pane clears them.
 
 This requires a running **Codex CLI** session using **Auto**, a shared daemon supporting the experimental `thread/sample` method, and at least one main turn. Each send uses the current thread, the selected passage if any, and up to 12 recent side exchanges within a size limit. Replies can use your configured model quota. Workbench sends no keystrokes to the CLI and creates no additional session. Private **Proxy** and **Direct** launches are unsupported.
+
+</details>
+
+<details>
+<summary>Dev · pre-commit checks</summary>
+
+Open **Dev → Checks** in the session toolbar to review the latest pre-commit report. On mobile, tap **Tools → Dev → Checks**. Say “照旧” or “Run pre-commit checks”, or choose **Run checks** to ask the session to use the bundled `aw-check` skill. Skill selection depends on the running CLI. For a direct run in the session shell, use these commands.
+
+```sh
+aw check -m 'fix: keep the selected document open'
+aw check --verify -m 'fix: keep the selected document open'
+```
+
+- When the terminal shows “照旧” or “Run pre-commit checks” on the prompt line, pressing Enter opens the waiting view. If another panel is in use, choose **Show checks**. Opening the view alone never starts a command.
+- The list follows the running step. Scroll up to read earlier results. Scroll back down to the current step or click **Follow ↓** to resume. When following, the panel moves to the first failed check or the commit preview. The report includes summaries and timings without saving raw test output.
+- The first command inspects paths, credential patterns, active ignore rules, branding and license indicators, and diff whitespace. Review flagged items and binary assets yourself. Pattern matching cannot establish ownership or rule out all private data.
+- `--verify` additionally runs available npm lint, type, build, package, test and performance scripts. AW adds targeted gateway, skills, backup, document and commit workflow tests, plus five CLI startup samples. The mobile benchmark measures the login screen in a local browser and the gateway health endpoint. Missing test coverage can be added with local scripts.
+- Only run scripts in trusted projects. Tests use a temporary source copy with installed dependencies. They run with your OS permissions and can access resources outside the copy. No installation or automatic publication is requested.
+- Staged changes take priority. Otherwise the report covers changed tracked files and non-ignored new files. **Run again** requests a fresh check. **Refresh** rereads the last report. Neither approves anything.
+- Before approval, compare **To commit** with **Not included** and review the message, commands and destination. A partially staged file appears in both lists. **Already staged** keeps the existing selection. With an empty index, only the listed files will be staged.
+- **Approve & push** confirms the entire sequence once. Workbench rechecks the changes, settings and destination, stages files if necessary, commits and pushes the resulting commit to the displayed branch without forcing. It uses the upstream branch when available, otherwise the current branch on `origin` or the only remote. With no remote, **Approve & commit** is local only. Checks read local tracking information, so a push may include earlier commits. Verify the destination and unpublished history before approving.
+- **Copy command** copies the displayed sequence for manual use. Recheck the current branch, index and remote before running it. Git hooks still apply. A failed commit can leave staged files. If the push fails, the local commit stays intact. Check the remote before retrying the push.
+
+Expand **Customize checks** at the bottom of the panel. Use **+ Rule** for paths or text and **+ Script** to choose a project script, label it and optionally set a time budget in milliseconds. **Save changes** applies to future runs in this repository. Choose **Run again** to verify the new settings. Saving does not run scripts.
+
+Git must ignore `.aw-checks.local.json` before the form can save it in the repository root. You can also use **Copy JSON** or edit the file manually. Rules block a case-sensitive substring in selected paths or text files. They also work in projects without npm. Replace the example script names with entries from your own `package.json`. Each entry gets a separate status and duration. A nonzero exit or exceeded time limit blocks approval. Set `"defaults": false` to replace the default test list while keeping the built-in repository checks.
+
+```json
+{
+  "rules": [{ "name": "Local exports", "target": "path", "contains": "exports/" }],
+  "checks": [{ "name": "Source rules", "script": "check:source" }],
+  "tests": [{ "name": "Mobile scrolling", "script": "test:mobile" }],
+  "performance": [{ "name": "Startup budget", "script": "bench", "maxMs": 3000 }]
+}
+```
 
 </details>
 
@@ -737,6 +785,7 @@ npm run smoke:handoffs
 npm run smoke:handoffs:claude
 npm run smoke:mix
 npm run smoke:backup
+npm run smoke:uploads
 npm run smoke:docs
 node --import tsx scripts/study-notes-smoke.mjs
 node --import tsx scripts/pulls-browser-check.mjs
@@ -803,6 +852,8 @@ The [architecture and code map](docs/architecture.md) explains how the React des
 ## Storage and backup
 
 The default AW catalog is `~/.agent-workbench/store.json`. Activity, PRs, Mix, Note Board, Study notes, Docs and Capture have separate files. Native histories live in CLI profiles. Learn lessons and selected preferences live in the browser. See the [storage and recovery map](docs/data_model.md) for paths, custom locations and backup coverage.
+
+In **Settings → Uploaded screenshots**, choose **Scan uploads** to see how many images are stored in `~/.agent-workbench/uploads` and how much space they use. Select a project and an age range, then review the total before confirming deletion. The default selects images older than 30 days. **All ages** includes recent uploads. This covers all images pasted into sessions, including screenshots. Deleted images can no longer be opened from old messages. Session text and Capture files are kept.
 
 <details>
 <summary>Download and restore a private backup</summary>

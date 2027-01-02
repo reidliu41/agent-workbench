@@ -461,3 +461,10 @@
   .pr-side-tools { gap: 4px; padding-inline: 6px; }
   .pr-side-tools button.secondary { padding-inline: 6px; }
 }
+
+.pr-detail[hidden] { display: none; }
+.pr-review-host { min-width: 0; min-height: 0; flex: 1; height: 100%; container-type: inline-size; border: 1px solid var(--aw-divider); border-radius: 10px; overflow: hidden; }
+.pr-line .pr-line-number:not(:empty) { cursor: pointer; }
+.pr-line .pr-line-number:not(:empty):hover { color: var(--aw-accent-ink); background:var(--aw-accent); opacity:1; }
+.pr-diff-mode { flex-wrap:wrap; }
+.pr-diff-mode small { margin-right:auto; align-self:center; font-size:var(--pr-code); }

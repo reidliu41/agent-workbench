@@ -9,6 +9,8 @@ import { childEnvironment, redactSensitiveText, defaultStorePath } from "@agent-
 import { createWorkbenchServer, type StartedServer } from "@agent-workbench/server";
 import { WorkbenchService, servicePort, takeMixProxy, type ServiceOptions, type ServiceStatus } from "./service.js";
 import { completionScript, shells } from "./completion.js";
+import { registerReview } from "./review.js";
+import { registerCheck } from "./check.js";
 import { registerDocs } from "./docs.js";
 import { registerCapture } from "./capture.js";
 import { serveManaged } from "./managedGateway.js";
@@ -78,6 +80,8 @@ program.command("url").description("Show the running service's private, tokenize
 
 registerCapture(program);
 registerDocs(program);
+registerCheck(program);
+registerReview(program);
 const https = program.command("https").description("Manage optional LAN HTTPS for the running Workbench (Linux/systemd).");
 https.command("on").description("Start a separate HTTPS listener and show the public CA fingerprint.")
   .option("--address <ip>", "Local private IPv4 address (auto-detect by default)")

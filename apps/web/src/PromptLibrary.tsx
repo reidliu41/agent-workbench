@@ -198,6 +198,7 @@ export function PromptLibrary({ token, canInsert, onInsert }: {
       const saved = await response.json() as SavedPrompt;
       setPrompts((current) => current.some((prompt) => prompt.id === saved.id)
         ? current.map((prompt) => prompt.id === saved.id ? saved : prompt) : [...current, saved]);
+      window.dispatchEvent(new Event("aw-prompts-changed"));
       setDraft(undefined);
       setQuery("");
     } catch (failure) { setError(message(failure)); }
@@ -211,6 +212,7 @@ export function PromptLibrary({ token, canInsert, onInsert }: {
       const saved = await response.json() as SavedPrompt & { message?: string };
       if (!response.ok) throw new Error(saved.message || "Could not pin this prompt. Please try again.");
       setPrompts((items) => items.map((item) => item.id === saved.id ? saved : item));
+      window.dispatchEvent(new Event("aw-prompts-changed"));
     } catch (failure) { setError(message(failure)); }
     finally { busyRef.current = false; setBusy(false); }
   }
@@ -222,6 +224,7 @@ export function PromptLibrary({ token, canInsert, onInsert }: {
       const response = await apiFetch(token, `/api/prompts/${encodeURIComponent(deleting.id)}`, { method: "DELETE" });
       if (!response.ok && response.status !== 404) throw new Error("Could not delete the prompt. Please try again.");
       setPrompts((current) => current.filter((prompt) => prompt.id !== deleting.id));
+      window.dispatchEvent(new Event("aw-prompts-changed"));
       setTemporaryContent((current) => { const next = { ...current }; delete next[deleting.id]; return next; });
       setSubmitPromptIds((current) => { const next = new Set(current); next.delete(deleting.id); return next; });
       setDeleting(undefined);

@@ -181,7 +181,7 @@ export async function createBackup(directory: string, store: string, browser: st
       await tree(captures, "workbench/captures", /^(codex|claude|opencode|local)\/[\w-]+\/[\da-f-]+\/((screenshot|comparison|preview)\.png|recording\.webm)$/, 3);
     }
     for (const [key, pattern] of Object.entries({
-      uploads: /\/clipboard-[\w-]+\.(png|jpg|jpeg|gif|webp)$/i, patches: /\.patch$/, snapshots: /\.patch$/, reports: /\.md$/,
+      uploads: /\/clipboard-[\w-]+\.(png|jpg|jpeg|gif|webp|heic|heif)$/i, patches: /\.patch$/, snapshots: /\.patch$/, reports: /\.md$/,
     })) await tree(join(home, ".agent-workbench", key), "workbench/" + key, pattern);
 
     for (const [agent, profile] of Object.entries({ codex, claude, opencode })) {

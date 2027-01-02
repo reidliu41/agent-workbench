@@ -12,12 +12,14 @@ interface Props {
   selection?: TerminalTextSelection;
   dismiss: (value: undefined) => void;
   unavailable?: string;
+  selectionOnly?: boolean;
+  onReview?: (text:string)=>void;
 }
 
-function AskSelection({ host, selection, ask, dismiss }: {
-  host: HTMLElement; selection: TerminalTextSelection; ask: () => void; dismiss: () => void;
+function AskSelection({ host, selection, ask, dismiss, review }: {
+  host: HTMLElement; selection: TerminalTextSelection; ask?: () => void; review?: () => void; dismiss: () => void;
 }) {
-  const button = useRef<HTMLButtonElement>(null);
+  const button = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = button.current!;
     const { left, top, width, height } = host.getBoundingClientRect();
@@ -36,12 +38,15 @@ function AskSelection({ host, selection, ask, dismiss }: {
       window.removeEventListener("resize", dismiss);
     };
   }, [host, selection, dismiss]);
-  return <button ref={button} type="button" className="side-ask" onClick={ask}>
+  return <div ref={button} className="side-ask">
+    {ask && <button type="button" onClick={ask}>
     <span className="side-symbol" aria-hidden="true"/>Ask in Side Chat
-  </button>;
+    </button>}
+    {review && <button type="button" onClick={review}>Review</button>}
+  </div>;
 }
 
-export function SideChatButton({ taskId, token, host, visible, selection, dismiss, unavailable }: Props) {
+export function SideChatButton({ taskId, token, host, visible, selection, dismiss, unavailable, selectionOnly, onReview }: Props) {
   const [mode, setMode] = useState<"open" | "minimized" | "closed">();
   const [quote, setQuote] = useState<TerminalTextSelection>();
   const open = mode === "open";
@@ -50,14 +55,15 @@ export function SideChatButton({ taskId, token, host, visible, selection, dismis
   useLayoutEffect(() => { if (!visible) clear(); }, [visible, clear]);
 
   return <>
-    <button type="button" className="side-toggle" aria-label="Side Chat" aria-expanded={open}
+    {!selectionOnly && <button type="button" className="side-toggle" aria-label="Side Chat" aria-expanded={open}
       title={open ? "Minimize Side Chat" : "Ask a question without leaving this session"}
       onClick={() => { clear(); setMode(open ? "minimized" : "open"); }}>
       <span className="side-symbol" aria-hidden="true"/><span>Side Chat</span>
-    </button>
+    </button>}
     {area && createPortal(<>
-      {selection && visible && !unavailable && <AskSelection host={area} selection={selection} dismiss={clear}
-        ask={() => { setQuote(selection); clear(); setMode("open"); }} />}
+      {selection && visible && (onReview || (!selectionOnly && !unavailable)) && <AskSelection host={area} selection={selection} dismiss={clear}
+        review={onReview && (() => {clear();onReview(selection.text);})}
+        ask={selectionOnly || unavailable ? undefined : () => { setQuote(selection); clear(); setMode("open"); }} />}
       {mode && <Suspense fallback={null}>
         <SideChatWindow taskId={taskId} token={token} host={area} visible={visible && open}
           closed={mode === "closed"} minimize={() => setMode("minimized")} close={() => setMode("closed")}

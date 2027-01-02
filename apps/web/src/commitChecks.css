@@ -1,0 +1,84 @@
+.commit-checks { min-width: 0; font-size: 14px; line-height: 1.45; }
+.commit-checks .compact-button { min-height: 30px; padding: 5px 10px; font-size: 13px; }
+.check-scroll {
+  min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain;
+  padding: 12px; scrollbar-width: thin; scrollbar-color: var(--aw-border) var(--aw-sidebar);
+  overflow-wrap: anywhere; overflow-anchor: none;
+}
+.commit-checks small, .check-list span, .check-summary span {
+  display: block; font-size: 12px; font-weight: 450; color: var(--aw-secondary); font-variant-numeric: tabular-nums;
+}
+.check-summary {
+  display: grid; gap: 8px; padding: 12px 14px; margin-bottom: 10px;
+  border: 1px solid var(--aw-divider); border-radius: 9px; background: var(--aw-card-fill);
+}
+.check-summary > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.check-summary strong { font-size: 16px; color: var(--aw-accent); }
+.check-summary .check-progress { height: 5px; background: var(--aw-divider); border-radius: 5px; overflow: hidden; }
+.check-progress i { height: 100%; background: var(--aw-accent); border-radius: inherit; transition: width .24s ease-out; }
+.check-summary[data-state=blocked] i { background: var(--aw-danger, #ff9e89); }
+.check-summary[data-state=blocked] strong, .commit-checks [role=alert], .commit-checks header .check-blocked { color: var(--aw-danger, #ff9e89); }
+.check-files, .check-help { font-size: 13px; color: var(--aw-secondary); }
+.check-help { padding: 12px 0 8px; }
+.commit-checks summary { padding-block: 4px; font-weight: 650; cursor: pointer; }
+.commit-checks summary:hover { color: var(--aw-accent); }
+.check-files ul { max-height: 190px; overflow: auto; padding-left: 18px; margin: 6px 0; scrollbar-width: thin; }
+.check-list { list-style: none; padding: 0; margin: 10px 0 14px; border-block: 1px solid var(--aw-divider); }
+.check-list li {
+  display: grid; grid-template-columns: 18px minmax(0,1fr) auto; gap: 10px; align-items: start;
+  padding: 10px 6px; --step-color: var(--aw-muted); transition: background-color .2s;
+}
+.check-list li + li { border-top: 1px solid var(--aw-divider); }
+.check-list strong { font-weight: 650; }
+.check-list [data-state=running] { --step-color: var(--aw-accent); background: var(--aw-hover); }
+.check-list [data-state=passed] { --step-color: var(--aw-mint); }
+.check-list [data-state=warning] { --step-color: var(--aw-warning, #ffd58a); }
+.check-list [data-state=failed] {
+  --step-color: var(--aw-danger, #ff9e89);
+  background: color-mix(in srgb, var(--step-color) 9%, transparent);
+}
+.check-list [data-state=waiting] strong { color: var(--aw-muted); font-weight: 500; }
+.check-list i {
+  color: var(--step-color); border: 1px solid currentColor; display: grid; place-items: center;
+  width: 17px; height: 17px; font: 700 12px/1 system-ui; border-radius: 50%; margin-top: 2px;
+}
+.check-list [data-state=running] i { border-width: 2px; border-left-color: transparent; animation: check-spin .8s linear infinite; }
+.check-list span { text-align: right; color: var(--step-color); text-transform: capitalize; }
+.check-list span small { color: var(--aw-muted); text-transform: none; }
+.check-review { display: grid; gap: 8px; }
+.check-plan { display: grid; gap: 6px; min-width: 0; font-size: 13px; }
+.check-plan > strong:first-child, .check-plan b[data-kind=A] { color: var(--aw-mint); }
+.check-plan > strong:not(:first-child), .check-plan li small, .check-review .check-push-warning { color: var(--aw-warning, #ffd58a); }
+.check-plan ul {
+  max-height: 144px; overflow: auto; margin: 0; padding: 4px 8px; list-style: none;
+  border: 1px solid var(--aw-divider); border-radius: 7px; scrollbar-width: thin; background: var(--aw-panel);
+}
+.check-plan ul + strong + ul { max-height: 84px; }
+.check-plan li { display: flex; align-items: baseline; gap: 8px; padding-block: 3px; }
+.check-plan b { color: var(--aw-secondary); width: 14px; flex: none; text-align: center; }
+.check-plan b[data-kind=D] { color: var(--aw-danger, #ff9e89); }
+.check-plan code { white-space: pre-wrap; min-width: 0; user-select: text; }
+.check-plan li small { flex: none; margin-left: auto; }
+.check-review label { font-weight: 650; }
+.commit-checks .check-review textarea, .check-review pre, .check-help pre {
+  width: 100%; min-width: 0; font: 13px/1.5 ui-monospace,monospace; color: var(--aw-text);
+  border-radius: 7px; border: 1px solid var(--aw-divider); padding: 10px; white-space: pre-wrap;
+  overflow-wrap: anywhere; max-height: 240px; overflow: auto; margin: 0; scrollbar-width: thin;
+}
+.commit-checks .check-review textarea { margin-top: 6px; resize: vertical; background: var(--aw-panel); }
+.check-summary .active-check { color: var(--aw-accent); }
+.check-review pre { background: var(--aw-panel); color: var(--aw-mint); }
+.check-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+@keyframes check-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .check-list [data-state=running] i { animation: none; }
+  .check-progress i, .check-list li { transition: none; }
+}
+@container (max-width: 440px) {
+  .commit-checks > header { padding: 8px; gap: 5px; flex-wrap: wrap; }
+  .commit-checks > header strong span { display: none; }
+  .check-scroll { padding: 8px; }
+  .check-list li { padding: 8px 4px; gap: 7px; }
+  .check-review textarea { font-size: 16px; }
+  .check-actions button { flex: auto; }
+}

@@ -1390,7 +1390,15 @@ label.stack-session-choice { align-items: start; border-radius: 5px; cursor: poi
 .terminal-question-actions .side-toggle[aria-expanded=true] { background-color: #303c32; }
 .aw-mobile .terminal-question-actions .side-toggle { height: 30px; padding-inline: 7px; }
 .aw-mobile .side-toggle span + span { display: none; }
+.native-terminal-output .side-ask > button {
+  background: none; color: inherit; display: inline-flex; align-items: center; gap: 6px;
+  padding: 0 9px; min-height: 28px; border: 0; border-radius: 4px; font: inherit;
+}
+.native-terminal-output .side-ask > button:hover { background: var(--aw-background); }
+.native-terminal-output .side-ask > button + button { border-left: 1px solid var(--aw-divider); }
 .native-terminal-output .side-ask {
+  padding: 0;
+  gap: 0;
   position: absolute;
   z-index: 10;
   box-shadow: 0 4px 16px #0009;

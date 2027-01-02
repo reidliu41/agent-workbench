@@ -56,7 +56,9 @@ const ProjectBrowser = React.lazy(() => import("./ProjectBrowser"));
 const NoteBoard = React.lazy(() => import("./noteBoard/NoteBoard"));
 const SessionGraph = React.lazy(() => import("./SessionGraph"));
 const CapturePanel = React.lazy(() => import("./CapturePanel"));
+const ReviewSettings = React.lazy(() => import("./review/ReviewSettings"));
 const BackupSettings = React.lazy(() => import("./BackupSettings"));
+const UploadSettings = React.lazy(() => import("./UploadSettings"));
 
 const token = readAccessToken(mobile ? mobileTokenKey : undefined);
 if (mobile) prepareMobile();
@@ -682,7 +684,9 @@ function SettingsWorkspace({
           <p className="empty">Refresh to load runtime configuration.</p>
         )}
 
+        {features.review === 1 && <React.Suspense fallback={null}><ReviewSettings api={api}/></React.Suspense>}
         <React.Suspense fallback={null}><BackupSettings enabled={features.backup === 1} live={features.backupProgress === 1} agent={agent} token={token} /></React.Suspense>
+        {features.uploadCleanup === 1 && <React.Suspense fallback={null}><UploadSettings api={api} /></React.Suspense>}
         <VoiceSettings features={features} />
         {features.capture === 1 && <React.Suspense fallback={null}><CapturePanel token={token} /></React.Suspense>}
         {config ? (

@@ -1,3 +1,4 @@
+export * from "./commitChecks.js";
 export * from "./noteBoard.js";
 export * from "./pulls.js";
 export * from "./mix.js";
@@ -673,6 +674,16 @@ export interface UploadSessionImageResponse {
   size: number;
 }
 
+export const UPLOAD_AGES = [90, 30, 7, 1, 0] as const;
+export type UploadAge = typeof UPLOAD_AGES[number];
+export type UploadSize = { count: number; bytes: number };
+export type UploadPreview = {
+  id: string;
+  groups: { project: string; ages: Record<UploadAge, UploadSize> }[];
+};
+export type UploadCleanupRequest = { id: string; project: string; days: UploadAge; confirm: true };
+export type UploadCleanupResult = UploadSize & { skipped: number };
+
 export interface RespondApprovalRequest {
   taskId: string;
   decision: ApprovalDecision;
@@ -1060,3 +1071,5 @@ export interface ClientMessage {
 export * from "./handoffs.js";
 
 export * from "./voiceApproval.js";
+
+export * from "./reviewDrafts.js";

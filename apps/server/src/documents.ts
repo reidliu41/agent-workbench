@@ -1,3 +1,4 @@
+import { registerCommitChecks } from "./commitChecks.js";
 import { existsSync, watch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -25,11 +26,13 @@ export async function registerDocuments(app: FastifyInstance, path: string, skil
   notify: (backend: string, session: string, notice: DocNotice) => void) {
   const store = new DocumentStore(docsRoot(path));
   const here = dirname(fileURLToPath(import.meta.url));
-  const template = await readFile(resolve(here, here.endsWith("src") ? "../../.." : "../..", "skills/aw-docs/SKILL.md"), "utf8").catch(() => "");
+  const templates = await Promise.all((["aw-docs", "aw-check", "aw-review"] as const).map(async name => ({
+    name, text: await readFile(resolve(here, here.endsWith("src") ? "../../.." : "../..", "skills", name, "SKILL.md"), "utf8").catch(() => "")
+  })));
   const pending = new Set<string>();
   async function sync(agent: SkillBackendId, install = false) {
-    try {
-      if (template && (await skills.bundledSkill("aw-docs", agent, template, true, install ? "install" : "sync")).state === "missing") pending.add(agent);
+    for (const { name, text } of templates) try {
+      if (text && (await skills.bundledSkill(name, agent, text, true, install ? "install" : "sync")).state === "missing") pending.add(agent);
     } catch { /* Customized or read-only profiles must not block sessions. */ }
   }
   await Promise.all(agents.map(agent => sync(agent)));
@@ -102,11 +105,11 @@ export async function registerDocuments(app: FastifyInstance, path: string, skil
     const seen = new Set<string>();
     const watcher = watch(store.root, { persistent: false }, (_, name) => {
       if (!name?.startsWith(".notice.") || seen.has(name)) return;
-      const match = /^\.notice\.(codex|claude|opencode)\.([\w-]+)\.(open|changed)\.([a-f0-9-]{36})\.[a-f0-9-]{36}$/.exec(name);
+      const match = /^\.notice\.(codex|claude|opencode)\.([\w-]+)\.(open|changed|check|review)\.([a-f0-9-]{36})\.[a-f0-9-]{36}$/.exec(name);
       if (!match) return;
       seen.add(name);
       if (seen.size > 128) seen.delete(seen.values().next().value!);
-      notify(match[1]!, match[2]!, { action: match[3] === "open" ? "open" : "changed", id: match[4] });
+      notify(match[1]!, match[2]!, { action: match[3] as DocNotice["action"], id: match[4] });
     });
     watcher.on("error", () => watcher.close());
     app.addHook("onClose", async () => watcher.close());
@@ -125,6 +128,7 @@ export async function registerDocuments(app: FastifyInstance, path: string, skil
     assertSessionId(task.agentSessionId, task.backendId);
     return { backend: task.backendId, session: task.agentSessionId, project: resolve(task.worktreePath) };
   }
+  registerCommitChecks(app, store.root, target);
   type Query = { taskId: string; scope?: string; project?: string; search?: string; offset?: string };
   type Input = { title?: string; kind?: DocKind; text: string; version: number };
   type ById = { Params: { id: string } };

@@ -24,6 +24,7 @@ flowchart TB
       PTY --> CWD["Selected working directories"]
     end
     PR -->|anonymous GET| GitHub["GitHub REST API"]
+    PR -->|optional confirmed review| GitHub
 ```
 
 The boxes show ownership. In the managed service the router and session host live in **one Node.js process**. The CLI programs, shells and optional network gateways run separately. Browser access to the gateway carries the privileges of the account running AW. See [access boundaries](security.md) before enabling remote access.
@@ -61,6 +62,14 @@ The web app loads the Docs reader on demand. With automatic saving off, the gate
 
 The local `aw docs` commands share the same storage implementation. A short-lived filename notifies the gateway of CLI writes or an explicit open request. The gateway forwards the document ID to matching connected sessions using `docs.notice`. No document contents travel in the notification. Readers can refresh the list if a notification is missed. Explicit discussion uses the existing checked prompt path.
 
+## Reviewing changes before commit and push
+
+`aw check` selects the index when nonempty, otherwise the working changes. It hashes the repository, branch, parent, sorted paths, modes and contents. The CLI writes a single private report per session beneath the document root. Reports contain paths, the suggested message, step results and timings. Raw test output and diffs stay out of them. These transient reports are excluded from document backups.
+
+The existing document watcher forwards a change notice to the matching terminal. The lazily loaded **Dev → Checks** panel reads the latest report on demand. Expanding **Customize checks** loads the repository settings and npm script names. Saving validates the configuration and its revision, then writes the ignored project file without executing scripts. No check runner, background scan or periodic request runs on session open. The optional verification step executes trusted npm scripts from the CLI in a temporary export. The gateway never accepts test commands.
+
+Before approval, the panel shows the selected files and excluded changes separately. The CLI resolves one destination from local tracking configuration and records a digest of the destination without storing the push URL. Approval uses an authenticated request scoped to the task, report ID, snapshot and displayed push target. The gateway independently resolves the repository, configuration revision and destination. It serializes approvals for a repository, uses literal paths when staging is necessary and verifies the staged bytes. With a remote, it verifies the resulting tree, parent and branch before pushing the exact commit to the displayed branch. With no remote, approval creates a local commit only. A failed push leaves the commit intact. Manual copies rely on the user to check the current index and destination.
+
 ## Loading a pull request
 
 1. **Find a PR.** `GET /api/pr/list` returns rows for the current page. A number or URL uses `GET /api/pr/lookup` to find a row without marking it viewed. Title search, personal tags and viewing history use local SQLite data.
@@ -69,6 +78,8 @@ The local `aw docs` commands share the same storage implementation. A short-live
 4. **Link a session.** `POST /api/pr/link` associates a repository and PR number with a backend and native session ID in AW. This operation leaves the checkout and the remote PR unchanged.
 
 `apps/server/src/pullRequests.ts` shares concurrent reads for the same cache key and reuses saved responses when GitHub returns HTTP 304. CI can change even when the head commit stays the same, so its results have their own cache entry. The [PR database](data_model.md#additional-files) also holds personal tags and links.
+
+The lazy Review panel is available from a session, a terminal selection or the PR diff. It shares the PR database, revision cache and file requests. The local CLI writes a per-session notice through the existing Docs watcher. There is no draft polling. The gateway checks the head and base revisions and validates the requested diff lines before a jump or submission. Optional direct submission uses a short-lived in-memory connection and sends one confirmed batch to the selected public PR. A pending review marks cards Added and a published review marks them Submitted.
 
 ## Restart boundaries
 

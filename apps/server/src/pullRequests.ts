@@ -1,3 +1,4 @@
+import { registerReviewDrafts } from "./reviewDrafts.js";
 import { existsSync, chmodSync } from "node:fs";
 import Database from "better-sqlite3";
 import type { FastifyInstance } from "fastify";
@@ -158,6 +159,15 @@ export function registerPullRequests(app: FastifyInstance, storePath: string) {
       )
       .run(repo, Date.now());
   const pathFor = (repo: string, number: number) => "/repos/" + repo + "/pulls/" + number;
+
+  registerReviewDrafts(app,{
+    db,
+    target: q=>({repo:repository(q),number:numberOf(q.number)}),
+    head: async ({repo,number},live)=>(await load(pathFor(repo,number),live,value=>overview(repo,number,value))).data,
+    files: async (pull,page)=>(await load(sectionPath(pull,"files",page),!pull.baseSha,
+      (value,more)=>({items:entries("files",value),more}))).data,
+    comments: pull=>cached<PullPage<PullEntry>>(sectionPath(pull,"inline",1))?.data.items ?? [],
+  });
 
   async function lookup(repo: string, number: number, fillMetadata = false) {
     const find = db().prepare("SELECT " + rowColumns + " FROM pulls p WHERE repo=? AND number=?");

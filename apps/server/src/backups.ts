@@ -16,6 +16,7 @@ type BrowserData = { version: number; settings: unknown[]; rooms: unknown[]; les
 
 export interface BackupState {
   busy: boolean;
+  cleaningUploads?: boolean;
   activitySnapshot?: () => string;
   ready?: { id: string; secret: string; path: string; size: number; filename: string; timer: NodeJS.Timeout; dispose: () => Promise<void> };
 }
@@ -32,6 +33,7 @@ export function registerBackups(app: FastifyInstance, store: string, state: Back
           ![browser.settings, browser.rooms, browser.lessons].every(Array.isArray)) {
         return reply.code(400).send({ message: "Invalid backup request." });
       }
+      if (state.cleaningUploads) return reply.code(409).send({ message: "Wait for screenshot cleanup to finish, then try again." });
       if (state.busy) return reply.code(409).send({ message: "A backup is already in progress. Please try again shortly." });
       state.busy = true;
       const controller = new AbortController();

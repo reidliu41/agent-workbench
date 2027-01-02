@@ -58,6 +58,10 @@ Native CLIs use the providers and credentials configured on the host. Mix, Side 
 
 The PR workspace sends anonymous read requests to GitHub for public repository data. Repository names, numbers and remote filter terms can appear in those requests. Local tags and session links stay in AW. Capture targets a loopback web preview in a fresh browser. Use test content and inspect the resulting images or video before sharing.
 
+**PR reviews** are shared with everyone who can access the gateway and included in private backups. Inspect drafts before sharing them. Drafting or discussing with a session can send excerpts to its configured provider. The CLI can only list and save local review cards. In the default workflow AW copies the comment to your clipboard and opens a GitHub link. You decide what to paste.
+
+Direct GitHub submission is off by default. Enabling it starts no writes. Use HTTPS or localhost, connect a trusted OAuth app via GitHub device flow and verify the account before confirming each review. The `public_repo` scope also covers other public-repository writes. The gateway keeps the token in memory for at most 30 minutes. The tab holds only a temporary connection handle in memory and loses it on reload. Turning the switch off disconnects it. To revoke the app grant, visit [GitHub application settings](https://github.com/settings/applications).
+
 **Study Docs** stores Markdown and retained versions in the shared Workbench data directory. Session and project filters organize this data. Everyone with access to the gateway can browse all documents. Automatic saving is opt-in per session. An answer may contain private values from your project. Discussing a selection sends that excerpt to the active CLI under its normal provider configuration.
 
 **Backups are unencrypted.** The archive can contain conversation text, file paths, notes, saved commands, media and browser preferences. Store it privately and restore only trusted archives. AW excludes dedicated login files, but user content can contain secrets. Git ignore rules cannot remove data from an existing commit.

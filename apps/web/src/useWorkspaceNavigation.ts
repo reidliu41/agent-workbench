@@ -12,7 +12,7 @@ export interface WorkspaceRoute {
   returnView?: WorkspaceView;
 }
 export interface BoardViewport { left: number; columns: Partial<Record<SessionBoardColumn, number>> }
-export type SessionPanel = "shell" | StudyView | PullRef;
+export type SessionPanel = "shell" | "Checks" | "Review" | StudyView | PullRef;
 export interface PanelMemory {
   initial?: SessionPanel;
   save: (panel?: SessionPanel) => void;

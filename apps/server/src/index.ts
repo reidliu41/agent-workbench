@@ -30,6 +30,7 @@ import { registerNoteBoard } from "./noteBoard.js";
 import { registerDocuments } from "./documents.js";
 import { registerStudyNotes } from "./studyNotes.js";
 import { registerBackups, type BackupState } from "./backups.js";
+import { registerUploadCleanup } from "./uploadCleanup.js";
 import { SessionHandoffs } from "./sessionHandoffs.js";
 import { NativeSkillLibrary } from "./skillLibrary.js";
 import { registerCaptures } from "./captures.js";
@@ -237,6 +238,7 @@ export async function prepareGateway(
 
   // Authenticate before accepting the larger browser library body.
   const isBackupDownload = registerBackups(app, store.path, backups, (request, reply) => requireToken(request, reply, token));
+  registerUploadCleanup(app, backups);
 
   app.post("/api/ws-ticket", { bodyLimit: 2048 }, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -251,7 +253,7 @@ export async function prepareGateway(
   app.get("/api/health", async () => ({
     ok: true,
     version: "0.1.0",
-    features: { docs: 1, backup: 1, backupProgress: 1, mix: 1, learn: 1, studyNotes: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, shellPanes: terminals.shellLayouts ? 1 : undefined, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
+    features: { review: 1, checks: 1, docs: 1, backup: 1, backupProgress: 1, uploadCleanup: 1, mix: 1, learn: 1, studyNotes: 1, sideChat: 1, nativeSkills: 1, nativeSkillDeletion: 1, sessionActivity: 1, shellCommands: 1, shellPanes: terminals.shellLayouts ? 1 : undefined, nativeOpenCode: 1, capture: 1, voiceApproval: 1, approvalChoices: 1, voiceWindowMs: VOICE_WINDOW_MS },
     storagePath: store.path,
   }));
 
@@ -1441,6 +1443,7 @@ export async function prepareGateway(
   return { app, activate() {
     docs.activate();
     terminals.docsRoot = docs.root;
+    terminals.reviewDB = store.path + ".pr.sqlite";
     terminals.captures = { ...captures, async beforeLaunch(backend) {
       await Promise.all([captures.beforeLaunch(backend), docs.beforeLaunch(backend)]);
     } };
@@ -1479,7 +1482,7 @@ function normalizeApiError(error: unknown, token: string): WorkbenchApiError {
     };
   }
 
-  if ((code === "DOC_ERROR" || code === "PULL_ERROR" || code === "NOTE_BOARD_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR" || code === "SESSION_FILE_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
+  if ((code === "CHECK_ERROR" || code === "DOC_ERROR" || code === "PULL_ERROR" || code === "NOTE_BOARD_ERROR" || code === "STUDY_NOTE_ERROR" || code === "SESSION_FOLDER_ERROR" || code === "SESSION_FILE_ERROR") && typeof source.statusCode === "number") return apiError(source.statusCode, code, rawMessage);
   if (code === "CODEX_SESSION_BUSY") return apiError(409, code, rawMessage);
   if (code === "CODEX_DELETE_FAILED") return apiError(500, code, rawMessage);
   if (rawMessage.startsWith("Missing required field:")) {
@@ -1609,6 +1612,7 @@ class TerminalManager {
   private viewportSizing = true;
 
   docsRoot?: string;
+  reviewDB?: string;
   static documentNotice(host: TerminalManager, backend: string, session: string, doc: ServerMessage["doc"]) {
     for (const [key, { channel, task }] of host.sessions) {
       if (channel === "agent" && task.backendId === backend && task.agentSessionId === session)
@@ -2165,6 +2169,7 @@ class TerminalManager {
         ...env,
         AGENT_WORKBENCH_SESSION_ID: task.id,
         AGENT_WORKBENCH_AGENT_SESSION_ID: task.agentSessionId ?? "",
+        ...(this.reviewDB && nativeWorkspace ? { AGENT_WORKBENCH_REVIEW_DB: this.reviewDB } : {}),
         ...(this.docsRoot && nativeWorkspace ? { AGENT_WORKBENCH_DOCS_DIR: this.docsRoot } : {}),
         ...(this.captures && nativeWorkspace ? {
           AGENT_WORKBENCH_CAPTURE_BACKEND: task.backendId,

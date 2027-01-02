@@ -21,6 +21,8 @@ import { attachTerminalInputTrace } from "./terminalInputDiagnostics";
 import { attachTerminalSelection, type TerminalTextSelection, type TerminalSelectionBox } from "./terminalSelection";
 import "@xterm/xterm/css/xterm.css";
 
+export type CheckNotice = { id: string; action: "requested" | "check" };
+
 interface TerminalConnection {
   runCommand: (command: MenuAction) => Promise<string | undefined>;
   sendKey: (key: MobileTerminalKey) => void;
@@ -72,6 +74,8 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
   const [questionEntries, setQuestionEntries] = useState<TerminalQuestionEntry[]>([]);
   const [clipboardState, setClipboardState] = useState<TerminalClipboardState>();
   const [selection, setSelection] = useState<TerminalTextSelection>();
+  const [checkNotice, setCheckNotice] = useState<CheckNotice>();
+  const [reviewNotice, setReviewNotice] = useState<{id:string}>();
   const [docNotice, setDocNotice] = useState<ServerMessage["doc"]>();
   const [textSelection, setTextSelection] = useState<TerminalTextSelection>();
   const [selectionBox, setSelectionBox] = useState<TerminalSelectionBox>();
@@ -159,7 +163,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
     fit.fit();
     const clipboard = attachTerminalClipboard(terminal, setClipboardState, text => selectionReader?.nativeCopy(text));
     const selectionReader = selectionActions ? attachTerminalSelection(terminal, setSelection, setSelectionBox, setSelectionError,
-      clipboard.copySelection, nativeCodex ? setTextSelection : undefined) : undefined;
+      clipboard.copySelection, setTextSelection) : undefined;
     const inputTrace = attachTerminalInputTrace(terminal, channel);
     const ime = createTerminalImeGuard(terminal, inputTrace?.record);
     const links = previewLinks ? attachTerminalWebLinks(terminal, previewLinks) : undefined;
@@ -292,6 +296,15 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
         const key = data === "\r" ? menus.enterKey() : menus.navigationKey(data);
         if (!key) return;
         data = key;
+      }
+      // Open the waiting view before the CLI starts its review. Only inspect
+      // the current row on Enter. Never store typed text or run a command here.
+      if (data === "\r" && !fromWheel && channel === "terminal" && socket?.readyState === WebSocket.OPEN) {
+        const buffer = terminal.buffer.active;
+        const row = buffer.getLine(buffer.baseY + buffer.cursorY);
+        if (row && /^\s*[›❯┃]\s*(?:照旧|提交前检查|run pre[- ]commit checks|\$aw-check)[。.!！]?\s*$/iu.test(row.translateToString(true))) {
+          setCheckNotice({ id: "request-" + Date.now(), action: "requested" });
+        }
       }
       // Scrolling doesn't edit the prompt or require the typing cooldown.
       if (!fromWheel) lastInput = performance.now();
@@ -471,7 +484,11 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
         if (message.taskId && message.taskId !== task.id) return;
         if (message.paneId && message.paneId !== (paneId ?? "main")) return;
         if (message.type === "shell.layout" && message.shellLayout) layoutRef.current?.(message.shellLayout);
-        if (message.type === "docs.notice" && channel === "terminal") setDocNotice(message.doc);
+        if (message.type === "docs.notice" && channel === "terminal") {
+          if (message.doc?.action === "check" && message.doc.id) setCheckNotice({ action: "check", id: message.doc.id });
+          else if (message.doc?.action === "review" && message.doc.id) setReviewNotice({id:message.doc.id});
+          else setDocNotice(message.doc);
+        }
         if (message.type === "capture.ready" && channel === "terminal") setCaptureVersion(version => version + 1);
         if (message.type === `${channel}.output` && typeof message.data === "string") {
           writes++;
@@ -783,7 +800,7 @@ export function useTerminalSession({ task, token, channel, paneId, onLayout, onT
 
   useEffect(() => { connectionRef.current?.setFontSize(fontSize); }, [fontSize]);
 
-  return { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, docNotice, setDocNotice, cwd, error, isAtBottom, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError };
+  return { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, checkNotice, reviewNotice, docNotice, setDocNotice, cwd, error, isAtBottom, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError };
 }
 
 function isTerminalReply(data: string): boolean {

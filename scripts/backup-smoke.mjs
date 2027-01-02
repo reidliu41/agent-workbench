@@ -33,6 +33,7 @@ const local = { version: 1, settings: [
     ["agent-workbench.note-board-layout","stacked"],
     ["agent-workbench.pr-state","merged"], ["agent-workbench.pr-sort","updated"],
     ["agent-workbench.pr-filter-order",'["tags","state","labels","sort"]'],
+    ["agent-workbench.review-prompt","example-prompt-id"],
     ["agent-workbench.docs-zoom","110"], ["agent-workbench.pr-zoom","120"], ["agent-workbench.sidebar-collapsed","true"],
   ],
   rooms: [["task", { positions: { lesson: 2 }, active: "lesson" }]],
@@ -54,6 +55,8 @@ try {
   await put("state/aw.json.activity.json", JSON.stringify({ history:[activity], muted:[] }));
   await put("state/notes/codex/test.md", "# Saved note\n笔记");
   await put("state/notes/claude/test.md", "# Another agent");
+  const image = "uploads/sample/" + randomUUID() + "/clipboard-2026-04-08T00-00-00-000Z-12abcdef.heic";
+  await put(".agent-workbench/" + image, "sample clipboard image");
   const { DocumentStore } = await import("../packages/core/src/storage/documents.ts");
   const docs = new DocumentStore(path("state/docs"));
   const owner = { backend:"codex", session:randomUUID(), project:root };
@@ -116,10 +119,16 @@ try {
   await patch("/api/note-board", {type:"note.pin", id:note.id, revision:note.revision, pinned:true});
   await patch("/api/note-board", {type:"comment.add", id:note.id, text:"Reviewed"});
   const tag = await patch("/api/pr/tags", { name:"Read later", icon:"book" });
-  fixture("state/aw.json.pr.sqlite", `
+  const pullDB = fixture("state/aw.json.pr.sqlite", `
     INSERT INTO pulls(repo,number,title,state,review) VALUES('demo/project',123,'Example','open','approved');
     INSERT INTO links(repo,number,backendId,sessionId) VALUES('demo/project',123,'codex','test');
   `);
+  const { ReviewStore } = await import("@agent-workbench/core");
+  const reviews = new ReviewStore(pullDB);
+  const pr = {repo:"demo/project", number:123}, revision = {sha:"a".repeat(40)};
+  const content = {title:"Review",body:"First draft",path:"file.txt",side:"RIGHT",line:2};
+  const first = reviews.save(pr, {content}, revision);
+  reviews.save(pr, {id:first.id,revision:first.revision,content:{...content,body:"Edited draft"}}, revision);
   await patch("/api/pr/tag", {repo:"demo/project", number:123, id:tag.id, enabled:true});
   const base = "http://127.0.0.1:" + app.server.address().port;
   const post = (agent, auth = token, signal, accept = "application/json") => fetch(base + "/api/backups/" + agent + "?offset=480",
@@ -158,6 +167,12 @@ try {
   assert.match(filename,/^codex-\d{4}(-\d\d){5}\.tar\.gz$/);
   assert.equal(skipped,2);
   assert.equal((await post("claude")).status,409);
+  const auth = { authorization: "Bearer " + token };
+  const preview = await app.inject({ method:"POST", url:"/api/uploads/preview", headers:auth });
+  const cleanup = await app.inject({ method:"POST", url:"/api/uploads/cleanup", headers:auth,
+    payload:{ id:preview.json().id, project:"", days:0, confirm:true } });
+  assert.equal(cleanup.statusCode,409);
+  assert.match(cleanup.json().message,/backup/);
   assert.equal((await fetch(base + url)).status,401);
   const headers = { cookie:response.headers.get("set-cookie").split(";")[0] };
   const download = await fetch(base + url, {headers});
@@ -195,6 +210,7 @@ try {
   assert.deepEqual(await Promise.all(versions.map(v => saved(projects + project + "/" + v.file + ".md"))),["# Study plan","# Updated study plan"]);
   assert.equal(await saved("workbench/notes/codex/test.md"),"# Saved note\n笔记");
   assert.equal(await saved("workbench/notes/claude/test.md"),"# Another agent");
+  assert.equal(await saved("workbench/" + image), "sample clipboard image");
   assert.equal(await saved("workbench/notes/codex/test/index.json"),noteList);
   assert.equal(await saved("workbench/notes/codex/test/" + extraNote + ".md"),"Another note");
   assert.equal(await saved("workbench/notes/brainstorm-mix/room/index.json"),noteList);
@@ -214,6 +230,8 @@ try {
   for (const [name, query, expected] of [["store.json.mix.sqlite","SELECT data FROM messages","mix reply"],
     ["store.json.note-board.sqlite", `SELECT name || '/' || title || '/' || priority || '/' || checkedCount || '/' || linkCount || '/' || pinned || '/' || text
       FROM columns c JOIN notes n ON n.columnId=c.id JOIN comments u ON u.noteId=n.id`, "To do/Personal item/High/1/1/1/Reviewed"],
+    ["store.json.pr.sqlite","SELECT json_extract(data,'$.body') FROM review_drafts","Edited draft"],
+    ["store.json.pr.sqlite","SELECT json_extract(data,'$.body') FROM review_versions WHERE version=1","First draft"],
     ["store.json.pr.sqlite",`SELECT name || '/' || icon || '/' || review || '/' || sessionId
       FROM pr_tags t JOIN pr_tag_links l ON l.tag=t.id JOIN pulls USING(repo,number) JOIN links USING(repo,number)
       WHERE number=123`, "Read later/book/approved/test"],

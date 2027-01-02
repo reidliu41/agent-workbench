@@ -6,8 +6,8 @@ import type { NoteView } from "./noteView";
 import { rememberShell } from "./shellFocus";
 import { PromptLibrary } from "./PromptLibrary";
 import { SkillLibrary } from "./SkillLibrary";
-import { StudyMenu } from "./StudyMenu";
-import { ToolbarMenu } from "./ViewMenu";
+import { StudyMenu, type StudyView } from "./StudyMenu";
+import { ToolbarMenu, ViewMenu } from "./ViewMenu";
 import { ApproveMenu } from "./ApprovalControls";
 import { CaptureButton } from "./CaptureButton";
 import type { GatewayFeatures } from "./useGatewayFeatures";
@@ -16,7 +16,7 @@ import { TerminalQuestionNavigator } from "./TerminalQuestionNavigator";
 import { readSessionQuestions } from "./terminalQuestions";
 import { TerminalClipboardNotice } from "./TerminalClipboardNotice";
 import { TerminalInputTrace } from "./TerminalInputTrace";
-import { useTerminalSession } from "./useTerminalSession";
+import { useTerminalSession, type CheckNotice } from "./useTerminalSession";
 import { useTerminalLinkPreview } from "./TerminalLinkPopover";
 import { TerminalZoomControls, useTerminalZoom } from "./TerminalZoomControls";
 import { AnswerLineToggle, ReadingGuideToggle } from "./AnswerLineToggle";
@@ -36,6 +36,13 @@ const PullDetail = React.lazy(() => import("./pulls/Detail").then(m=>({default:m
 const ProjectShellPanel = React.lazy(() => import("./ProjectShellPanel"));
 const LearnPanel = React.lazy(() => import("./learn/LearnPanel"));
 import type { DocDraft, DocsRequest } from "./DocsPanel";
+const CommitChecks = React.lazy(() => import("./CommitChecks"));
+import type { ReviewRequest, Session as ReviewSession } from "./review/model";
+const ReviewPanel = React.lazy(() => import("./review/ReviewPanel"));
+const devTools = [
+  ["Review", "Review", "M3 4h18v13H9l-5 4v-4H3zM8 10l3 3 5-6", "Draft PR comments"],
+  ["Checks", "Checks", "M9 5H5v16h14V5h-4M9 3h6v4H9zM8 13l3 3 5-6", "Pre-commit checks"],
+] as const;
 const DocsPanel = React.lazy(() => import("./DocsPanel"));
 const NotesPanel = React.lazy(() => import("./NotesPanel"));
 const shellWidthKey = "agent-workbench.project-terminal-width";
@@ -274,7 +281,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   const pull = selected && typeof selected === "object"
     ? links.find(link => link.repo === selected.repo && link.number === selected.number) : undefined;
   const panel = pull ? "PR" : selected === "shell" ? selected
-    : supportsSkills && (selected === "Notes" || selected === "Learn" || selected === "Docs") ? selected : undefined;
+    : supportsSkills && (selected === "Notes" || selected === "Learn" || selected === "Docs" || selected === "Checks" || selected === "Review") ? selected : undefined;
   function setPanel(next?: SessionPanel) {
     selectPanel(next);
     panelMemory.save(next);
@@ -295,13 +302,17 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
     } catch { /* The default width still adapts to the workspace. */ }
   });
   const noteView = useRef<NoteView>(null);
-  const study = panel === "shell" || panel === "PR" ? undefined : panel;
-  const reading = study || panel === "PR";
-  const dividerLabel = panel === "PR" ? "Collapse PR" : study ? `Close ${study}` : panel ? "Collapse shell" : "Expand shell";
+  const tool = panel === "shell" || panel === "PR" ? undefined : panel;
+  const reading = tool || panel === "PR";
+  const dividerLabel = panel === "PR" ? "Collapse PR" : tool ? `Close ${tool}` : panel ? "Collapse shell" : "Expand shell";
   const minSideWidth = reading ? 300 : 160;
   const sideOpen = !!panel;
   const toggleSide = () => setPanel(panel ? undefined : "shell");
   const [toolsOpen, setToolsOpen] = useState(false);
+  function toggleTool(view: StudyView | "Checks" | "Review") {
+    setToolsOpen(false);
+    setPanel(view === tool ? undefined : view);
+  }
   const [workspaceWidth, setWorkspaceWidth] = useState(1000);
   const [shellWidth, setShellWidth] = useState(() => {
     const saved = Number(window.localStorage.getItem(shellWidthKey));
@@ -313,7 +324,32 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsError, setQuestionsError] = useState<string>();
   const { linkHandler, linkPreview } = useTerminalLinkPreview(task.id);
-  const { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, docNotice, setDocNotice, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const { containerRef, terminalRef, connectionRef, status, agentMenu, captureVersion, checkNotice, reviewNotice, docNotice, setDocNotice, error, questionEntries, clipboardState, selection, textSelection, setTextSelection, selectionBox, selectionError } = useTerminalSession({ task, token, channel: "terminal", fontSize: 13 * zoom / 100, onTaskUpdated, linkHandler, selectionActions: true });
+  const [reviewRequest, setReviewRequest] = useState<ReviewRequest>();
+  const shownReview = useRef<ReviewRequest>(undefined);
+  function openReview(request?: ReviewRequest) {
+    setToolsOpen(false);
+    setReviewRequest(request);
+    setPanel("Review");
+  }
+  useEffect(() => {
+    if (!visible || !reviewNotice || reviewNotice === shownReview.current) return;
+    shownReview.current = reviewNotice;
+    openReview(reviewNotice);
+  }, [visible, reviewNotice]);
+  const [offerCheck, setOfferCheck] = useState(false);
+  const shownCheck = useRef<CheckNotice>(undefined);
+  useEffect(() => {
+    if (!visible || !checkNotice || shownCheck.current?.id === checkNotice.id) return;
+    const waiting = shownCheck.current?.action === "requested";
+    shownCheck.current = checkNotice;
+    // The user may already have dismissed the waiting view.
+    if (waiting && checkNotice.action === "check") return;
+    // Preserve any editor or shell the user is already working in.
+    if (!panel) setPanel("Checks");
+    else if (panel !== "Checks") setOfferCheck(true);
+  }, [visible, checkNotice, panel]);
+  useEffect(() => { if (panel === "Checks") setOfferCheck(false); }, [panel]);
   const docDraft = useRef<DocDraft>(undefined);
   const [docRequest, setDocRequest] = useState<DocsRequest>();
   const offerSave = docNotice?.action === "ask" || docNotice?.action === "failed";
@@ -414,6 +450,15 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
+  const reviewSession: ReviewSession | undefined = (tool === "Review" || panel === "PR") ? {
+    id: task.id, prompt: task.prompt, sessionId: task.agentSessionId ?? task.id, backendId: task.backendId, token,
+    sample: task.backendId === "codex" && (!network || network === "auto") && features.sideChat === 1 && status === "running",
+    send: async (text, signal) => {
+      if (!connectionRef.current || status !== "running") throw new Error("Reconnect the session before sending.");
+      if (selectingCommands || agentMenu) throw new Error("Close the current menu or selection first.");
+      await connectionRef.current.sendCheckedPrompt(text, signal);
+    },
+  } : undefined;
   return (
     <div className={`native-terminal-workspace resizable-terminal-workspace ${dragging ? "resizing" : ""}`}
       ref={workspaceRef} data-shell-open={sideOpen}
@@ -472,10 +517,11 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
               connectionRef.current.insertPrompt(content, submit);
             }} />
             {!mobile && <span role="status" className={`terminal-status ${status}${status === "running" ? " sr-only" : ""}`}>{status}</span>}
-            {supportsSkills && visible && <StudyMenu active={study} select={view => {
-              setToolsOpen(false);
-              setPanel(view === study ? undefined : view);
-            }} />}
+            {supportsSkills && visible && <>
+              <ViewMenu label="Dev" groupLabel="Dev tools" views={devTools}
+                active={tool === "Checks" || tool === "Review" ? tool : undefined} select={toggleTool} />
+              <StudyMenu active={tool === "Checks" || tool === "Review" ? undefined : tool} select={toggleTool} />
+            </>}
             <button aria-label="Toggle shell" aria-expanded={panel === "shell"} className="secondary compact-button" onClick={() => setPanel(panel === "shell" ? undefined : "shell")} type="button">Shell</button>
             {mobile && <button className="secondary mobile-tools" aria-expanded={toolsOpen} type="button" onClick={() => {
               setQuestionsOpen(false);
@@ -489,6 +535,10 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
         <div aria-label="Session terminal output" className="native-terminal-output" ref={outputRef}>
           <div className="native-terminal-cli">
           <div className="native-terminal-surface" ref={containerRef} />
+          {offerCheck && !offerSave && panel !== "Checks" && <div className="doc-offer" role="status">
+            <button className="compact-button" onClick={() => setPanel("Checks")}>Show checks</button>
+            <button className="secondary compact-button" onClick={() => setOfferCheck(false)}>Dismiss</button>
+          </div>}
           {offerSave && panel !== "Docs" && <div className="doc-offer" role="status">
             <span>{docNotice.action === "failed" ? "Auto-save failed" : "Save reply to Docs?"}</span>
             <button className="compact-button" onClick={() => openDocs({ action: "last" })}>{docNotice.action === "failed" ? "Retry" : "Save"}</button>
@@ -505,7 +555,8 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
           <TerminalQuestionNavigator enabled={supportsSkills} rememberFor={!mobile && supportsSkills ? task.id : undefined} error={questionsError} loading={questionsLoading}
             onJump={(id) => connectionRef.current?.jumpToQuestion(id) ?? false} onToggle={setQuestionsOpen} open={questionsOpen} questions={questionEntries}
             actions={<>
-              {task.backendId === "codex" && <SideChatButton key={task.id} taskId={task.id} token={token} host={outputRef}
+              {(task.backendId === "codex" || (supportsSkills && features.review === 1 && textSelection)) && <SideChatButton
+                selectionOnly={task.backendId !== "codex"} onReview={features.review === 1 ? text=>openReview({text}) : undefined} key={task.id} taskId={task.id} token={token} host={outputRef}
                 selection={textSelection} dismiss={setTextSelection} visible={visible && !selectingCommands && !(mobile && sideOpen)}
                 unavailable={features.sideChat !== 1 ? "Restart the Workbench gateway when it is safe to interrupt running tasks."
                   : network && network !== "auto" ? "Side Chat requires a Codex session with Connection set to Auto."
@@ -574,12 +625,24 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
         </div>
         {pullError && <div role="alert">{pullError}</div>}
         <React.Suspense fallback={<p className="empty">Opening PR…</p>}>
-          <PullDetail api={api} key={pull.repo+"#"+pull.number} target={pull} close={toggleSide} onRead={({overview})=>updatePull(overview)} />
+          <PullDetail session={reviewSession} api={api} key={pull.repo+"#"+pull.number} target={pull} close={toggleSide} onRead={({overview})=>updatePull(overview)} />
         </React.Suspense>
       </aside>}
-      {study && visible && <aside aria-label={study} className={`native-project-terminal ${study === "Learn" ? "learn-panel" : "notes-panel"}`}>
-        <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close {study}</button>}>
-          {study === "Docs" ? features.docs === 1 ?
+      {tool && visible && <aside aria-label={tool} className={`native-project-terminal ${tool === "Learn" ? "learn-panel" : "notes-panel"}`}>
+        <React.Suspense fallback={<button className="secondary" onClick={toggleSide}>Close {tool}</button>}>
+          {tool === "Review" ? features.review === 1 ?
+            <ReviewPanel key={task.id} api={api} links={links} request={reviewRequest} consume={()=>setReviewRequest(undefined)}
+              close={()=>{setReviewRequest(undefined);toggleSide();}}
+              session={reviewSession}/> : <div><button className="secondary" onClick={toggleSide}>Close Review</button>
+              {!features.pending&&<p className="empty">Update the gateway to use Review.</p>}</div> :
+          tool === "Checks" ? features.checks === 1 ? <CommitChecks key={task.id} taskId={task.id} api={api} close={toggleSide} notice={checkNotice}
+            rerun={async signal => {
+              if (!connectionRef.current || status !== "running") throw new Error("Reconnect the session before sending.");
+              if (selectingCommands || agentMenu) throw new Error("Close the current menu or selection first.");
+              await connectionRef.current.sendCheckedPrompt("$aw-check Run pre-commit checks. Wait for my confirmation in Checks.", signal);
+            }} /> : <div><button className="secondary" onClick={toggleSide}>Close Checks</button>
+              {!features.pending && <p className="empty">Update the gateway to use Checks.</p>}</div> :
+          tool === "Docs" ? features.docs === 1 ?
             <DocsPanel key={task.id} taskId={task.id} api={api} close={toggleSide} request={docRequest} memory={docDraft}
               offer={offerSave ? docNotice.action : undefined} dismissOffer={() => setDocNotice(undefined)}
               consume={() => setDocRequest(undefined)} discuss={async (text, signal) => {
@@ -590,7 +653,7 @@ export default function NativeTerminalWorkspace({ task, api, token, features, ne
               }} /> :
             <div><button className="secondary" onClick={toggleSide}>Close Docs</button>
               {!features.pending && <p className="empty">Update the gateway to use Docs.</p>}</div> :
-          study === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} memory={noteView} /> :
+          tool === "Notes" ? <NotesPanel key={task.id} taskId={task.id} token={token} close={toggleSide} memory={noteView} /> :
           features.pending ? <button className="secondary" onClick={toggleSide}>Close Learn</button> :
           <LearnPanel key={task.id} taskId={task.id} token={token} enabled={features.learn === 1}
             codex={task.backendId === "codex" ? { shared: !network || network === "auto", running: status === "running", sample: features.sideChat === 1 } : undefined}
